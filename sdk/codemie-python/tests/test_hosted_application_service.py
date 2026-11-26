@@ -120,6 +120,47 @@ def test_get_thumbnail_returns_the_raw_response(service):
     assert result.status_code == 204
 
 
+def test_get_thumbnail_sends_if_none_match_and_returns_the_304_answer(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response({}, 304)
+        result = service.get_thumbnail(_APP_ID, if_none_match='"abc"')
+
+    kwargs = request.call_args.kwargs
+    assert kwargs["method"] == "GET"
+    assert kwargs["url"] == f"{_BASE}/{_APP_ID}/thumbnail"
+    assert kwargs["headers"]["If-None-Match"] == '"abc"'
+    assert result.status_code == 304
+
+
+def test_upload_cover_sends_raw_bytes_with_the_image_type(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_APP)
+        result = service.upload_cover(_APP_ID, b"png-bytes", "image/png", _ETAG)
+
+    kwargs = request.call_args.kwargs
+    assert kwargs["method"] == "PUT"
+    assert kwargs["url"] == f"{_BASE}/{_APP_ID}/cover"
+    assert kwargs["data"] == b"png-bytes"
+    assert kwargs["json"] is None
+    assert kwargs["headers"]["Content-Type"] == "image/png"
+    assert kwargs["headers"]["If-Match"] == _ETAG
+    assert kwargs["headers"]["Idempotency-Key"]
+    assert isinstance(result, HostedApplication)
+
+
+def test_remove_cover_deletes_with_if_match(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_APP)
+        result = service.remove_cover(_APP_ID, _ETAG, idempotency_key="key-1")
+
+    kwargs = request.call_args.kwargs
+    assert kwargs["method"] == "DELETE"
+    assert kwargs["url"] == f"{_BASE}/{_APP_ID}/cover"
+    assert kwargs["headers"]["If-Match"] == _ETAG
+    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert isinstance(result, HostedApplication)
+
+
 def test_create_application_sends_body_and_idempotency_key(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP, 201)
