@@ -846,6 +846,35 @@ const prebuiltWorkflows = await client.workflows.getPrebuilt();
 const result = await client.workflows.delete("workflow-id");
 ```
 
+**Typed save result, contract errors and dry-run**
+
+`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is `true` when the backend dropped warnings to stay under its cap.
+
+```typescript
+import { WorkflowValidationError } from "codemie-sdk";
+
+// Opt in to a typed error. Without typedErrors the behaviour is unchanged.
+try {
+  const result = await client.workflows.create(workflowParams, { typedErrors: true });
+} catch (error) {
+  if (error instanceof WorkflowValidationError) {
+    console.log(error.errors, error.warnings, error.coverage, error.warningsTruncated);
+  }
+}
+
+// Validate without saving. Always throws WorkflowValidationError on a contract failure.
+const check = await client.workflows.dryRun({
+  yaml_config: "your-yaml-configuration",
+  project: "project-id",
+});
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dryRun` may mean the backend is older and has no validate endpoint.
+
+**Runtime findings**
+
+Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` yourself; the SDK's grouping helper is internal. Findings depend on an unmerged backend branch, so until it ships they are empty.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:

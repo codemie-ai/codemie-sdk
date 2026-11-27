@@ -811,6 +811,39 @@ prebuilt_workflows = client.workflows.get_prebuilt()
 result = client.workflows.delete("workflow-id")
 ```
 
+**Typed save result, contract errors and dry-run**
+
+`create_workflow` and `update` return a `WorkflowSaveResult` with `message`, `data` (the saved workflow), `warnings`, `coverage` and `warnings_truncated`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is `True` when the backend dropped warnings to stay under its cap.
+
+Dict-like access (`result["id"]`, `result.get(...)`) still works and reads `data`, as the old return value did. It is a second access path that will be deprecated later; read `result.data` in new code.
+
+```python
+from codemie_sdk.models.workflow_validation import ContractValidationError
+
+# Opt in to a typed error. Without typed_errors the behaviour is unchanged.
+try:
+    result = client.workflows.create_workflow(workflow_request, typed_errors=True)
+except ContractValidationError as exc:
+    for issue in exc.errors:
+        print(issue.message)
+    print(exc.warnings, exc.coverage, exc.warnings_truncated)
+
+# Validate without saving. Always raises ContractValidationError on a contract failure.
+result = client.workflows.dry_run_workflow(
+    yaml_config="your-yaml-configuration",
+    project="project-id",
+)
+print(result.warnings, result.coverage)
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dry_run_workflow` may mean the backend is older and has no validate endpoint.
+
+The workflow builder accepts `input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts`.
+
+**Runtime findings**
+
+`WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`. Findings depend on an unmerged backend branch, so until it ships they are empty.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:
