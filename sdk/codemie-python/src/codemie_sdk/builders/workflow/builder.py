@@ -22,7 +22,7 @@ observe each other's changes.
 """
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ...models.workflow import WorkflowMode
 from .definition import (
@@ -115,6 +115,20 @@ class WorkflowBuilder:
 
     def with_retry_policy(self, value: WorkflowEngineRetryPolicy) -> "WorkflowBuilder":
         return self._with_engine(retry_policy=value)
+
+    def with_save_validation(
+        self, value: Literal["warn", "strict"]
+    ) -> "WorkflowBuilder":
+        return self._with_engine(save_validation=value)
+
+    def with_runtime_validation(
+        self, value: Literal["warn", "strict"]
+    ) -> "WorkflowBuilder":
+        """Depends on an unmerged backend branch."""
+        return self._with_engine(runtime_validation=value)
+
+    def with_require_input_contracts(self, value: bool) -> "WorkflowBuilder":
+        return self._with_engine(require_input_contracts=value)
 
     def with_summarization_node(self, enabled: bool) -> "WorkflowBuilder":
         return self._with_engine(enable_summarization_node=enabled)

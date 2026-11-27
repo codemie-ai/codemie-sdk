@@ -185,3 +185,36 @@ def test_invalid_engine_value_fails_at_render():
     builder = WorkflowBuilder("wf").with_max_concurrency(0)
     with pytest.raises(ValidationError, match="max_concurrency"):
         builder.render()
+
+
+def test_add_state_renders_contract_keys_under_the_state():
+    builder = (
+        WorkflowBuilder("wf")
+        .add_assistant("planner", system_prompt="plan")
+        .add_state(
+            "s1",
+            "planner",
+            "go",
+            WorkflowNextState(state_id="end"),
+            input_schema="in_schema",
+            save_validation="strict",
+        )
+    )
+    rendered = yaml.safe_load(builder.render().to_yaml_config())
+    assert rendered["states"][0]["input_schema"] == "in_schema"
+    assert rendered["states"][0]["save_validation"] == "strict"
+    assert "save_validation" not in rendered
+
+
+def test_contract_validation_setters_render_at_top_level():
+    base = WorkflowBuilder("wf")
+    full = (
+        base.with_save_validation("strict")
+        .with_runtime_validation("warn")
+        .with_require_input_contracts(True)
+    )
+    assert "save_validation" not in yaml.safe_load(base.render().to_yaml_config())
+    rendered = yaml.safe_load(full.render().to_yaml_config())
+    assert rendered["save_validation"] == "strict"
+    assert rendered["runtime_validation"] == "warn"
+    assert rendered["require_input_contracts"] is True
