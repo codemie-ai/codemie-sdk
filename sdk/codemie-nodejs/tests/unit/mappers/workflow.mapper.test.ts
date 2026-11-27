@@ -1,7 +1,12 @@
 import { describe, it, expect } from "@jest/globals";
 import { WorkflowMapper } from "../../../src/mappers/workflow.mapper";
 import type { WorkflowResponse, WorkflowExecutionResponse } from "../../../src/models";
-import { WorkflowMode, ExecutionStatus } from "../../../src/models/workflow";
+import {
+  WorkflowMode,
+  ExecutionStatus,
+  OUTCOME_UNVERIFIED,
+  type WorkflowFinding,
+} from "../../../src/models/workflow";
 
 describe("WorkflowMapper", () => {
   describe("mapWorkflowResponse", () => {
@@ -154,6 +159,9 @@ describe("WorkflowMapper", () => {
         workflow_id: "workflow-123",
         overall_status: ExecutionStatus.SUCCEEDED,
         created_date: "2025-01-01",
+        findings: [],
+        findings_total: 0,
+        dropped_count: 0,
         prompt: "test prompt",
         updated_date: "2025-01-02",
         created_by: {
@@ -197,6 +205,9 @@ describe("WorkflowMapper", () => {
         workflow_id: "workflow-123",
         overall_status: ExecutionStatus.NOT_STARTED,
         created_date: "",
+        findings: [],
+        findings_total: 0,
+        dropped_count: 0,
         prompt: "",
         updated_date: "",
         created_by: {
@@ -208,6 +219,69 @@ describe("WorkflowMapper", () => {
           output_tokens: 0,
         },
       });
+    });
+  });
+
+  describe("execution findings", () => {
+    const base: WorkflowExecutionResponse = {
+      id: "1",
+      execution_id: "e1",
+      workflow_id: "w1",
+      overall_status: ExecutionStatus.SUCCEEDED,
+      date: "2025-01-01",
+      prompt: "p",
+      created_by: { username: "u", name: "U" },
+    };
+
+    it("keeps findings and counts", () => {
+      const findings: WorkflowFinding[] = [{ state_id: "s1", check: "new_check", mode: "warn" }];
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({
+        ...base,
+        findings,
+        findings_total: 5,
+        dropped_count: 4,
+      });
+      expect(result.findings).toEqual(findings);
+      expect(result.findings_total).toBe(5);
+      expect(result.dropped_count).toBe(4);
+    });
+
+    it("defaults on old-shape bodies", () => {
+      const result = WorkflowMapper.mapWorkflowExecutionResponse(base);
+      expect(result.findings).toEqual([]);
+      expect(result.findings_total).toBe(0);
+      expect(result.dropped_count).toBe(0);
+    });
+
+    it("groups findings by state", () => {
+      const grouped = WorkflowMapper.findingsByState([
+        { state_id: "a" },
+        { state_id: "b" },
+        { state_id: "a" },
+      ]);
+      expect(grouped.a).toHaveLength(2);
+      expect(grouped.b).toHaveLength(1);
+    });
+  });
+
+  describe("mapSaveResult", () => {
+    it("keeps data and message keys, defaults warnings", () => {
+      const result = WorkflowMapper.mapSaveResult({ id: "w1", message: "ok" });
+      expect(result.id).toBe("w1");
+      expect(result.message).toBe("ok");
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("keeps unknown outcome vocabulary", () => {
+      const result = WorkflowMapper.mapSaveResult({
+        warnings: [{ id: "x", outcome: "future_outcome" }, { outcome: OUTCOME_UNVERIFIED }],
+        coverage: { validated_states: 1, total_states: 2, uncovered_state_ids: ["s2"] },
+        warnings_truncated: true,
+      });
+      expect(result.warnings?.[0].outcome).toBe("future_outcome");
+      expect(result.warnings?.[1].outcome).toBe("unverified");
+      expect(result.coverage?.total_states).toBe(2);
+      expect(result.warnings_truncated).toBe(true);
     });
   });
 });

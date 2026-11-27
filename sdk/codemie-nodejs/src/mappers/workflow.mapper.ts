@@ -1,5 +1,7 @@
 import type {
   Workflow,
+  WorkflowFinding,
+  WorkflowSaveResult,
   WorkflowExecution,
   WorkflowExecutionResponse,
   WorkflowResponse,
@@ -35,6 +37,31 @@ export class WorkflowMapper {
       updated_date: response.updated_date,
       created_by: response.created_by,
       tokens_usage: response.tokens_usage,
+      // Findings depend on an unmerged backend branch; older bodies omit them.
+      findings: response.findings ?? [],
+      findings_total: response.findings_total ?? 0,
+      dropped_count: response.dropped_count ?? 0,
     });
+  }
+
+  /** Map a save response body; unknown keys and vocabulary strings are kept. */
+  static mapSaveResult(body: Record<string, unknown>): WorkflowSaveResult {
+    return {
+      ...body,
+      warnings: (body.warnings as WorkflowSaveResult["warnings"] | undefined) ?? [],
+      warnings_truncated: (body.warnings_truncated as boolean | undefined) ?? false,
+    };
+  }
+
+  /** Group findings by state_id; findings without one are skipped. */
+  static findingsByState(findings: WorkflowFinding[]): Record<string, WorkflowFinding[]> {
+    const grouped: Record<string, WorkflowFinding[]> = {};
+    for (const finding of findings) {
+      if (!finding.state_id) continue;
+      const bucket = grouped[finding.state_id] ?? [];
+      bucket.push(finding);
+      grouped[finding.state_id] = bucket;
+    }
+    return grouped;
   }
 }

@@ -77,6 +77,9 @@ describe("WorkflowExecutionService", () => {
           ...omitKeys(mockExecution, ["date"]),
           created_date: mockExecution.date,
           overall_status: mockExecution.overall_status,
+          findings: [],
+          findings_total: 0,
+          dropped_count: 0,
         },
       ]);
     });
@@ -100,11 +103,17 @@ describe("WorkflowExecutionService", () => {
           ...omitKeys(mockExecutions[0], ["date"]),
           created_date: mockExecutions[0].date,
           overall_status: mockExecutions[0].overall_status,
+          findings: [],
+          findings_total: 0,
+          dropped_count: 0,
         },
         {
           ...omitKeys(mockExecutions[1], ["date"]),
           created_date: mockExecutions[1].date,
           overall_status: mockExecutions[1].overall_status,
+          findings: [],
+          findings_total: 0,
+          dropped_count: 0,
         },
       ]);
     });
@@ -144,6 +153,13 @@ describe("WorkflowExecutionService", () => {
         undefined,
       );
       expect(result).toEqual(mockResponse);
+    });
+
+    it("returns findings_total and dropped_count unchanged", async () => {
+      const body = { ...mockResponse, findings_total: 3, dropped_count: 1 };
+      apiHandler.post.mockResolvedValue(body);
+      const result = await service.create("x");
+      expect(result).toEqual(body);
     });
 
     it("should create a new workflow execution without user input", async () => {
@@ -206,6 +222,9 @@ describe("WorkflowExecutionService", () => {
         ...omitKeys(mockExecution, ["date"]),
         created_date: mockExecution.date,
         overall_status: mockExecution.overall_status,
+        findings: [],
+        findings_total: 0,
+        dropped_count: 0,
       });
     });
 
