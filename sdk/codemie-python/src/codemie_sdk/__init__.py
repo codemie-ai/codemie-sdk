@@ -118,6 +118,7 @@ from .models.workflow_validation import (
     ContractCoverage,
     ContractIssue,
     ContractIssueMeta,
+    ContractValidationError,
     WorkflowSaveResult,
 )
 from .services.customer_config_service import CustomerConfigService
@@ -501,4 +502,5 @@ __all__ = [
     "ContractIssue",
     "ContractIssueMeta",
     "WorkflowSaveResult",
+    "ContractValidationError",
 ]

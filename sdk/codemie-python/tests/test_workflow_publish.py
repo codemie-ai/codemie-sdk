@@ -40,15 +40,19 @@ class _FakeWorkflowsApi:
         self.put_calls: list[tuple[str, dict]] = []
         self._post_error = post_error
 
-    def post(self, endpoint, response_model, json_data=None):
+    def post(
+        self, endpoint, response_model, json_data=None, params=None, wrap_response=True
+    ):
         if self._post_error is not None:
             raise self._post_error
         self.post_calls.append((endpoint, json_data))
-        return {"id": "wf-1", **json_data}
+        return {"message": "ok", "data": {"id": "wf-1", **json_data}}
 
-    def put(self, endpoint, response_model, json_data=None):
+    def put(
+        self, endpoint, response_model, json_data=None, params=None, wrap_response=True
+    ):
         self.put_calls.append((endpoint, json_data))
-        return {"id": "wf-1", **json_data}
+        return {"message": "ok", "data": {"id": "wf-1", **json_data}}
 
 
 class _FakeAssistantsApi:

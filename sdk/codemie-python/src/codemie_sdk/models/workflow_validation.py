@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
+import requests
 from pydantic import BaseModel, ConfigDict, Field
 
 OUTCOME_ERROR = "error"
@@ -81,3 +82,29 @@ class WorkflowSaveResult(_DictLike):
     warnings: List[ContractIssue] = Field(default_factory=list)
     coverage: Optional[ContractCoverage] = None
     warnings_truncated: bool = False
+
+
+class ContractValidationError(requests.HTTPError):
+    """A workflow save or dry-run was rejected by contract validation.
+
+    Raised only for an HTTP 400 whose ``error.details.error_type`` is
+    ``contract_validation``. The original ``requests.HTTPError`` is the
+    ``__cause__``. Issue text comes from the workflow author: escape it
+    before rendering it as HTML.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        errors: List[ContractIssue],
+        warnings: List[ContractIssue],
+        coverage: Optional[ContractCoverage] = None,
+        warnings_truncated: bool = False,
+        response: Any = None,
+    ):
+        super().__init__(message, response=response)
+        self.errors = errors
+        self.warnings = warnings
+        self.coverage = coverage
+        self.warnings_truncated = warnings_truncated

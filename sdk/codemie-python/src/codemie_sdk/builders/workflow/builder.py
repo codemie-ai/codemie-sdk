@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from ...models.workflow import WorkflowMode
+from ...models.workflow_validation import WorkflowSaveResult
 from .definition import (
     CustomWorkflowNode,
     WorkflowAssistant,
@@ -409,7 +410,7 @@ class WorkflowBuilder:
         project: str,
         *,
         workflow_id: str | None = None,
-    ) -> dict:
+    ) -> WorkflowSaveResult:
         """Render this builder's own state and create or update it on the live platform.
 
         Resolves every name-only assistant reference this builder holds
@@ -427,16 +428,17 @@ class WorkflowBuilder:
                 of creating a new one.
 
         Returns:
-            Whatever `WorkflowService.create_workflow`/`.update` returns
-            today (currently the raw response `dict`, not a `Workflow`
-            model).
+            The `WorkflowSaveResult` from `WorkflowService.create_workflow`/
+            `.update`: the saved workflow is on `.data` (`result["id"]` still
+            works), with `.warnings` and `.coverage`.
 
         Raises:
             ValueError: An assistant name this builder holds matches zero or
                 more than one assistant in `project`.
             Exception: Whatever `create_workflow`/`.update` raises
-                (currently an unwrapped `requests.HTTPError` on backend
-                rejection) propagates unchanged — never wrapped, reshaped,
+                (a plain `requests.HTTPError` on backend rejection, since no
+                typed errors are requested here) propagates unchanged — never
+                wrapped, reshaped,
                 or swallowed here.
         """
         return _publish(client, self.render(), project, workflow_id=workflow_id)
