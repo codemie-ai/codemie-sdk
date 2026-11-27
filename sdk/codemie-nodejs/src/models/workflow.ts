@@ -83,6 +83,13 @@ export const OUTCOME_ERROR = "error";
 export const OUTCOME_WARNING = "warning";
 export const OUTCOME_UNVERIFIED = "unverified";
 
+/** Known values of other open-string vocabularies; unknown values still pass through. */
+export const KIND_CONTRACT_VALIDATION = "contract_validation";
+export const STRICT_SOURCE_WORKFLOW = "workflow";
+export const STRICT_SOURCE_STATE = "state";
+export const MODE_WARN = "warn";
+export const MODE_STRICT = "strict";
+
 /** Display metadata for a contract issue */
 export interface ContractIssueMeta {
   label?: string | null;
@@ -143,6 +150,20 @@ export interface WorkflowFinding {
   message?: string | null;
   provenance?: string | null;
   date?: string | null;
+}
+
+/** Group findings by state_id; findings without one are skipped. */
+export function groupFindingsByState(
+  findings: WorkflowFinding[],
+): Record<string, WorkflowFinding[]> {
+  const grouped: Record<string, WorkflowFinding[]> = {};
+  for (const finding of findings) {
+    if (!finding.state_id) continue;
+    const bucket = grouped[finding.state_id] ?? [];
+    bucket.push(finding);
+    grouped[finding.state_id] = bucket;
+  }
+  return grouped;
 }
 
 /** Workflow execution API response */

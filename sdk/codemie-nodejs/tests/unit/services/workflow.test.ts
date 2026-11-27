@@ -581,6 +581,32 @@ describe("WorkflowService", () => {
       await expect(service.dryRun({ yaml_config: "x", project: "p" })).rejects.toBe(original);
     });
 
+    it("round-trips the four workflow keys through create, update and read", async () => {
+      const yaml_config = [
+        "input_schema:",
+        "  type: object",
+        "save_validation: strict",
+        "require_input_contracts: true",
+        "runtime_validation: warn",
+      ].join("\n");
+      const keys = ["input_schema", "save_validation", "require_input_contracts", "runtime_validation"];
+      apiHandler.post.mockResolvedValue({ message: "ok" });
+      apiHandler.put.mockResolvedValue({ message: "ok" });
+      apiHandler.get.mockResolvedValue({ ...mockWorkflow, yaml_config });
+      await service.create({ ...params, yaml_config });
+      await service.update("123", { ...params, yaml_config });
+      const read = await service.get("123");
+      const sent = [
+        (apiHandler.post.mock.calls[0][1] as { yaml_config: string }).yaml_config,
+        (apiHandler.put.mock.calls[0][1] as { yaml_config: string }).yaml_config,
+        read.yaml_config,
+      ];
+      for (const text of sent) {
+        expect(text).toBe(yaml_config);
+        for (const key of keys) expect(text).toContain(key);
+      }
+    });
+
     it("round-trips the four workflow keys inside yaml_config", async () => {
       const yaml_config = [
         "input_schema:",

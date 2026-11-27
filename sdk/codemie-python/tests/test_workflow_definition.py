@@ -987,3 +987,43 @@ class TestContractValidationKeys:
                 next=WorkflowNextState(state_id="end"),
                 validation="strict",
             )
+
+
+def test_state_input_schema_is_a_string_rendered_in_yaml():
+    import json
+
+    from codemie_sdk.builders.workflow.definition import WorkflowState
+
+    schema = json.dumps({"type": "object"})
+    definition = WorkflowDefinition(
+        name="wf",
+        mode=WorkflowMode.SEQUENTIAL,
+        states=[
+            WorkflowState(
+                id="s",
+                assistant_id="a",
+                task="t",
+                next={"state_id": "end"},
+                input_schema=schema,
+            )
+        ],
+    )
+    rendered = yaml.safe_load(definition.to_yaml_config())
+    assert rendered["states"][0]["input_schema"] == schema
+    assert isinstance(rendered["states"][0]["input_schema"], str)
+
+
+def test_state_input_schema_rejects_mapping():
+    import pytest
+    from pydantic import ValidationError
+
+    from codemie_sdk.builders.workflow.definition import WorkflowState
+
+    with pytest.raises(ValidationError):
+        WorkflowState(
+            id="s",
+            assistant_id="a",
+            task="t",
+            next={"state_id": "end"},
+            input_schema={"type": "object"},
+        )

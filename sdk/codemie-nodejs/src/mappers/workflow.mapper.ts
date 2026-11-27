@@ -6,6 +6,7 @@ import type {
   WorkflowExecutionResponse,
   WorkflowResponse,
 } from "../models";
+import { groupFindingsByState } from "../models/workflow";
 import { omitUndefined } from "../utils/helpers";
 
 export class WorkflowMapper {
@@ -53,15 +54,8 @@ export class WorkflowMapper {
     };
   }
 
-  /** Group findings by state_id; findings without one are skipped. */
+  /** Group findings by state_id; see groupFindingsByState. */
   static findingsByState(findings: WorkflowFinding[]): Record<string, WorkflowFinding[]> {
-    const grouped: Record<string, WorkflowFinding[]> = {};
-    for (const finding of findings) {
-      if (!finding.state_id) continue;
-      const bucket = grouped[finding.state_id] ?? [];
-      bucket.push(finding);
-      grouped[finding.state_id] = bucket;
-    }
-    return grouped;
+    return groupFindingsByState(findings);
   }
 }

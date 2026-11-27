@@ -9,6 +9,13 @@ OUTCOME_ERROR = "error"
 OUTCOME_WARNING = "warning"
 OUTCOME_UNVERIFIED = "unverified"
 
+# Known values of other open-string vocabularies; unknown values still parse.
+KIND_CONTRACT_VALIDATION = "contract_validation"
+STRICT_SOURCE_WORKFLOW = "workflow"
+STRICT_SOURCE_STATE = "state"
+MODE_WARN = "warn"
+MODE_STRICT = "strict"
+
 
 class _DictLike(BaseModel):
     """Read-only mapping access over the ``data`` object of a save result.
@@ -32,6 +39,18 @@ class _DictLike(BaseModel):
 
     def keys(self) -> Any:
         return self.data.keys()
+
+    def items(self) -> Any:
+        return self.data.items()
+
+    def values(self) -> Any:
+        return self.data.values()
+
+    def __iter__(self) -> Any:  # type: ignore[override]
+        return iter(self.data)
+
+    def __len__(self) -> int:
+        return len(self.data)
 
 
 class ContractIssueMeta(BaseModel):

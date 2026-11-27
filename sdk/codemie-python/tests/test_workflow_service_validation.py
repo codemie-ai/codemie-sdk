@@ -30,7 +30,7 @@ ISSUE = {
     "config_path": "states[0]",
     "config_section": "states",
     "outcome": "error",
-    "meta": {"label": "Input", "strict_source": "input_schema"},
+    "meta": {"label": "Input", "strict_source": "workflow"},
     "kind": "missing_field",
 }
 COVERAGE = {
@@ -151,7 +151,7 @@ def _assert_typed(exc: ContractValidationError):
     assert issue.config_section == "states"
     assert issue.outcome == "error"
     assert issue.meta.label == "Input"
-    assert issue.meta.strict_source == "input_schema"
+    assert issue.meta.strict_source == "workflow"
     assert issue.kind == "missing_field"
     assert exc.warnings[0].id == "w1"
     assert exc.coverage.validated_states == 1
@@ -206,6 +206,7 @@ def test_dry_run_posts_validate_with_error_format_and_returns_result():
     }
     assert isinstance(result, WorkflowSaveResult)
     assert result.warnings[0].id == "w1"
+    assert result.data == {}
 
 
 def test_dry_run_omits_unset_optionals():
@@ -318,3 +319,20 @@ def test_yaml_config_round_trips_contract_keys_through_save_and_read():
         ):
             assert key in text
         assert text == YAML_ROUND_TRIP
+
+
+def test_strict_source_constants_match_backend_values():
+    from codemie_sdk.models import workflow_validation as wv
+
+    assert wv.STRICT_SOURCE_WORKFLOW == "workflow"
+    assert wv.STRICT_SOURCE_STATE == "state"
+    assert not hasattr(wv, "STRICT_SOURCE_INPUT_SCHEMA")
+
+
+def test_save_result_behaves_like_a_dict_over_data():
+    result = WorkflowSaveResult.model_validate({"data": {"id": "wf-1", "name": "n"}})
+    assert dict(result) == {"id": "wf-1", "name": "n"}
+    assert list(result) == ["id", "name"]
+    assert len(result) == 2
+    assert list(result.items()) == [("id", "wf-1"), ("name", "n")]
+    assert list(result.values()) == ["wf-1", "n"]

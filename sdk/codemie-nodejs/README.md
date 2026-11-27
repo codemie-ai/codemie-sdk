@@ -873,7 +873,7 @@ Issue text comes from the workflow author. Escape it before you render it as HTM
 
 **Runtime findings**
 
-Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` yourself; the SDK's grouping helper is internal. Findings depend on an unmerged backend branch, so until it ships they are empty.
+Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
 #### Workflow Execution
 
