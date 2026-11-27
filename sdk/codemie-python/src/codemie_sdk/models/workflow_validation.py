@@ -84,6 +84,29 @@ class WorkflowSaveResult(_DictLike):
     warnings_truncated: bool = False
 
 
+class WorkflowFinding(BaseModel):
+    """One runtime finding recorded for a workflow execution.
+
+    ``check`` and ``mode`` are open strings. Depends on an unmerged backend
+    branch; until it ships, executions carry no findings.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: Optional[str] = None
+    execution_state_id: Optional[str] = None
+    state_id: Optional[str] = None
+    iteration_key: Optional[str] = None
+    check: Optional[str] = None
+    field: Optional[str] = None
+    expected: Optional[Any] = None
+    actual: Optional[Any] = None
+    mode: Optional[str] = None
+    message: Optional[str] = None
+    provenance: Optional[str] = None
+    date: Optional[str] = None
+
+
 class ContractValidationError(requests.HTTPError):
     """A workflow save or dry-run was rejected by contract validation.
 

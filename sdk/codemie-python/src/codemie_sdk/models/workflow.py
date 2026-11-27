@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from codemie_sdk.models.common import User, TokensUsage
 from codemie_sdk.models.headroom import HeadroomOverride
+from codemie_sdk.models.workflow_validation import WorkflowFinding
 
 
 class WorkflowMode(StrEnum):
@@ -161,6 +162,18 @@ class WorkflowExecution(BaseModel):
     conversation_id: str | None = None
     tokens_usage: TokensUsage | None = None
     attributes: dict[str, str] | None = None
+    # Runtime findings. These three fields depend on an unmerged backend
+    # branch; older backends omit them and the defaults apply.
+    findings: list[WorkflowFinding] = Field(default_factory=list)
+    findings_total: int | None = None
+    dropped_count: int | None = None
+
+    def findings_by_state(self) -> dict[str, list[WorkflowFinding]]:
+        """Group ``findings`` by ``state_id``."""
+        grouped: dict[str, list[WorkflowFinding]] = {}
+        for finding in self.findings:
+            grouped.setdefault(finding.state_id, []).append(finding)
+        return grouped
 
 
 class WorkflowEvaluationRequest(BaseModel):
