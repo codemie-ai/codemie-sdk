@@ -1,4 +1,5 @@
 import type { AnyJson } from "../models/common";
+import type { ContractCoverage, ContractIssue } from "../models/workflow";
 
 /** Useful diagnostic context, excluding request headers, body and query values. */
 export interface ApiErrorRequestContext {
@@ -52,5 +53,35 @@ export class NotFoundError extends ApiError {
       details?.body,
     );
     this.name = "NotFoundError";
+  }
+}
+
+/**
+ * A workflow save or dry-run was rejected by contract validation (HTTP 400
+ * with error.details.error_type "contract_validation"). Issue text comes from
+ * the workflow author: escape it before rendering it as HTML.
+ */
+export class WorkflowValidationError extends ApiError {
+  errors: ContractIssue[];
+  warnings: ContractIssue[];
+  coverage?: ContractCoverage | null;
+  warningsTruncated: boolean;
+
+  constructor(
+    message: string,
+    details: {
+      errors: ContractIssue[];
+      warnings?: ContractIssue[];
+      coverage?: ContractCoverage | null;
+      warningsTruncated?: boolean;
+    },
+    source?: ApiError,
+  ) {
+    super(message, source?.statusCode ?? 400, source?.response, source?.request, source?.body);
+    this.name = "WorkflowValidationError";
+    this.errors = details.errors;
+    this.warnings = details.warnings ?? [];
+    this.coverage = details.coverage ?? null;
+    this.warningsTruncated = details.warningsTruncated ?? false;
   }
 }
