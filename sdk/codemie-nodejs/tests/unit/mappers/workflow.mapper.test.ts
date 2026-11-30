@@ -1,10 +1,11 @@
 import { describe, it, expect } from "@jest/globals";
 import { WorkflowMapper } from "../../../src/mappers/workflow.mapper";
-import type { WorkflowResponse, WorkflowExecutionResponse } from "../../../src/models";
+import type { WorkflowResponse, WorkflowExecutionResponse, WorkflowExecution } from "../../../src/models";
 import {
   WorkflowMode,
   ExecutionStatus,
   OUTCOME_UNVERIFIED,
+  OUTCOME_WARNING,
   type WorkflowFinding,
 } from "../../../src/models/workflow";
 
@@ -246,6 +247,28 @@ describe("WorkflowMapper", () => {
       expect(result.dropped_count).toBe(4);
     });
 
+    it("passes an object provenance through", () => {
+      const provenance = { source: "runtime", check_id: "c1" };
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({
+        ...base,
+        findings: [{ state_id: "s1", provenance }],
+      });
+      expect(result.findings?.[0].provenance).toEqual(provenance);
+    });
+
+    it("allows building a WorkflowExecution without the findings fields", () => {
+      const execution: WorkflowExecution = {
+        id: "1",
+        execution_id: "e1",
+        workflow_id: "w1",
+        overall_status: ExecutionStatus.SUCCEEDED,
+        created_date: "2025-01-01",
+        prompt: "p",
+        created_by: { username: "u", name: "U" },
+      };
+      expect(execution.findings).toBeUndefined();
+    });
+
     it("defaults on old-shape bodies", () => {
       const result = WorkflowMapper.mapWorkflowExecutionResponse(base);
       expect(result.findings).toEqual([]);
@@ -270,18 +293,22 @@ describe("WorkflowMapper", () => {
       expect(result.id).toBe("w1");
       expect(result.message).toBe("ok");
       expect(result.warnings).toEqual([]);
+      expect(result.warnings_truncated).toBe(0);
     });
 
     it("keeps unknown outcome vocabulary", () => {
       const result = WorkflowMapper.mapSaveResult({
-        warnings: [{ id: "x", outcome: "future_outcome" }, { outcome: OUTCOME_UNVERIFIED }],
+        warnings: [{ id: "x", outcome: "future_outcome" }, { outcome: OUTCOME_UNVERIFIED }, { outcome: OUTCOME_WARNING }],
         coverage: { validated_states: 1, total_states: 2, uncovered_state_ids: ["s2"] },
-        warnings_truncated: true,
+        warnings_truncated: 2,
       });
       expect(result.warnings?.[0].outcome).toBe("future_outcome");
-      expect(result.warnings?.[1].outcome).toBe("unverified");
+      expect(result.warnings?.[1].outcome).toBe("UNVERIFIED");
+      expect(result.warnings?.[1].outcome).toBe(OUTCOME_UNVERIFIED);
+      expect(result.warnings?.[1].outcome).not.toBe(result.warnings?.[2].outcome);
+      expect(result.warnings?.[2].outcome).toBe(OUTCOME_WARNING);
       expect(result.coverage?.total_states).toBe(2);
-      expect(result.warnings_truncated).toBe(true);
+      expect(result.warnings_truncated).toBe(2);
     });
   });
 });

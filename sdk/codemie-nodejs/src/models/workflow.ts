@@ -79,9 +79,9 @@ export interface Workflow {
 }
 
 /** Contract issue outcomes. The field is an open string; unknown values pass through. */
-export const OUTCOME_ERROR = "error";
-export const OUTCOME_WARNING = "warning";
-export const OUTCOME_UNVERIFIED = "unverified";
+export const OUTCOME_ERROR = "ERROR";
+export const OUTCOME_WARNING = "WARNING";
+export const OUTCOME_UNVERIFIED = "UNVERIFIED";
 
 /** Known values of other open-string vocabularies; unknown values still pass through. */
 export const KIND_CONTRACT_VALIDATION = "contract_validation";
@@ -128,7 +128,8 @@ export interface WorkflowSaveResult {
   message?: string | null;
   warnings: ContractIssue[];
   coverage?: ContractCoverage | null;
-  warnings_truncated: boolean;
+  /** Number of warnings omitted by the backend cap; 0 when none */
+  warnings_truncated: number;
   [key: string]: unknown;
 }
 
@@ -148,7 +149,7 @@ export interface WorkflowFinding {
   actual?: unknown;
   mode?: string | null;
   message?: string | null;
-  provenance?: string | null;
+  provenance?: Record<string, unknown> | null;
   date?: string | null;
 }
 
@@ -215,11 +216,11 @@ export interface WorkflowExecution {
   /** Token usage statistics */
   tokens_usage?: TokensUsage;
   /** Runtime findings for this execution (empty on older backends) */
-  findings: WorkflowFinding[];
+  findings?: WorkflowFinding[];
   /** Total findings recorded, including dropped ones */
-  findings_total: number;
+  findings_total?: number;
   /** Findings recorded but not returned */
-  dropped_count: number;
+  dropped_count?: number;
 }
 
 /** Model for workflow execution state thought */

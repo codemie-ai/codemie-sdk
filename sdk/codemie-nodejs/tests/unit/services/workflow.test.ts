@@ -129,7 +129,7 @@ describe("WorkflowService", () => {
       const result = await service.create(createRequest);
 
       expect(apiHandler.post).toHaveBeenCalledWith("/v1/workflows", createRequest);
-      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: false });
+      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: 0 });
     });
 
     it("should handle API errors during creation", async () => {
@@ -156,7 +156,7 @@ describe("WorkflowService", () => {
       const result = await service.update("123", updateRequest);
 
       expect(apiHandler.put).toHaveBeenCalledWith("/v1/workflows/123", updateRequest);
-      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: false });
+      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: 0 });
     });
 
     it("should handle API errors during update", async () => {
@@ -484,7 +484,7 @@ describe("WorkflowService", () => {
       path: "a.b",
       state_id: "s1",
       config_line: 3,
-      outcome: "blocked",
+      outcome: "ERROR",
       meta: { label: "L", strict_source: "x" },
       kind: "k",
     };
@@ -504,7 +504,7 @@ describe("WorkflowService", () => {
           errors: [issue],
           warnings: [{ id: "w1", message: "warn" }],
           coverage,
-          warnings_truncated: true,
+          warnings_truncated: 2,
         },
       },
     };
@@ -524,7 +524,7 @@ describe("WorkflowService", () => {
       expect(apiHandler.post).toHaveBeenCalledWith("/v1/workflows", params, json);
       expect(result.warnings).toEqual([issue]);
       expect(result.coverage).toEqual(coverage);
-      expect(result.warnings_truncated).toBe(false);
+      expect(result.warnings_truncated).toBe(0);
     });
 
     it("update with typedErrors sends error_format", async () => {
@@ -543,7 +543,20 @@ describe("WorkflowService", () => {
       expect(err.errors).toEqual([issue]);
       expect(err.warnings).toEqual([{ id: "w1", message: "warn" }]);
       expect(err.coverage).toEqual(coverage);
-      expect(err.warningsTruncated).toBe(true);
+      expect(err.warningsTruncated).toBe(2);
+    });
+
+    it("typed error without warnings_truncated exposes 0", async () => {
+      const { warnings_truncated: _omit, ...details } = contractBody.error.details;
+      apiHandler.post.mockRejectedValue(apiError(400, { error: { details } }));
+      const err = await service.create(params, { typedErrors: true }).catch((e) => e);
+      expect(err.warningsTruncated).toBe(0);
+    });
+
+    it("save result passes warnings_truncated count through", async () => {
+      apiHandler.post.mockResolvedValue({ message: "ok", warnings_truncated: 2 });
+      const result = await service.create(params, { typedErrors: true });
+      expect(result.warnings_truncated).toBe(2);
     });
 
     it("does not convert contract 400 without typedErrors", async () => {
@@ -553,7 +566,7 @@ describe("WorkflowService", () => {
     });
 
     it("dryRun posts to validate with error_format and throws typed error", async () => {
-      apiHandler.post.mockResolvedValueOnce({ message: "valid", warnings: [issue] });
+      apiHandler.post.mockResolvedValueOnce({ message: "valid", warnings: [issue], warnings_truncated: 2 });
       const ok = await service.dryRun({ yaml_config: "x: 1", project: "p", mode: "Sequential", name: "n" });
       expect(apiHandler.post).toHaveBeenCalledWith(
         "/v1/workflows/validate",
@@ -561,6 +574,7 @@ describe("WorkflowService", () => {
         json,
       );
       expect(ok.warnings).toEqual([issue]);
+      expect(ok.warnings_truncated).toBe(2);
 
       apiHandler.post.mockRejectedValueOnce(apiError(400, contractBody));
       await expect(service.dryRun({ yaml_config: "x", project: "p" })).rejects.toBeInstanceOf(

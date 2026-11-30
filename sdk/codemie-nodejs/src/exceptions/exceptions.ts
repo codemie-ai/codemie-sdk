@@ -65,7 +65,8 @@ export class WorkflowValidationError extends ApiError {
   errors: ContractIssue[];
   warnings: ContractIssue[];
   coverage?: ContractCoverage | null;
-  warningsTruncated: boolean;
+  /** Number of warnings omitted by the backend cap; 0 when none */
+  warningsTruncated: number;
 
   constructor(
     message: string,
@@ -73,7 +74,7 @@ export class WorkflowValidationError extends ApiError {
       errors: ContractIssue[];
       warnings?: ContractIssue[];
       coverage?: ContractCoverage | null;
-      warningsTruncated?: boolean;
+      warningsTruncated?: number;
     },
     source?: ApiError,
   ) {
@@ -82,6 +83,6 @@ export class WorkflowValidationError extends ApiError {
     this.errors = details.errors;
     this.warnings = details.warnings ?? [];
     this.coverage = details.coverage ?? null;
-    this.warningsTruncated = details.warningsTruncated ?? false;
+    this.warningsTruncated = details.warningsTruncated ?? 0;
   }
 }

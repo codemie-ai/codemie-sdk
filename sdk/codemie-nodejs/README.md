@@ -848,7 +848,7 @@ const result = await client.workflows.delete("workflow-id");
 
 **Typed save result, contract errors and dry-run**
 
-`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is `true` when the backend dropped warnings to stay under its cap.
+`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants).
 
 ```typescript
 import { WorkflowValidationError } from "codemie-sdk";

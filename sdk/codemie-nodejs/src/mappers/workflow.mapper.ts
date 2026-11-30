@@ -50,7 +50,7 @@ export class WorkflowMapper {
     return {
       ...body,
       warnings: (body.warnings as WorkflowSaveResult["warnings"] | undefined) ?? [],
-      warnings_truncated: (body.warnings_truncated as boolean | undefined) ?? false,
+      warnings_truncated: (body.warnings_truncated as number | undefined) ?? 0,
     };
   }
 

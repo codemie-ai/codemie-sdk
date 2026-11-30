@@ -189,7 +189,7 @@ function toContractError(error: ApiError): WorkflowValidationError | undefined {
       errors: details.errors as ContractIssue[],
       warnings: Array.isArray(details.warnings) ? (details.warnings as ContractIssue[]) : [],
       coverage: (details.coverage as ContractCoverage | null | undefined) || null,
-      warningsTruncated: details.warnings_truncated === true,
+      warningsTruncated: typeof details.warnings_truncated === "number" ? details.warnings_truncated : 0,
     },
     error,
   );
