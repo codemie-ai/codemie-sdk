@@ -813,7 +813,7 @@ result = client.workflows.delete("workflow-id")
 
 **Typed save result, contract errors and dry-run**
 
-`create_workflow` and `update` return a `WorkflowSaveResult` with `message`, `data` (the saved workflow), `warnings`, `coverage` and `warnings_truncated`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is `True` when the backend dropped warnings to stay under its cap.
+`create_workflow` and `update` return a `WorkflowSaveResult` with `message`, `data` (the saved workflow), `warnings`, `coverage` and `warnings_truncated`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Attribute reads that are not model fields fall back to `data`, so `result.id` still returns the workflow ID.
 
 Dict-like access (`result["id"]`, `result.get(...)`) still works and reads `data`, as the old return value did. It is a second access path that will be deprecated later; read `result.data` in new code.
 

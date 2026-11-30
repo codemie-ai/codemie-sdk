@@ -12,6 +12,7 @@ from codemie_sdk.models.workflow import (
 )
 from codemie_sdk.models.workflow_validation import (
     OUTCOME_UNVERIFIED,
+    OUTCOME_ERROR,
     OUTCOME_WARNING,
     ContractValidationError,
     WorkflowSaveResult,
@@ -29,7 +30,7 @@ ISSUE = {
     "config_line": 7,
     "config_path": "states[0]",
     "config_section": "states",
-    "outcome": "error",
+    "outcome": "ERROR",
     "meta": {"label": "Input", "strict_source": "workflow"},
     "kind": "missing_field",
 }
@@ -49,7 +50,7 @@ CONTRACT_BODY = {
             "errors": [ISSUE],
             "warnings": [{"id": "w1", "outcome": OUTCOME_WARNING}],
             "coverage": COVERAGE,
-            "warnings_truncated": True,
+            "warnings_truncated": 2,
         },
     }
 }
@@ -107,6 +108,10 @@ def test_create_returns_typed_result_with_warnings_and_coverage():
     assert [w.outcome for w in result.warnings] == [OUTCOME_WARNING, OUTCOME_UNVERIFIED]
     assert result.coverage.total_states == 3
     assert result["id"] == "wf-1"
+    assert result.id == "wf-1"
+    assert getattr(result, "id", None) == "wf-1"
+    assert getattr(result, "missing", None) is None
+    assert result.warnings_truncated == 0
 
 
 def test_update_returns_typed_result_with_warnings_and_coverage():
@@ -117,6 +122,17 @@ def test_update_returns_typed_result_with_warnings_and_coverage():
     assert len(result.warnings) == 2
     assert result.coverage.uncovered_state_ids == ["s2", "s3"]
     assert result["id"] == "wf-1"
+    assert result.id == "wf-1"
+    assert getattr(result, "id", None) == "wf-1"
+    assert getattr(result, "missing", None) is None
+
+
+def test_save_with_truncated_count_exposes_it():
+    body = {**SAVE_BODY, "warnings_truncated": 2}
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _resp(200, body)
+        result = _service().create_workflow(_create_req())
+    assert result.warnings_truncated == 2
 
 
 def test_default_save_sends_no_error_format():
@@ -149,14 +165,14 @@ def _assert_typed(exc: ContractValidationError):
     assert issue.config_line == 7
     assert issue.config_path == "states[0]"
     assert issue.config_section == "states"
-    assert issue.outcome == "error"
+    assert issue.outcome == OUTCOME_ERROR
     assert issue.meta.label == "Input"
     assert issue.meta.strict_source == "workflow"
     assert issue.kind == "missing_field"
     assert exc.warnings[0].id == "w1"
     assert exc.coverage.validated_states == 1
     assert exc.coverage.uncovered_state_ids == ["s2", "s3"]
-    assert exc.warnings_truncated is True
+    assert exc.warnings_truncated == 2
     assert isinstance(exc.__cause__, requests.HTTPError)
 
 
@@ -188,7 +204,11 @@ def test_contract_400_without_opt_in_still_is_plain_when_not_requested():
 
 
 def test_dry_run_posts_validate_with_error_format_and_returns_result():
-    body = {"message": "valid", "warnings": [{"id": "w1", "outcome": "warning"}]}
+    body = {
+        "message": "valid",
+        "warnings": [{"id": "w1", "outcome": OUTCOME_WARNING}],
+        "warnings_truncated": 2,
+    }
     with patch("codemie_sdk.utils.http.requests.post") as post:
         post.return_value = _resp(200, body)
         result = _service().dry_run_workflow(
@@ -207,6 +227,7 @@ def test_dry_run_posts_validate_with_error_format_and_returns_result():
     assert isinstance(result, WorkflowSaveResult)
     assert result.warnings[0].id == "w1"
     assert result.data == {}
+    assert result.warnings_truncated == 2
 
 
 def test_dry_run_omits_unset_optionals():

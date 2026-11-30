@@ -5,9 +5,9 @@ from typing import Any, Dict, List, Optional
 import requests
 from pydantic import BaseModel, ConfigDict, Field
 
-OUTCOME_ERROR = "error"
-OUTCOME_WARNING = "warning"
-OUTCOME_UNVERIFIED = "unverified"
+OUTCOME_ERROR = "ERROR"
+OUTCOME_WARNING = "WARNING"
+OUTCOME_UNVERIFIED = "UNVERIFIED"
 
 # Known values of other open-string vocabularies; unknown values still parse.
 KIND_CONTRACT_VALIDATION = "contract_validation"
@@ -27,6 +27,18 @@ class _DictLike(BaseModel):
     """
 
     data: Dict[str, Any] = Field(default_factory=dict)
+
+    def __getattr__(self, name: str) -> Any:
+        # Pydantic first (private attributes); fall back to ``data`` keys so
+        # ``result.id`` keeps working as it did on the old dict return value.
+        try:
+            return super().__getattr__(name)  # type: ignore[misc]
+        except AttributeError:
+            if not name.startswith("_"):
+                data = self.__dict__.get("data")
+                if isinstance(data, dict) and name in data:
+                    return data[name]
+            raise
 
     def __getitem__(self, key: str) -> Any:
         return self.data[key]
@@ -100,7 +112,8 @@ class WorkflowSaveResult(_DictLike):
     message: Optional[str] = None
     warnings: List[ContractIssue] = Field(default_factory=list)
     coverage: Optional[ContractCoverage] = None
-    warnings_truncated: bool = False
+    warnings_truncated: int = 0
+    """Number of warnings omitted by the backend cap; 0 when none."""
 
 
 class WorkflowFinding(BaseModel):
@@ -122,7 +135,7 @@ class WorkflowFinding(BaseModel):
     actual: Optional[Any] = None
     mode: Optional[str] = None
     message: Optional[str] = None
-    provenance: Optional[str] = None
+    provenance: Optional[Dict[str, Any]] = None
     date: Optional[str] = None
 
 
@@ -142,7 +155,7 @@ class ContractValidationError(requests.HTTPError):
         errors: List[ContractIssue],
         warnings: List[ContractIssue],
         coverage: Optional[ContractCoverage] = None,
-        warnings_truncated: bool = False,
+        warnings_truncated: int = 0,
         response: Any = None,
     ):
         super().__init__(message, response=response)

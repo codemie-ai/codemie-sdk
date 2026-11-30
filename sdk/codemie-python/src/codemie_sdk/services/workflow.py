@@ -104,7 +104,7 @@ class WorkflowService:
                 coverage=ContractCoverage.model_validate(coverage)
                 if coverage
                 else None,
-                warnings_truncated=bool(details.get("warnings_truncated", False)),
+                warnings_truncated=int(details.get("warnings_truncated") or 0),
                 response=response,
             )
         except (ValueError, KeyError, TypeError, AttributeError):

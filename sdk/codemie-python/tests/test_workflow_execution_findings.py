@@ -34,7 +34,7 @@ def _finding(fid, state_id, check="schema", mode="warn"):
         "actual": "str",
         "mode": mode,
         "message": "m",
-        "provenance": "runtime",
+        "provenance": {"source": "runtime", "check_id": "c1"},
         "date": "2026-01-01T00:00:00",
         "unknown_extra": 1,
     }
@@ -91,3 +91,8 @@ def test_create_passes_counts_without_findings_key():
     assert result["findings_total"] == 4
     assert result["dropped_count"] == 1
     assert "findings" not in result
+
+
+def test_finding_provenance_object_parses():
+    ex = WorkflowExecution.model_validate(_body(findings=[_finding("1", "s1")]))
+    assert ex.findings[0].provenance == {"source": "runtime", "check_id": "c1"}

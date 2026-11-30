@@ -15,7 +15,7 @@ def test_old_shape_body_parses_with_empty_warnings_and_no_coverage():
     assert result.message == "ok"
     assert result.warnings == []
     assert result.coverage is None
-    assert result.warnings_truncated is False
+    assert result.warnings_truncated == 0
 
 
 def test_unknown_outcome_parses_as_raw_string():
@@ -28,9 +28,9 @@ def test_warning_and_unverified_are_distinguishable():
     unv = ContractIssue.model_validate({"outcome": OUTCOME_UNVERIFIED})
     assert warn.outcome != unv.outcome
     assert {OUTCOME_ERROR, OUTCOME_WARNING, OUTCOME_UNVERIFIED} == {
-        "error",
-        "warning",
-        "unverified",
+        "ERROR",
+        "WARNING",
+        "UNVERIFIED",
     }
 
 
@@ -48,13 +48,13 @@ def test_full_body_parses_nested_models():
                 }
             ],
             "coverage": {"validated_states": 1, "total_states": 2},
-            "warnings_truncated": True,
+            "warnings_truncated": 2,
         }
     )
     assert result.warnings[0].meta.strict_source == "s"
     assert isinstance(result.coverage, ContractCoverage)
     assert result.coverage.uncovered_state_ids == []
-    assert result.warnings_truncated is True
+    assert result.warnings_truncated == 2
 
 
 def test_dict_like_access_over_data():
