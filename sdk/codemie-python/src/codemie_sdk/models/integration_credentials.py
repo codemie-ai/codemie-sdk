@@ -19,12 +19,16 @@ integration type, and each ``<Type><KeyName>Options`` enum lists the stored
 values of a select field. Members are ``StrEnum`` members, so ``str()``, f-strings and JSON all give the
 plain value and ``CredentialValues.key`` stays a ``str``.
 
+Keys are the names the platform stores (UI forms and the backend's
+``LIST_OF_SENSITIVE_FIELDS``), not the tool config field names; the backend
+encrypts and masks values by exact key match.
+
 Two registries map enums to integration types: ``KEY_ENUMS`` and
 ``OPTION_ENUMS``. A test compares them with a committed snapshot of the
-backend's key sets (``tests/data/credential_snapshot.json``); it does not query
-a live platform. To refresh the snapshot, re-read the key sets from the backend's
-tool configuration classes, update the JSON and its ``source.captured`` date, then
-rerun the test.
+platform's stored key sets (``tests/data/credential_snapshot.json``); it does not
+query a live platform. To refresh the snapshot, re-read the stored keys from the
+UI forms and the backend, update the JSON, its ``sensitive`` list and its
+``source.captured`` date, then rerun the test.
 
 ``MsTeamsKeys.ASSISTANT_IDS`` and ``WebhookKeys.GITLAB_FILTER_MR_ACTIONS`` are
 UI-only keys in the snapshot: the UI defines them, the backend does not.
@@ -48,6 +52,8 @@ class JiraKeys(StrEnum):
     TOKEN = "token"
     CLOUD = "cloud"
     AUTH_TYPE = "auth_type"
+    CLIENT_ID = "client_id"
+    CLIENT_SECRET = "client_secret"
 
 
 class ConfluenceKeys(StrEnum):
@@ -58,6 +64,8 @@ class ConfluenceKeys(StrEnum):
     TOKEN = "token"
     CLOUD = "cloud"
     AUTH_TYPE = "auth_type"
+    CLIENT_ID = "client_id"
+    CLIENT_SECRET = "client_secret"
 
 
 class GitKeys(StrEnum):
@@ -69,6 +77,9 @@ class GitKeys(StrEnum):
     APP_ID = "app_id"
     PRIVATE_KEY = "private_key"
     INSTALLATION_ID = "installation_id"
+    INSTANCE_URL = "instance_url"
+    CLIENT_ID = "client_id"
+    CLIENT_SECRET = "client_secret"
 
 
 class KubernetesKeys(StrEnum):
@@ -82,16 +93,16 @@ class KubernetesKeys(StrEnum):
 class AwsKeys(StrEnum):
     """Credential keys of the AWS integration."""
 
-    REGION = "region"
-    ACCESS_KEY_ID = "access_key_id"
-    SECRET_ACCESS_KEY = "secret_access_key"
-    SESSION_TOKEN = "session_token"
+    REGION = "aws_region"
+    ACCESS_KEY_ID = "aws_access_key_id"
+    SECRET_ACCESS_KEY = "aws_secret_access_key"
+    SESSION_TOKEN = "aws_session_token"
 
 
 class GcpKeys(StrEnum):
     """Credential keys of the GCP integration."""
 
-    SERVICE_ACCOUNT_KEY = "service_account_key"
+    GCP_API_KEY = "gcp_api_key"
 
 
 class KeycloakKeys(StrEnum):
@@ -117,7 +128,8 @@ class ElasticKeys(StrEnum):
     """Credential keys of the Elastic integration."""
 
     URL = "url"
-    API_KEY = "api_key"
+    API_KEY_ID = "elastic_api_key_id"
+    API_KEY = "elastic_api_key"
 
 
 class OpenApiKeys(StrEnum):
@@ -184,7 +196,7 @@ class SqlKeys(StrEnum):
 class TelegramKeys(StrEnum):
     """Credential keys of the Telegram integration."""
 
-    BOT_TOKEN = "bot_token"
+    TOKEN = "token"
 
 
 class ZephyrScaleKeys(StrEnum):
@@ -364,6 +376,7 @@ class GitAuthTypeOptions(StrEnum):
 
     PAT = "pat"
     GITHUB_APP = "github_app"
+    OAUTH = "oauth"
 
 
 class ExchangeAuthTypeOptions(StrEnum):

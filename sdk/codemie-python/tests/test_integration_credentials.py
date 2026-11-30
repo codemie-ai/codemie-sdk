@@ -177,3 +177,45 @@ def test_registries_are_read_only():
         KEY_ENUMS[CredentialTypes.JIRA] = None
     with pytest.raises(TypeError):
         OPTION_ENUMS[(CredentialTypes.JIRA, "auth_type")] = None
+
+
+SECRET_MARKERS = ("secret", "token", "password", "key")
+
+# Secret-like keys the platform stores but does not list as sensitive. They
+# mirror the platform and are not SDK errors; remove an entry once the platform
+# encrypts the key.
+KNOWN_UNMASKED = {"Webhook.github_webhook_secret", "Webhook.gitlab_webhook_token"}
+
+
+def _is_secret_like(key: str) -> bool:
+    if key.endswith("_id") or key.endswith("_ids"):
+        return False
+    return any(marker in key for marker in SECRET_MARKERS)
+
+
+def test_secret_like_keys_are_in_sensitive_list():
+    sensitive = set(SNAPSHOT["sensitive"])
+    missing = {
+        f"{cred_type.value}.{member.value}"
+        for cred_type, enum_cls in KEY_ENUMS.items()
+        for member in enum_cls
+        if _is_secret_like(member.value) and member.value not in sensitive
+    }
+    assert missing == KNOWN_UNMASKED
+
+
+def test_keys_match_stored_names():
+    from codemie_sdk.models.integration_credentials import (
+        AwsKeys,
+        ElasticKeys,
+        GcpKeys,
+        GitAuthTypeOptions,
+        TelegramKeys,
+    )
+
+    assert AwsKeys.SECRET_ACCESS_KEY == "aws_secret_access_key"
+    assert GcpKeys.GCP_API_KEY == "gcp_api_key"
+    assert TelegramKeys.TOKEN == "token"
+    assert {"API_KEY_ID", "API_KEY"} <= set(ElasticKeys.__members__)
+    assert ElasticKeys.API_KEY_ID == "elastic_api_key_id"
+    assert GitAuthTypeOptions("oauth") is GitAuthTypeOptions.OAUTH
