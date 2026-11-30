@@ -17,54 +17,6 @@ MODE_WARN = "warn"
 MODE_STRICT = "strict"
 
 
-class _DictLike(BaseModel):
-    """Read-only mapping access over the ``data`` object of a save result.
-
-    ``create_workflow`` and ``update`` used to return the ``data`` dict
-    directly, so existing callers index the result. This keeps them working.
-    It is a second access path to ``data`` and is meant to be deprecated
-    later; new code should read ``result.data``.
-    """
-
-    data: Dict[str, Any] = Field(default_factory=dict)
-
-    def __getattr__(self, name: str) -> Any:
-        # Pydantic first (private attributes); fall back to ``data`` keys so
-        # ``result.id`` keeps working as it did on the old dict return value.
-        try:
-            return super().__getattr__(name)  # type: ignore[misc]
-        except AttributeError:
-            if not name.startswith("_"):
-                data = self.__dict__.get("data")
-                if isinstance(data, dict) and name in data:
-                    return data[name]
-            raise
-
-    def __getitem__(self, key: str) -> Any:
-        return self.data[key]
-
-    def get(self, key: str, default: Any = None) -> Any:
-        return self.data.get(key, default)
-
-    def __contains__(self, key: object) -> bool:
-        return key in self.data
-
-    def keys(self) -> Any:
-        return self.data.keys()
-
-    def items(self) -> Any:
-        return self.data.items()
-
-    def values(self) -> Any:
-        return self.data.values()
-
-    def __iter__(self) -> Any:  # type: ignore[override]
-        return iter(self.data)
-
-    def __len__(self) -> int:
-        return len(self.data)
-
-
 class ContractIssueMeta(BaseModel):
     """Display metadata for a contract issue."""
 
@@ -90,6 +42,13 @@ class ContractIssue(BaseModel):
     outcome: Optional[str] = None
     meta: Optional[ContractIssueMeta] = None
     kind: Optional[str] = None
+    # Fields of integration warnings (``consumer_slot``,
+    # ``tool_access_owner_integration``); absent on contract findings.
+    assistant_ref: Optional[str] = None
+    tool_name: Optional[str] = None
+    credential_type: Optional[str] = None
+    step_id: Optional[str] = None
+    integration_alias: Optional[str] = None
 
 
 class ContractCoverage(BaseModel):
@@ -104,8 +63,70 @@ class ContractCoverage(BaseModel):
     cap_reached: Optional[bool] = None
 
 
-class WorkflowSaveResult(_DictLike):
-    """Result of creating or updating a workflow."""
+class WorkflowSaveResult(dict):
+    """Result of creating or updating a workflow.
+
+    A ``dict`` whose items are the keys of the saved workflow (the ``data``
+    object of the response), exactly as ``create_workflow`` and ``update``
+    returned before, so ``json.dumps``, ``isinstance(result, dict)``, ``==``,
+    ``copy``, ``|``, ``setdefault`` and ``update`` keep working. The rest of
+    the response is on attributes: ``message``, ``warnings``, ``coverage`` and
+    ``warnings_truncated`` (number of warnings the backend omitted; 0 when
+    none). ``result.data`` returns the saved workflow as a plain dict. Reading
+    ``result.id`` falls back to the item of that name.
+    """
+
+    message: Optional[str]
+    warnings: List[ContractIssue]
+    coverage: Optional[ContractCoverage]
+    warnings_truncated: int
+
+    def __init__(
+        self,
+        data: Optional[Dict[str, Any]] = None,
+        *,
+        message: Optional[str] = None,
+        warnings: Optional[List[ContractIssue]] = None,
+        coverage: Optional[ContractCoverage] = None,
+        warnings_truncated: int = 0,
+    ):
+        super().__init__(data or {})
+        self.message = message
+        self.warnings = warnings if warnings is not None else []
+        self.coverage = coverage
+        self.warnings_truncated = warnings_truncated
+
+    @classmethod
+    def from_response(cls, body: Any) -> "WorkflowSaveResult":
+        """Build the result from the whole response body."""
+        body = body if isinstance(body, dict) else {}
+        data = body.get("data")
+        coverage = body.get("coverage")
+        return cls(
+            data if isinstance(data, dict) else {},
+            message=body.get("message"),
+            warnings=[
+                ContractIssue.model_validate(w) for w in body.get("warnings") or []
+            ],
+            coverage=ContractCoverage.model_validate(coverage)
+            if coverage is not None
+            else None,
+            warnings_truncated=int(body.get("warnings_truncated") or 0),
+        )
+
+    @property
+    def data(self) -> Dict[str, Any]:
+        """The saved workflow as a plain dict."""
+        return dict(self)
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_") and name in self:
+            return self[name]
+        raise AttributeError(name)
+
+
+class WorkflowDryRunResult(BaseModel):
+    """Result of a successful dry-run. Nothing is saved, so there is no ``data``."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -163,3 +184,35 @@ class ContractValidationError(requests.HTTPError):
         self.warnings = warnings
         self.coverage = coverage
         self.warnings_truncated = warnings_truncated
+
+    def __reduce__(self) -> Any:
+        # The keyword-only arguments defeat the default exception pickling,
+        # which calls ``cls(*args)``. The HTTP response is not carried over.
+        return (
+            _rebuild_contract_validation_error,
+            (
+                type(self),
+                self.args[0] if self.args else "",
+                self.errors,
+                self.warnings,
+                self.coverage,
+                self.warnings_truncated,
+            ),
+        )
+
+
+def _rebuild_contract_validation_error(
+    cls: Any,
+    message: str,
+    errors: List[ContractIssue],
+    warnings: List[ContractIssue],
+    coverage: Optional[ContractCoverage],
+    warnings_truncated: int,
+) -> ContractValidationError:
+    return cls(
+        message,
+        errors=errors,
+        warnings=warnings,
+        coverage=coverage,
+        warnings_truncated=warnings_truncated,
+    )

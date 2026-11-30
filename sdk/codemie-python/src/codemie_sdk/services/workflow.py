@@ -26,6 +26,7 @@ from ..models.workflow_validation import (
     ContractCoverage,
     ContractIssue,
     ContractValidationError,
+    WorkflowDryRunResult,
     WorkflowSaveResult,
 )
 from ..utils import ApiRequestHandler, TokenSource
@@ -58,8 +59,8 @@ class WorkflowService:
         endpoint: str,
         json_data: dict[str, Any],
         typed_errors: bool,
-    ) -> WorkflowSaveResult:
-        """Send a save or dry-run request and parse the whole body.
+    ) -> dict[str, Any]:
+        """Send a save or dry-run request and return the whole body.
 
         With ``typed_errors`` the request carries ``error_format=json``. A 400
         whose ``error.details.error_type`` is ``contract_validation`` is raised
@@ -81,7 +82,7 @@ class WorkflowService:
             if typed is None:
                 raise
             raise typed from exc
-        return WorkflowSaveResult.model_validate(body)
+        return body
 
     @staticmethod
     def _to_contract_error(exc: requests.HTTPError) -> ContractValidationError | None:
@@ -117,7 +118,7 @@ class WorkflowService:
         mode: str | None = None,
         name: str | None = None,
         description: str | None = None,
-    ) -> WorkflowSaveResult:
+    ) -> WorkflowDryRunResult:
         """Validate a workflow configuration without saving it.
 
         Calls ``POST /v1/workflows/validate`` with ``error_format=json``.
@@ -131,8 +132,8 @@ class WorkflowService:
             description: Optional workflow description
 
         Returns:
-            WorkflowSaveResult with ``message``, ``warnings``, ``coverage`` and
-            ``warnings_truncated``.
+            WorkflowDryRunResult with ``message``, ``warnings``, ``coverage``
+            and ``warnings_truncated``. It is always truthy.
 
         Raises:
             ContractValidationError: The configuration failed contract
@@ -148,7 +149,9 @@ class WorkflowService:
         ):
             if value is not None:
                 body[key] = value
-        return self._save("post", "/v1/workflows/validate", body, True)
+        return WorkflowDryRunResult.model_validate(
+            self._save("post", "/v1/workflows/validate", body, True) or {}
+        )
 
     def create_workflow(
         self, request: WorkflowCreateRequest, typed_errors: bool = False
@@ -170,10 +173,13 @@ class WorkflowService:
                 ``ContractValidationError`` on a contract validation rejection.
 
         Returns:
-            WorkflowSaveResult with the saved workflow on ``data`` (also
-            readable as ``result["id"]``), plus ``warnings`` and ``coverage``.
+            WorkflowSaveResult, a dict of the saved workflow (``result["id"]``)
+            with ``message``, ``warnings``, ``coverage`` and
+            ``warnings_truncated`` as attributes.
         """
-        return self._save("post", "/v1/workflows", request.model_dump(), typed_errors)
+        return WorkflowSaveResult.from_response(
+            self._save("post", "/v1/workflows", request.model_dump(), typed_errors)
+        )
 
     def generate(
         self,
@@ -238,14 +244,17 @@ class WorkflowService:
                 ``ContractValidationError`` on a contract validation rejection.
 
         Returns:
-            WorkflowSaveResult with the saved workflow on ``data`` (also
-            readable as ``result["id"]``), plus ``warnings`` and ``coverage``.
+            WorkflowSaveResult, a dict of the saved workflow (``result["id"]``)
+            with ``message``, ``warnings``, ``coverage`` and
+            ``warnings_truncated`` as attributes.
         """
-        return self._save(
-            "put",
-            f"/v1/workflows/{workflow_id}",
-            request.model_dump(exclude_none=True),
-            typed_errors,
+        return WorkflowSaveResult.from_response(
+            self._save(
+                "put",
+                f"/v1/workflows/{workflow_id}",
+                request.model_dump(exclude_none=True),
+                typed_errors,
+            )
         )
 
     def upload_icon(self, file_path: Path, content_type: str | None = None) -> dict:

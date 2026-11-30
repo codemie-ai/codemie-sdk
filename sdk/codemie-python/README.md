@@ -813,9 +813,9 @@ result = client.workflows.delete("workflow-id")
 
 **Typed save result, contract errors and dry-run**
 
-`create_workflow` and `update` return a `WorkflowSaveResult` with `message`, `data` (the saved workflow), `warnings`, `coverage` and `warnings_truncated`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Attribute reads that are not model fields fall back to `data`, so `result.id` still returns the workflow ID.
+`create_workflow` and `update` return a `WorkflowSaveResult`. It is a `dict` of the saved workflow, as these calls returned before, so `result["id"]`, `json.dumps(result)`, `isinstance(result, dict)`, `==`, `copy`, `|`, `setdefault` and `update` work. `message`, `warnings`, `coverage` and `warnings_truncated` are attributes, and `result.data` returns the saved workflow as a plain dict. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
 
-Dict-like access (`result["id"]`, `result.get(...)`) still works and reads `data`, as the old return value did. It is a second access path that will be deprecated later; read `result.data` in new code.
+`dry_run_workflow` returns a `WorkflowDryRunResult` (`message`, `warnings`, `coverage`, `warnings_truncated`). It has no saved workflow and is always truthy.
 
 ```python
 from codemie_sdk.models.workflow_validation import ContractValidationError

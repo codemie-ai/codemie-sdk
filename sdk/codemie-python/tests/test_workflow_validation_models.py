@@ -1,17 +1,22 @@
 """Tests for the typed workflow save/validation result models."""
 
+import json
+import pickle
+
 from codemie_sdk.models.workflow_validation import (
     OUTCOME_ERROR,
     OUTCOME_UNVERIFIED,
     OUTCOME_WARNING,
     ContractCoverage,
     ContractIssue,
+    ContractValidationError,
+    WorkflowDryRunResult,
     WorkflowSaveResult,
 )
 
 
 def test_old_shape_body_parses_with_empty_warnings_and_no_coverage():
-    result = WorkflowSaveResult.model_validate({"message": "ok", "data": {"id": "w1"}})
+    result = WorkflowSaveResult.from_response({"message": "ok", "data": {"id": "w1"}})
     assert result.message == "ok"
     assert result.warnings == []
     assert result.coverage is None
@@ -35,7 +40,7 @@ def test_warning_and_unverified_are_distinguishable():
 
 
 def test_full_body_parses_nested_models():
-    result = WorkflowSaveResult.model_validate(
+    result = WorkflowSaveResult.from_response(
         {
             "message": "ok",
             "data": {},
@@ -58,7 +63,7 @@ def test_full_body_parses_nested_models():
 
 
 def test_dict_like_access_over_data():
-    result = WorkflowSaveResult.model_validate(
+    result = WorkflowSaveResult.from_response(
         {"message": "ok", "data": {"id": "w1", "name": "n"}}
     )
     assert result["id"] == "w1"
@@ -67,3 +72,85 @@ def test_dict_like_access_over_data():
     assert "id" in result
     assert set(result.keys()) == {"id", "name"}
     assert result.data == {"id": "w1", "name": "n"}
+
+
+def test_save_result_is_a_real_dict_with_attributes():
+    result = WorkflowSaveResult.from_response(
+        {
+            "message": "ok",
+            "data": {"id": "w1"},
+            "warnings": [{"id": "i1"}],
+            "coverage": {"validated_states": 1, "total_states": 1},
+            "warnings_truncated": 3,
+        }
+    )
+    assert isinstance(result, dict)
+    assert result == {"id": "w1"}
+    assert json.loads(json.dumps(result)) == {"id": "w1"}
+    assert result.copy() == {"id": "w1"}
+    assert (result | {"x": 1}) == {"id": "w1", "x": 1}
+    assert result.setdefault("y", 2) == 2
+    result.update({"z": 3})
+    assert result.data == {"id": "w1", "y": 2, "z": 3}
+    assert result.id == "w1"
+    assert result.message == "ok"
+    assert result.warnings[0].id == "i1"
+    assert result.coverage.total_states == 1
+    assert result.warnings_truncated == 3
+
+
+def test_dry_run_result_is_truthy_and_carries_warnings():
+    result = WorkflowDryRunResult.model_validate(
+        {"message": "valid", "warnings": [{"id": "w1"}], "warnings_truncated": 1}
+    )
+    assert result
+    assert result.warnings[0].id == "w1"
+    assert result.warnings_truncated == 1
+
+
+def test_integration_warning_fields_are_kept():
+    slot = ContractIssue.model_validate(
+        {
+            "kind": "consumer_slot",
+            "assistant_ref": "a1",
+            "tool_name": "t",
+            "credential_type": "Jira",
+        }
+    )
+    assert (slot.assistant_ref, slot.tool_name, slot.credential_type) == (
+        "a1",
+        "t",
+        "Jira",
+    )
+    owner = ContractIssue.model_validate(
+        {
+            "kind": "tool_access_owner_integration",
+            "message": "m",
+            "step_id": "s1",
+            "tool_name": "t",
+            "integration_alias": "alias",
+        }
+    )
+    assert (owner.message, owner.step_id, owner.integration_alias) == (
+        "m",
+        "s1",
+        "alias",
+    )
+
+
+def test_contract_validation_error_pickle_round_trip():
+    err = ContractValidationError(
+        "rejected",
+        errors=[ContractIssue(id="e1", message="bad", state_id="s")],
+        warnings=[ContractIssue(id="w1", kind="consumer_slot", tool_name="t")],
+        coverage=ContractCoverage(validated_states=1, total_states=2),
+        warnings_truncated=4,
+    )
+    back = pickle.loads(pickle.dumps(err))
+    assert type(back) is ContractValidationError
+    assert str(back) == "rejected"
+    assert back.errors[0].id == "e1"
+    assert back.errors[0].state_id == "s"
+    assert back.warnings[0].tool_name == "t"
+    assert back.coverage.total_states == 2
+    assert back.warnings_truncated == 4

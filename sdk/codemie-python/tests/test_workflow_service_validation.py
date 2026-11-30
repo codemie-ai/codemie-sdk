@@ -15,6 +15,7 @@ from codemie_sdk.models.workflow_validation import (
     OUTCOME_ERROR,
     OUTCOME_WARNING,
     ContractValidationError,
+    WorkflowDryRunResult,
     WorkflowSaveResult,
 )
 from codemie_sdk.services.workflow import WorkflowService
@@ -224,9 +225,9 @@ def test_dry_run_posts_validate_with_error_format_and_returns_result():
         "name": "n",
         "description": "d",
     }
-    assert isinstance(result, WorkflowSaveResult)
+    assert isinstance(result, WorkflowDryRunResult)
+    assert result
     assert result.warnings[0].id == "w1"
-    assert result.data == {}
     assert result.warnings_truncated == 2
 
 
@@ -351,9 +352,31 @@ def test_strict_source_constants_match_backend_values():
 
 
 def test_save_result_behaves_like_a_dict_over_data():
-    result = WorkflowSaveResult.model_validate({"data": {"id": "wf-1", "name": "n"}})
+    result = WorkflowSaveResult({"id": "wf-1", "name": "n"})
     assert dict(result) == {"id": "wf-1", "name": "n"}
     assert list(result) == ["id", "name"]
     assert len(result) == 2
     assert list(result.items()) == [("id", "wf-1"), ("name", "n")]
     assert list(result.values()) == ["wf-1", "n"]
+
+
+def test_default_save_results_behave_like_the_old_dict():
+    import json
+
+    data = {"id": "wf-1", "name": "n"}
+    body = {"message": "ok", "data": data, "warnings_truncated": 2}
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _resp(200, body)
+        created = _service().create_workflow(_create_req())
+    with patch("codemie_sdk.utils.http.requests.put") as put:
+        put.return_value = _resp(200, body)
+        updated = _service().update("wf-1", _update_req())
+    for result in (created, updated):
+        assert isinstance(result, dict)
+        assert result == data
+        assert json.loads(json.dumps(result)) == data
+        assert result.data == data
+        assert result.message == "ok"
+        assert result.warnings == []
+        assert result.coverage is None
+        assert result.warnings_truncated == 2

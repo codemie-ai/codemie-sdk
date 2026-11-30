@@ -429,7 +429,7 @@ class WorkflowBuilder:
 
         Returns:
             The `WorkflowSaveResult` from `WorkflowService.create_workflow`/
-            `.update`: the saved workflow is on `.data` (`result["id"]` still
+            `.update`: the saved workflow as a dict (`result["id"]`
             works), with `.warnings` and `.coverage`.
 
         Raises:
