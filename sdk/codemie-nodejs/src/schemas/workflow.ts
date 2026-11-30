@@ -122,8 +122,8 @@ export const WorkflowDryRunParamsSchema = z
     yaml_config: z.string(),
     project: z.string(),
     mode: z.enum([WorkflowMode.SEQUENTIAL, WorkflowMode.AUTONOMOUS]).optional(),
-    name: z.string().optional(),
-    description: z.string().optional(),
+    name: z.string().nullish(),
+    description: z.string().nullish(),
   })
   .readonly();
 export type WorkflowDryRunParams = z.infer<typeof WorkflowDryRunParamsSchema>;

@@ -161,8 +161,6 @@ describe("WorkflowMapper", () => {
         overall_status: ExecutionStatus.SUCCEEDED,
         created_date: "2025-01-01",
         findings: [],
-        findings_total: 0,
-        dropped_count: 0,
         prompt: "test prompt",
         updated_date: "2025-01-02",
         created_by: {
@@ -207,8 +205,6 @@ describe("WorkflowMapper", () => {
         overall_status: ExecutionStatus.NOT_STARTED,
         created_date: "",
         findings: [],
-        findings_total: 0,
-        dropped_count: 0,
         prompt: "",
         updated_date: "",
         created_by: {
@@ -269,11 +265,42 @@ describe("WorkflowMapper", () => {
       expect(execution.findings).toBeUndefined();
     });
 
-    it("defaults on old-shape bodies", () => {
+    it("defaults findings but keeps absent counters unknown on old-shape bodies", () => {
       const result = WorkflowMapper.mapWorkflowExecutionResponse(base);
       expect(result.findings).toEqual([]);
+      expect(result.findings_total).toBeUndefined();
+      expect(result.dropped_count).toBeUndefined();
+    });
+
+    it("keeps explicit zero counters", () => {
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({
+        ...base,
+        findings: [],
+        findings_total: 0,
+        dropped_count: 0,
+      });
       expect(result.findings_total).toBe(0);
       expect(result.dropped_count).toBe(0);
+    });
+
+    it("groups state IDs that match inherited properties", () => {
+      const grouped = WorkflowMapper.findingsByState([
+        { state_id: "constructor" },
+        { state_id: "toString" },
+        { state_id: "__proto__" },
+        { state_id: "a" },
+        { state_id: "constructor" },
+      ]);
+      expect(grouped["constructor"]).toHaveLength(2);
+      expect(grouped["toString"]).toHaveLength(1);
+      expect(Object.keys(grouped)).toContain("__proto__");
+      expect(grouped["__proto__"]).toHaveLength(1);
+      expect(grouped.a).toHaveLength(1);
+    });
+
+    it("gives an empty grouping for missing findings", () => {
+      expect(WorkflowMapper.findingsByState(undefined)).toEqual({});
+      expect(WorkflowMapper.findingsByState(null)).toEqual({});
     });
 
     it("groups findings by state", () => {

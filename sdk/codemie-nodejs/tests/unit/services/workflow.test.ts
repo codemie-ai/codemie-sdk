@@ -565,6 +565,37 @@ describe("WorkflowService", () => {
       await expect(service.create(params)).rejects.toBe(original);
     });
 
+    it("dryRun accepts null name and description", async () => {
+      apiHandler.post.mockResolvedValueOnce({ message: "valid" });
+      await service.dryRun({ yaml_config: "x: 1", project: "p", name: null, description: null });
+      expect(apiHandler.post).toHaveBeenCalledWith(
+        "/v1/workflows/validate",
+        { yaml_config: "x: 1", project: "p", name: null, description: null },
+        json,
+      );
+    });
+
+    it("keeps integration warning fields on save and dry-run", async () => {
+      const slot = { kind: "consumer_slot", assistant_ref: "a1", tool_name: "t", credential_type: "Jira" };
+      const owner = {
+        kind: "tool_access_owner_integration",
+        message: "m",
+        step_id: "s1",
+        tool_name: "t",
+        integration_alias: "alias",
+      };
+      apiHandler.post.mockResolvedValueOnce({ data: { id: "w1" }, warnings: [slot, owner] });
+      const saved = await service.create(params);
+      expect(saved.warnings[0].assistant_ref).toBe("a1");
+      expect(saved.warnings[0].credential_type).toBe("Jira");
+      expect(saved.warnings[1].step_id).toBe("s1");
+      expect(saved.warnings[1].integration_alias).toBe("alias");
+
+      apiHandler.post.mockResolvedValueOnce({ warnings: [slot, owner] });
+      const checked = await service.dryRun({ yaml_config: "x: 1", project: "p" });
+      expect(checked.warnings).toEqual([slot, owner]);
+    });
+
     it("dryRun posts to validate with error_format and throws typed error", async () => {
       apiHandler.post.mockResolvedValueOnce({ message: "valid", warnings: [issue], warnings_truncated: 2 });
       const ok = await service.dryRun({ yaml_config: "x: 1", project: "p", mode: "Sequential", name: "n" });

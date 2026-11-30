@@ -40,8 +40,9 @@ export class WorkflowMapper {
       tokens_usage: response.tokens_usage,
       // Findings depend on an unmerged backend branch; older bodies omit them.
       findings: response.findings ?? [],
-      findings_total: response.findings_total ?? 0,
-      dropped_count: response.dropped_count ?? 0,
+      // Absent means the check was off or the read failed; keep it unknown.
+      findings_total: response.findings_total,
+      dropped_count: response.dropped_count,
     });
   }
 
@@ -55,7 +56,7 @@ export class WorkflowMapper {
   }
 
   /** Group findings by state_id; see groupFindingsByState. */
-  static findingsByState(findings: WorkflowFinding[]): Record<string, WorkflowFinding[]> {
+  static findingsByState(findings: readonly WorkflowFinding[] | null | undefined): Record<string, WorkflowFinding[]> {
     return groupFindingsByState(findings);
   }
 }

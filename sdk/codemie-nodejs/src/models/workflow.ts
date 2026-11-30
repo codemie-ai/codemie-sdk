@@ -112,6 +112,12 @@ export interface ContractIssue {
   meta?: ContractIssueMeta | null;
   /** Open string */
   kind?: string | null;
+  /** Integration warnings (`consumer_slot`, `tool_access_owner_integration`) */
+  assistant_ref?: string | null;
+  tool_name?: string | null;
+  credential_type?: string | null;
+  step_id?: string | null;
+  integration_alias?: string | null;
 }
 
 /** How much of the workflow the contract validation covered */
@@ -125,6 +131,10 @@ export interface ContractCoverage {
 
 /** Result of creating or updating a workflow. Raw response keys are kept. */
 export interface WorkflowSaveResult {
+  /** The saved workflow when the backend wraps it */
+  data?: { id?: string; [key: string]: unknown };
+  /** The saved workflow's ID when the backend sends the workflow flat */
+  id?: string;
   message?: string | null;
   warnings: ContractIssue[];
   coverage?: ContractCoverage | null;
@@ -153,11 +163,12 @@ export interface WorkflowFinding {
   date?: string | null;
 }
 
-/** Group findings by state_id; findings without one are skipped. */
+/** Group findings by state_id; findings without one are skipped. A missing list gives `{}`. */
 export function groupFindingsByState(
-  findings: WorkflowFinding[],
+  findings: readonly WorkflowFinding[] | null | undefined,
 ): Record<string, WorkflowFinding[]> {
-  const grouped: Record<string, WorkflowFinding[]> = {};
+  const grouped = Object.create(null) as Record<string, WorkflowFinding[]>;
+  if (!findings) return grouped;
   for (const finding of findings) {
     if (!finding.state_id) continue;
     const bucket = grouped[finding.state_id] ?? [];

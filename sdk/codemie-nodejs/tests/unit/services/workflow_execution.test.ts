@@ -78,8 +78,6 @@ describe("WorkflowExecutionService", () => {
           created_date: mockExecution.date,
           overall_status: mockExecution.overall_status,
           findings: [],
-          findings_total: 0,
-          dropped_count: 0,
         },
       ]);
     });
@@ -104,16 +102,12 @@ describe("WorkflowExecutionService", () => {
           created_date: mockExecutions[0].date,
           overall_status: mockExecutions[0].overall_status,
           findings: [],
-          findings_total: 0,
-          dropped_count: 0,
         },
         {
           ...omitKeys(mockExecutions[1], ["date"]),
           created_date: mockExecutions[1].date,
           overall_status: mockExecutions[1].overall_status,
           findings: [],
-          findings_total: 0,
-          dropped_count: 0,
         },
       ]);
     });
@@ -223,8 +217,6 @@ describe("WorkflowExecutionService", () => {
         created_date: mockExecution.date,
         overall_status: mockExecution.overall_status,
         findings: [],
-        findings_total: 0,
-        dropped_count: 0,
       });
     });
 
