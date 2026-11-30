@@ -204,7 +204,15 @@ class HostedApplicationService:
     def remove_cover(
         self, app_id: str, if_match: str, idempotency_key: str | None = None
     ) -> HostedApplication:
-        """Remove the uploaded cover; the application falls back to its bundled or automatic image."""
+        """Remove the uploaded cover.
+
+        The application falls back to its bundled or automatic image.
+
+        Args:
+            app_id: Application id
+            if_match: ``etag`` of the application
+            idempotency_key: Key to repeat the request safely
+        """
         return self._api.request(
             "DELETE",
             self._path(app_id, "cover"),
