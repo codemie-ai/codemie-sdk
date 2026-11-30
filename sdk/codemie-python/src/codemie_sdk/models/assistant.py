@@ -679,6 +679,11 @@ class AssistantChatRequest(BaseModel):
         description="Whether to persist the conversation history. \
             If not specified, the server default (true) applies; false skips saving this interaction.",
     )
+    context_override: list[str] | None = Field(
+        default=None,
+        serialization_alias="contextOverride",
+        description="Datasource IDs that replace the assistant's own datasources for this request.             The server rejects an unknown or unreadable ID with 422.             If not specified or empty, the assistant's own datasources are used.",
+    )
 
 
 class AgentMode(str, Enum):
