@@ -20,7 +20,12 @@ from enum import Enum
 from pathlib import Path
 
 from codemie_sdk.models.integration import CredentialTypes
-from codemie_sdk.models.integration_credentials import KEY_ENUMS, OPTION_ENUMS
+from codemie_sdk.models.integration_credentials import (
+    KEY_ENUMS,
+    OPTION_ENUMS,
+    SECRET_KEYS,
+    is_secret_key,
+)
 
 SNAPSHOT_PATH = Path(__file__).resolve().parent / "data" / "credential_snapshot.json"
 
@@ -181,11 +186,6 @@ def test_registries_are_read_only():
 
 SECRET_MARKERS = ("secret", "token", "password", "key")
 
-# Secret-like keys the platform stores but does not list as sensitive. They
-# mirror the platform and are not SDK errors; remove an entry once the platform
-# encrypts the key.
-KNOWN_UNMASKED = {"Webhook.github_webhook_secret", "Webhook.gitlab_webhook_token"}
-
 
 def _is_secret_like(key: str) -> bool:
     if key.endswith("_id") or key.endswith("_ids"):
@@ -193,15 +193,73 @@ def _is_secret_like(key: str) -> bool:
     return any(marker in key for marker in SECRET_MARKERS)
 
 
-def test_secret_like_keys_are_in_sensitive_list():
-    sensitive = set(SNAPSHOT["sensitive"])
+def test_secret_like_keys_are_in_secret_keys():
     missing = {
         f"{cred_type.value}.{member.value}"
         for cred_type, enum_cls in KEY_ENUMS.items()
         for member in enum_cls
-        if _is_secret_like(member.value) and member.value not in sensitive
+        if _is_secret_like(member.value) and member.value not in SECRET_KEYS
     }
-    assert missing == KNOWN_UNMASKED
+    assert missing == set()
+    assert "secure_header_value" in SECRET_KEYS
+
+
+def compare_secret_keys(snapshot: dict) -> list[str]:
+    """Return differences between SECRET_KEYS and the snapshot sensitive list."""
+    sensitive = snapshot["sensitive"]
+    assert sensitive and SECRET_KEYS
+    return _set_diff("secret keys", set(sensitive), set(SECRET_KEYS))
+
+
+def test_secret_keys_match_snapshot():
+    assert compare_secret_keys(SNAPSHOT) == []
+
+
+def test_secret_keys_drift_is_detected():
+    added = copy.deepcopy(SNAPSHOT)
+    added["sensitive"].append("brand_new_secret")
+    assert any("brand_new_secret" in p for p in compare_secret_keys(added))
+    removed = copy.deepcopy(SNAPSHOT)
+    removed["sensitive"].remove("password")
+    assert any("password" in p for p in compare_secret_keys(removed))
+
+
+def test_secret_keys_missing_snapshot_field_raises():
+    import pytest
+
+    with pytest.raises(KeyError):
+        compare_secret_keys({})
+
+
+def test_is_secret_key_true_for_listed_keys_on_defining_types():
+    for cred_type, enum_cls in KEY_ENUMS.items():
+        for member in enum_cls:
+            if member.value in SECRET_KEYS:
+                assert is_secret_key(cred_type, member.value)
+                assert is_secret_key(cred_type, member)
+
+
+def test_is_secret_key_false_for_defined_unlisted_key():
+    assert not is_secret_key(CredentialTypes.JIRA, "url")
+
+
+def test_is_secret_key_true_for_undefined_key_and_untyped_types():
+    assert is_secret_key(CredentialTypes.JIRA, "not_a_jira_key")
+    assert is_secret_key(CredentialTypes.MCP, "anything")
+    assert is_secret_key(CredentialTypes.GOOGLE_OAUTH, "anything")
+
+
+def test_is_secret_key_member_and_string_agree():
+    from codemie_sdk.models.integration_credentials import WebhookKeys
+
+    for name in (
+        "gitlab_webhook_token",
+        "github_webhook_secret",
+        "secure_header_value",
+    ):
+        member = WebhookKeys(name)
+        assert is_secret_key(CredentialTypes.WEBHOOK, member) is True
+        assert is_secret_key(CredentialTypes.WEBHOOK, name) is True
 
 
 def test_keys_match_stored_names():
