@@ -16,6 +16,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from codemie_sdk.services.webhook import WebhookService
 
 
@@ -47,7 +49,6 @@ def test_trigger_raw_body_is_sent_byte_for_byte():
         post.return_value = _ok_response()
         _service().trigger(
             "hook-1",
-            data={"ignored": True},
             extra_headers={"X-Hub-Signature-256": "sha256=abc"},
             raw_body=body,
         )
@@ -58,3 +59,56 @@ def test_trigger_raw_body_is_sent_byte_for_byte():
     assert kwargs["headers"]["X-Hub-Signature-256"] == "sha256=abc"
     assert kwargs["headers"]["Content-Type"] == "application/json"
     assert "Authorization" not in kwargs["headers"]
+
+
+def test_trigger_rejects_data_together_with_raw_body():
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        with pytest.raises(ValueError, match="pass either data or raw_body, not both"):
+            _service().trigger("hook-1", data={"a": 1}, raw_body=b"{}")
+
+    post.assert_not_called()
+
+
+def test_trigger_str_raw_body_is_encoded_as_utf8():
+    body = '{"price": "5\u20ac", "name": "caf\u00e9"}'
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _ok_response()
+        _service().trigger("hook-1", raw_body=body)
+
+    kwargs = post.call_args.kwargs
+    assert kwargs["data"] == body.encode("utf-8")
+    assert kwargs["json"] is None
+
+
+def test_trigger_empty_raw_body_takes_the_raw_path():
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _ok_response()
+        _service().trigger("hook-1", raw_body=b"")
+
+    kwargs = post.call_args.kwargs
+    assert kwargs["data"] == b""
+    assert kwargs["json"] is None
+
+
+def test_trigger_raw_body_content_type_can_be_overridden():
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _ok_response()
+        _service().trigger(
+            "hook-1",
+            extra_headers={"Content-Type": "application/x-www-form-urlencoded"},
+            raw_body=b"payload=%7B%7D",
+        )
+
+    kwargs = post.call_args.kwargs
+    assert kwargs["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    assert kwargs["data"] == b"payload=%7B%7D"
+
+
+def test_trigger_sends_default_payload_when_nothing_is_given():
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _ok_response()
+        _service().trigger("hook-1")
+
+    kwargs = post.call_args.kwargs
+    assert kwargs["json"] == {"test": "data"}
+    assert kwargs["data"] is None

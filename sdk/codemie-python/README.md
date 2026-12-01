@@ -1429,6 +1429,27 @@ The Webhook service provides access to trigger available webhooks in CodeMie.
 response = client.webhook.trigger("resource_id", {"key": "value"})
 ```
 
+2. **Trigger a webhook with a signed delivery**
+
+Pass `raw_body` to send the exact bytes that were signed (a `str` is encoded as UTF-8), and put the signature in `extra_headers`. `raw_body` cannot be combined with `data`.
+```python
+import hashlib
+import hmac
+
+secret = "your-webhook-secret"
+body = b'{"action": "opened"}'
+signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+response = client.webhook.trigger(
+    "resource_id",
+    raw_body=body,
+    extra_headers={
+        "X-Hub-Signature-256": signature,
+        "X-GitHub-Event": "pull_request",
+    },
+)
+```
+
 ### Vendor Services
 
 The Vendor Services enable integration with cloud providers to access and manage their native AI assistants, workflows, knowledge bases, and guardrails. Currently, only AWS is supported.

@@ -34,14 +34,23 @@ class WebhookService:
             raw_body: Exact request body to send, byte for byte. Use it when the
                 receiver checks a signature computed over the body (e.g. GitHub's
                 X-Hub-Signature-256 HMAC), because ``data`` is re-serialised by
-                requests and may not match the bytes that were signed. When set,
-                ``data`` is ignored and the Content-Type stays application/json
-                unless ``extra_headers`` overrides it.
+                requests and may not match the bytes that were signed. A ``str``
+                is encoded as UTF-8 before sending. The Content-Type stays
+                application/json unless ``extra_headers`` overrides it. Cannot
+                be combined with ``data``.
 
         Returns:
             Response object from requests library
+
+        Raises:
+            ValueError: If both ``data`` and ``raw_body`` are given.
         """
+        if data is not None and raw_body is not None:
+            raise ValueError("pass either data or raw_body, not both")
+
         if raw_body is not None:
+            if isinstance(raw_body, str):
+                raw_body = raw_body.encode("utf-8")
             return self._api.post(
                 f"/v1/webhooks/{webhook_id}",
                 response_model=requests.Response,
