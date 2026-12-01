@@ -39,6 +39,12 @@ though the platform stores them in clear text.
 ``MsTeamsKeys.ASSISTANT_IDS`` and ``WebhookKeys.GITLAB_FILTER_MR_ACTIONS`` are
 UI-only keys in the snapshot: the UI defines them, the backend does not.
 
+``RESOURCE_KEYS`` lists the keys that hold a reference to a platform resource.
+MS Teams ``assistant_ids`` accepts at most one named assistant through
+``ResourceRef`` (accepted limit). The SDK does not cross-check ``kind`` against
+``resource_type`` or a reference against ``RESOURCE_KEYS``; tools such as the
+CDK do, using ``RESOURCE_KEYS`` as data.
+
 Export decision: all enums and both registries are re-exported from
 ``codemie_sdk``. The module stays single-file while it is under ~800 lines.
 """
@@ -515,3 +521,11 @@ def is_secret_key(credential_type: CredentialTypes, key: str) -> bool:
     if enum_cls is None or key not in {m.value for m in enum_cls}:
         return True
     return key in SECRET_KEYS
+
+RESOURCE_KEYS: Mapping[CredentialTypes, frozenset[str]] = MappingProxyType(
+    {
+        CredentialTypes.WEBHOOK: frozenset({WebhookKeys.RESOURCE_ID.value}),
+        CredentialTypes.SCHEDULER: frozenset({SchedulerKeys.RESOURCE_ID.value}),
+        CredentialTypes.MS_TEAMS: frozenset({MsTeamsKeys.ASSISTANT_IDS.value}),
+    }
+)

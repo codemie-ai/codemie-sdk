@@ -23,6 +23,7 @@ from codemie_sdk.models.integration import CredentialTypes
 from codemie_sdk.models.integration_credentials import (
     KEY_ENUMS,
     OPTION_ENUMS,
+    RESOURCE_KEYS,
     SECRET_KEYS,
     is_secret_key,
 )
@@ -260,6 +261,47 @@ def test_is_secret_key_member_and_string_agree():
         member = WebhookKeys(name)
         assert is_secret_key(CredentialTypes.WEBHOOK, member) is True
         assert is_secret_key(CredentialTypes.WEBHOOK, name) is True
+
+
+def compare_resource_keys(snapshot: dict) -> list[str]:
+    """Return differences between RESOURCE_KEYS and the snapshot."""
+    snap = snapshot["resource_keys"]
+    assert snap and RESOURCE_KEYS
+    actual = {t.value: sorted(keys) for t, keys in RESOURCE_KEYS.items()}
+    problems = _set_diff("resource types", set(snap), set(actual))
+    for name in set(snap) & set(actual):
+        problems += _set_diff(
+            f"{name} resource keys", set(snap[name]), set(actual[name])
+        )
+    return problems
+
+
+def test_resource_keys_match_snapshot():
+    assert compare_resource_keys(SNAPSHOT) == []
+
+
+def test_resource_keys_drift_is_detected():
+    added = copy.deepcopy(SNAPSHOT)
+    added["resource_keys"]["Webhook"].append("extra_key")
+    assert any("extra_key" in p for p in compare_resource_keys(added))
+    removed = copy.deepcopy(SNAPSHOT)
+    removed["resource_keys"]["MSTeams"].remove("assistant_ids")
+    assert any("assistant_ids" in p for p in compare_resource_keys(removed))
+
+
+def test_resource_keys_missing_snapshot_field_raises():
+    import pytest
+
+    with pytest.raises(KeyError):
+        compare_resource_keys({})
+
+
+def test_resource_keys_other_types_absent_and_read_only():
+    import pytest
+
+    assert CredentialTypes.GIT not in RESOURCE_KEYS
+    with pytest.raises(TypeError):
+        RESOURCE_KEYS[CredentialTypes.GIT] = frozenset()
 
 
 def test_keys_match_stored_names():
