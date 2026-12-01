@@ -109,3 +109,72 @@ def test_enum_key_sent_as_plain_string(service, method):
 
 def test_unknown_string_key_is_accepted():
     assert CredentialValues(key="mailbxo", value="x").key == "mailbxo"
+
+
+def test_resource_ref_kinds_match_option_enums():
+    from typing import get_args
+
+    from codemie_sdk.models.integration import ResourceRef
+    from codemie_sdk.models.integration_credentials import (
+        SchedulerResourceTypeOptions,
+        WebhookResourceTypeOptions,
+    )
+
+    kinds = set(get_args(ResourceRef.model_fields["kind"].annotation))
+    assert kinds == {o.value for o in SchedulerResourceTypeOptions}
+    assert kinds == {o.value for o in WebhookResourceTypeOptions}
+
+
+@pytest.mark.parametrize("method", ["create", "update", "test"])
+def test_resource_is_never_sent(service, method):
+    from codemie_sdk.models.integration import ResourceRef
+
+    def build(with_ref: bool) -> list[CredentialValues]:
+        extra = (
+            {"resource": ResourceRef(kind="assistant", name="bot")} if with_ref else {}
+        )
+        return [CredentialValues(key="resource_id", value="placeholder", **extra)]
+
+    def invoke(with_ref: bool):
+        integration = Integration(
+            project_name="demo",
+            credential_type=CredentialTypes.WEBHOOK,
+            credential_values=build(with_ref),
+        )
+        if method == "create":
+            return service.create(integration)
+        if method == "update":
+            return service.update("id-1", integration)
+        request = IntegrationTestRequest(
+            credential_type=CredentialTypes.WEBHOOK.value,
+            credential_values=build(with_ref),
+        )
+        return service.test(request, IntegrationTestResponse)
+
+    http_method = "put" if method == "update" else "post"
+    with_ref = _captured_json(http_method, lambda: invoke(True))
+    without = _captured_json(http_method, lambda: invoke(False))
+    assert with_ref == without
+    assert with_ref["credential_values"][0]["value"] == "placeholder"
+
+
+def test_resource_excluded_from_dumps_but_kept_in_memory():
+    from codemie_sdk.models.integration import ResourceRef
+
+    ref = ResourceRef(kind="workflow", name="flow")
+    cv = CredentialValues(key="resource_id", value="x", resource=ref)
+    assert cv.resource is ref
+    assert "resource" not in cv.model_dump()
+    integration = Integration(
+        project_name="demo",
+        credential_type=CredentialTypes.WEBHOOK,
+        credential_values=[cv],
+    )
+    assert "resource" not in integration.model_dump()["credential_values"][0]
+
+
+def test_plain_value_dump_unchanged():
+    assert CredentialValues(key="url", value="u").model_dump() == {
+        "key": "url",
+        "value": "u",
+    }
