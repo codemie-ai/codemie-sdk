@@ -219,3 +219,23 @@ def test_keys_match_stored_names():
     assert {"API_KEY_ID", "API_KEY"} <= set(ElasticKeys.__members__)
     assert ElasticKeys.API_KEY_ID == "elastic_api_key_id"
     assert GitAuthTypeOptions("oauth") is GitAuthTypeOptions.OAUTH
+
+
+def test_keys_match_form_stored_names():
+    from codemie_sdk.models.integration_credentials import (
+        AzureKeys,
+        ConfluenceKeys,
+        JiraKeys,
+        KubernetesKeys,
+        OpenApiKeys,
+        SqlKeys,
+    )
+
+    assert JiraKeys.CLOUD == "is_cloud"
+    assert ConfluenceKeys.CLOUD == "is_cloud"
+    assert KubernetesKeys.URL == "kubernetes_url"
+    assert KubernetesKeys.TOKEN == "kubernetes_token"
+    assert AzureKeys.CLIENT_SECRET == "azure_client_secret"
+    assert OpenApiKeys.SPEC == "openapi_spec"
+    assert OpenApiKeys.API_KEY == "openapi_api_key"
+    assert SqlKeys.HOST == "url"

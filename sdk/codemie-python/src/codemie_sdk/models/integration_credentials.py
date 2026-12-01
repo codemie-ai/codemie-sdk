@@ -50,7 +50,7 @@ class JiraKeys(StrEnum):
     URL = "url"
     USERNAME = "username"
     TOKEN = "token"
-    CLOUD = "cloud"
+    CLOUD = "is_cloud"
     AUTH_TYPE = "auth_type"
     CLIENT_ID = "client_id"
     CLIENT_SECRET = "client_secret"
@@ -62,7 +62,7 @@ class ConfluenceKeys(StrEnum):
     URL = "url"
     USERNAME = "username"
     TOKEN = "token"
-    CLOUD = "cloud"
+    CLOUD = "is_cloud"
     AUTH_TYPE = "auth_type"
     CLIENT_ID = "client_id"
     CLIENT_SECRET = "client_secret"
@@ -85,9 +85,8 @@ class GitKeys(StrEnum):
 class KubernetesKeys(StrEnum):
     """Credential keys of the Kubernetes integration."""
 
-    URL = "url"
-    TOKEN = "token"
-    VERIFY_SSL = "verify_ssl"
+    URL = "kubernetes_url"
+    TOKEN = "kubernetes_token"
 
 
 class AwsKeys(StrEnum):
@@ -112,16 +111,15 @@ class KeycloakKeys(StrEnum):
     REALM = "realm"
     CLIENT_ID = "client_id"
     CLIENT_SECRET = "client_secret"
-    TIMEOUT = "timeout"
 
 
 class AzureKeys(StrEnum):
     """Credential keys of the Azure integration."""
 
-    SUBSCRIPTION_ID = "subscription_id"
-    TENANT_ID = "tenant_id"
-    CLIENT_ID = "client_id"
-    CLIENT_SECRET = "client_secret"
+    SUBSCRIPTION_ID = "azure_subscription_id"
+    TENANT_ID = "azure_tenant_id"
+    CLIENT_ID = "azure_client_id"
+    CLIENT_SECRET = "azure_client_secret"
 
 
 class ElasticKeys(StrEnum):
@@ -135,11 +133,10 @@ class ElasticKeys(StrEnum):
 class OpenApiKeys(StrEnum):
     """Credential keys of the OpenAPI integration."""
 
-    SPEC = "spec"
+    SPEC = "openapi_spec"
     IS_BASIC_AUTH = "is_basic_auth"
-    USERNAME = "username"
-    API_KEY = "api_key"
-    TIMEOUT = "timeout"
+    USERNAME = "openapi_username"
+    API_KEY = "openapi_api_key"
     AUTH_HEADER_NAME = "auth_header_name"
 
 
@@ -163,11 +160,8 @@ class AzureDevOpsKeys(StrEnum):
 
     URL = "url"
     TOKEN = "token"
-    ORGANIZATION_URL = "organization_url"
     PROJECT = "project"
-    LIMIT = "limit"
     ORGANIZATION = "organization"
-    API_VERSION = "api_version"
 
 
 class SonarKeys(StrEnum):
@@ -182,7 +176,7 @@ class SqlKeys(StrEnum):
     """Credential keys of the SQL integration."""
 
     DIALECT = "dialect"
-    HOST = "host"
+    HOST = "url"
     PORT = "port"
     USERNAME = "username"
     PASSWORD = "password"
@@ -227,16 +221,12 @@ class XrayKeys(StrEnum):
     BASE_URL = "base_url"
     CLIENT_ID = "client_id"
     CLIENT_SECRET = "client_secret"
-    LIMIT = "limit"
-    VERIFY_SSL = "verify_ssl"
-    TIMEOUT = "timeout"
 
 
 class SharePointKeys(StrEnum):
     """Credential keys of the SharePoint integration."""
 
     URL = "url"
-    AUTH_TYPE = "auth_type"
     TENANT_ID = "tenant_id"
     CLIENT_ID = "client_id"
     CLIENT_SECRET = "client_secret"
@@ -394,13 +384,6 @@ class SchedulerResourceTypeOptions(StrEnum):
     DATASOURCE = "datasource"
 
 
-class SharePointAuthTypeOptions(StrEnum):
-    """Stored values of the SharePoint ``auth_type`` select."""
-
-    APP = "app"
-    OAUTH = "oauth"
-
-
 class SqlDialectOptions(StrEnum):
     """Stored values of the SQL ``dialect`` select."""
 
@@ -473,7 +456,6 @@ OPTION_ENUMS: Mapping[tuple[CredentialTypes, str], type[StrEnum]] = MappingProxy
         (CredentialTypes.GIT, "auth_type"): GitAuthTypeOptions,
         (CredentialTypes.MS_EXCHANGE, "auth_type"): ExchangeAuthTypeOptions,
         (CredentialTypes.SCHEDULER, "resource_type"): SchedulerResourceTypeOptions,
-        (CredentialTypes.SHAREPOINT, "auth_type"): SharePointAuthTypeOptions,
         (CredentialTypes.SQL, "dialect"): SqlDialectOptions,
         (
             CredentialTypes.WEBHOOK,

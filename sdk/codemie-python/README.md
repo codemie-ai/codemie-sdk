@@ -718,7 +718,7 @@ The enums are optional. Enum members work like normal strings, and plain strings
 
 **Key enums** are available for Jira, Confluence, Git, Kubernetes, AWS, GCP, Keycloak, Azure, Elastic, OpenAPI, Email, AzureDevOps, Sonar, SQL, Telegram, ZephyrScale, ServiceNow, ReportPortal, Xray, SharePoint, XWiki, MSExchange, Scheduler, Webhook, Plugin, FileSystem, DIAL, A2A, LiteLLM and MSTeams. For other integration types, use plain strings.
 
-**Option enums** are available for the select fields of A2A, Confluence, Email, Git, Jira, MSExchange, Scheduler, SharePoint, SQL and Webhook.
+**Option enums** are available for the select fields of A2A, Confluence, Email, Git, Jira, MSExchange, Scheduler, SQL and Webhook.
 
 To look enums up in code, use `KEY_ENUMS` (integration type to key enum) and `OPTION_ENUMS` (`(integration type, key name)` to option enum).
 
