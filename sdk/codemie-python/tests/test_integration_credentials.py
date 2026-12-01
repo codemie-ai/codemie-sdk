@@ -148,6 +148,7 @@ def test_enums_exported_at_top_level():
     from codemie_sdk.models import integration_credentials as module
 
     expected = {"KEY_ENUMS", "OPTION_ENUMS", "CredentialTypes", "CredentialValues"}
+    expected |= {"SECRET_KEYS", "RESOURCE_KEYS", "ResourceRef", "is_secret_key"}
     expected |= set(enum_cls.__name__ for enum_cls in KEY_ENUMS.values())
     expected |= set(enum_cls.__name__ for enum_cls in OPTION_ENUMS.values())
     defined = {
@@ -189,6 +190,8 @@ SECRET_MARKERS = ("secret", "token", "password", "key")
 
 
 def _is_secret_like(key: str) -> bool:
+    if key.endswith("_key_id"):
+        return True
     if key.endswith("_id") or key.endswith("_ids"):
         return False
     return any(marker in key for marker in SECRET_MARKERS)
