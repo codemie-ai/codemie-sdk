@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum, Enum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -145,6 +146,23 @@ class ExecutionStatus(str, Enum):
     ABORTED = "Aborted"
 
 
+class WorkflowExecutionFinding(BaseModel):
+    """A runtime contract finding recorded for one node of a workflow execution."""
+
+    id: str | None = None
+    execution_state_id: str
+    state_id: str
+    iteration_key: str
+    check: str
+    field: str
+    expected: str | None = None
+    actual: str | None = None
+    mode: str
+    message: str
+    provenance: dict[str, Any] | None = None
+    date: datetime | None = None
+
+
 class WorkflowExecution(BaseModel):
     """Model representing a workflow execution."""
 
@@ -161,6 +179,9 @@ class WorkflowExecution(BaseModel):
     conversation_id: str | None = None
     tokens_usage: TokensUsage | None = None
     attributes: dict[str, str] | None = None
+    findings: list[WorkflowExecutionFinding] | None = None
+    findings_total: int | None = None
+    dropped_count: int | None = None
 
 
 class WorkflowEvaluationRequest(BaseModel):
