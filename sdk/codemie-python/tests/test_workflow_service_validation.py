@@ -128,6 +128,49 @@ def test_update_returns_typed_result_with_warnings_and_coverage():
     assert getattr(result, "missing", None) is None
 
 
+MALFORMED_BODIES = [
+    pytest.param(
+        {"warnings": [{"id": 5, "outcome": OUTCOME_WARNING}, {"id": "ok"}]},
+        ["ok"],
+        id="issue-with-int-id",
+    ),
+    pytest.param({"warnings": "not-a-list"}, [], id="warnings-is-a-string"),
+    pytest.param({"warnings": 3}, [], id="warnings-is-an-int"),
+    pytest.param({"warnings": {"id": "w1"}}, [], id="warnings-is-a-dict"),
+    pytest.param({"warnings": ["x", None, {"id": "ok"}]}, ["ok"], id="bad-entries"),
+    pytest.param({"coverage": {"validated_states": "many"}}, [], id="bad-coverage"),
+    pytest.param({"warnings_truncated": "lots"}, [], id="bad-truncated-count"),
+]
+
+
+@pytest.mark.parametrize("extra, expected_ids", MALFORMED_BODIES)
+def test_create_does_not_raise_after_a_successful_save(extra, expected_ids):
+    body = {"message": "ok", "data": {"id": "wf-1"}, **extra}
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _resp(200, body)
+        result = _service().create_workflow(_create_req())
+    assert result["id"] == "wf-1"
+    assert [w.id for w in result.warnings] == expected_ids
+    assert result.warnings_truncated == 0
+    if "coverage" in extra:
+        assert result.coverage is None
+    assert post.call_count == 1
+
+
+@pytest.mark.parametrize("extra, expected_ids", MALFORMED_BODIES)
+def test_update_does_not_raise_after_a_successful_save(extra, expected_ids):
+    body = {"message": "ok", "data": {"id": "wf-1"}, **extra}
+    with patch("codemie_sdk.utils.http.requests.put") as put:
+        put.return_value = _resp(200, body)
+        result = _service().update("wf-1", _update_req())
+    assert result["id"] == "wf-1"
+    assert [w.id for w in result.warnings] == expected_ids
+    assert result.warnings_truncated == 0
+    if "coverage" in extra:
+        assert result.coverage is None
+    assert put.call_count == 1
+
+
 def test_save_with_truncated_count_exposes_it():
     body = {**SAVE_BODY, "warnings_truncated": 2}
     with patch("codemie_sdk.utils.http.requests.post") as post:

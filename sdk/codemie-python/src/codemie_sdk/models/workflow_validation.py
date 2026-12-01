@@ -89,7 +89,12 @@ def _as_count(value: Any) -> int:
 def _parse_issues(raw: Any) -> List[ContractIssue]:
     """Parse issues leniently: an entry that does not validate is logged and dropped."""
     issues: List[ContractIssue] = []
-    for item in raw or []:
+    if raw is None:
+        return issues
+    if not isinstance(raw, list):
+        logger.warning("Ignoring contract warnings that are not a list")
+        return issues
+    for item in raw:
         try:
             issues.append(ContractIssue.model_validate(item))
         except ValidationError:
