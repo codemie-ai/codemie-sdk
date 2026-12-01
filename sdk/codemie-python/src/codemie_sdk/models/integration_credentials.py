@@ -522,6 +522,7 @@ def is_secret_key(credential_type: CredentialTypes, key: str) -> bool:
         return True
     return key in SECRET_KEYS
 
+
 RESOURCE_KEYS: Mapping[CredentialTypes, frozenset[str]] = MappingProxyType(
     {
         CredentialTypes.WEBHOOK: frozenset({WebhookKeys.RESOURCE_ID.value}),

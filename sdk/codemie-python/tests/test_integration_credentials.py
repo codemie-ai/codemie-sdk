@@ -339,3 +339,18 @@ def test_keys_match_form_stored_names():
     assert OpenApiKeys.SPEC == "openapi_spec"
     assert OpenApiKeys.API_KEY == "openapi_api_key"
     assert SqlKeys.HOST == "url"
+
+
+def test_secret_and_resource_names_exported_at_top_level():
+    import codemie_sdk
+    from codemie_sdk.models import integration as integration_module
+    from codemie_sdk.models import integration_credentials as module
+
+    for name, owner in (
+        ("SECRET_KEYS", module),
+        ("RESOURCE_KEYS", module),
+        ("is_secret_key", module),
+        ("ResourceRef", integration_module),
+    ):
+        assert getattr(codemie_sdk, name) is getattr(owner, name), name
+        assert name in codemie_sdk.__all__, name
