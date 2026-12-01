@@ -13,6 +13,7 @@ from .workflow_execution import WorkflowExecutionService
 from ..models.common import PaginationParams
 from ..models.workflow import (
     WorkflowCreateRequest,
+    WorkflowMode,
     WorkflowUpdateRequest,
     WorkflowEvaluationRequest,
     WorkflowGeneratorRequest,
@@ -115,7 +116,7 @@ class WorkflowService:
         self,
         yaml_config: str,
         project: str,
-        mode: str | None = None,
+        mode: WorkflowMode | None = None,
         name: str | None = None,
         description: str | None = None,
     ) -> WorkflowDryRunResult:

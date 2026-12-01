@@ -9,7 +9,7 @@ import {
   WorkflowUpdateParams,
 } from "../../../src/schemas/workflow";
 import { WorkflowExecutionService } from "../../../src/services/workflow_execution";
-import { ApiError, NotFoundError, WorkflowValidationError } from "../../../src/exceptions";
+import { ApiError, NotFoundError, ContractValidationError } from "../../../src/exceptions";
 import { omitKeys } from "../helpers";
 
 jest.mock("../../../src/utils/http", () => ({
@@ -533,24 +533,24 @@ describe("WorkflowService", () => {
       expect(apiHandler.put).toHaveBeenCalledWith("/v1/workflows/9", params, json);
     });
 
-    it("throws WorkflowValidationError on contract 400 (opt-in)", async () => {
+    it("throws ContractValidationError on contract 400 (opt-in)", async () => {
       apiHandler.post.mockRejectedValue(apiError(400, contractBody));
       const err = await service.create(params, { typedErrors: true }).catch((e) => e);
-      expect(err).toBeInstanceOf(WorkflowValidationError);
+      expect(err).toBeInstanceOf(ContractValidationError);
       expect(err).toBeInstanceOf(ApiError);
       expect(err.statusCode).toBe(400);
       expect(err.message).toBe("Contract validation failed");
       expect(err.errors).toEqual([issue]);
       expect(err.warnings).toEqual([{ id: "w1", message: "warn" }]);
       expect(err.coverage).toEqual(coverage);
-      expect(err.warningsTruncated).toBe(2);
+      expect(err.warnings_truncated).toBe(2);
     });
 
     it("typed error without warnings_truncated exposes 0", async () => {
       const { warnings_truncated: _omit, ...details } = contractBody.error.details;
       apiHandler.post.mockRejectedValue(apiError(400, { error: { details } }));
       const err = await service.create(params, { typedErrors: true }).catch((e) => e);
-      expect(err.warningsTruncated).toBe(0);
+      expect(err.warnings_truncated).toBe(0);
     });
 
     it("save result passes warnings_truncated count through", async () => {
@@ -609,7 +609,7 @@ describe("WorkflowService", () => {
 
       apiHandler.post.mockRejectedValueOnce(apiError(400, contractBody));
       await expect(service.dryRun({ yaml_config: "x", project: "p" })).rejects.toBeInstanceOf(
-        WorkflowValidationError,
+        ContractValidationError,
       );
     });
 
@@ -627,10 +627,12 @@ describe("WorkflowService", () => {
     });
 
     it("round-trips the four workflow keys through create, update and read", async () => {
+      // input_schema is a per-state JSON string, as the Python builder renders it.
       const yaml_config = [
-        "input_schema:",
-        "  type: object",
-        "save_validation: strict",
+        "states:",
+        "  - id: s1",
+        "    input_schema: '{\"type\": \"object\"}'",
+        "    save_validation: strict",
         "require_input_contracts: true",
         "runtime_validation: warn",
       ].join("\n");
@@ -649,25 +651,6 @@ describe("WorkflowService", () => {
       for (const text of sent) {
         expect(text).toBe(yaml_config);
         for (const key of keys) expect(text).toContain(key);
-      }
-    });
-
-    it("round-trips the four workflow keys inside yaml_config", async () => {
-      const yaml_config = [
-        "input_schema:",
-        "  type: object",
-        "save_validation: strict",
-        "require_input_contracts: true",
-        "runtime_validation: warn # depends on an unmerged backend branch",
-      ].join("\n");
-      apiHandler.post.mockResolvedValue({ message: "ok" });
-      await service.create({ ...params, yaml_config });
-      expect(apiHandler.post).toHaveBeenCalledWith(
-        "/v1/workflows",
-        expect.objectContaining({ yaml_config }),
-      );
-      for (const key of ["input_schema", "save_validation", "require_input_contracts", "runtime_validation"]) {
-        expect((apiHandler.post.mock.calls[0][1] as { yaml_config: string }).yaml_config).toContain(key);
       }
     });
   });

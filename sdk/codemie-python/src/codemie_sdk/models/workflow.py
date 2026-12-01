@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum, Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from codemie_sdk.models.common import User, TokensUsage
 from codemie_sdk.models.headroom import HeadroomOverride
@@ -168,10 +168,17 @@ class WorkflowExecution(BaseModel):
     findings_total: int | None = None
     dropped_count: int | None = None
 
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _null_findings(cls, value: object) -> object:
+        return [] if value is None else value
+
     def findings_by_state(self) -> dict[str, list[WorkflowFinding]]:
-        """Group ``findings`` by ``state_id``."""
+        """Group ``findings`` by ``state_id``; findings without one are skipped."""
         grouped: dict[str, list[WorkflowFinding]] = {}
         for finding in self.findings:
+            if finding.state_id is None:
+                continue
             grouped.setdefault(finding.state_id, []).append(finding)
         return grouped
 

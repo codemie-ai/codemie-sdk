@@ -1,6 +1,6 @@
 import { WorkflowMapper } from "../mappers/workflow.mapper";
 import type { AnyJson, PaginatedResponse, AuthConfig } from "../models/common";
-import { ApiError, WorkflowValidationError } from "../exceptions";
+import { ApiError, ContractValidationError } from "../exceptions";
 import type { ContractCoverage, ContractIssue, Workflow, WorkflowResponse, WorkflowSaveResult } from "../models/workflow";
 import {
   WorkflowCreateParamsSchema,
@@ -36,7 +36,7 @@ export class WorkflowService {
 
   /**
    * Create a new workflow. With `typedErrors` a contract validation failure
-   * throws WorkflowValidationError.
+   * throws ContractValidationError.
    */
   async create(
     _params: WorkflowCreateParams,
@@ -48,7 +48,7 @@ export class WorkflowService {
 
   /**
    * Update an existing workflow. With `typedErrors` a contract validation
-   * failure throws WorkflowValidationError.
+   * failure throws ContractValidationError.
    */
   async update(
     workflowId: string,
@@ -168,7 +168,7 @@ export class WorkflowService {
   }
 }
 
-function toContractError(error: ApiError): WorkflowValidationError | undefined {
+function toContractError(error: ApiError): ContractValidationError | undefined {
   if (error.statusCode !== 400) return undefined;
   const body = error.body as
     | { error?: { message?: unknown; details?: Record<string, unknown> } }
@@ -183,13 +183,13 @@ function toContractError(error: ApiError): WorkflowValidationError | undefined {
   const text = [details.message, inner?.message, error.message].find(
     (v): v is string => typeof v === "string" && v.length > 0,
   );
-  return new WorkflowValidationError(
+  return new ContractValidationError(
     text ?? "Contract validation failed",
     {
       errors: details.errors as ContractIssue[],
       warnings: Array.isArray(details.warnings) ? (details.warnings as ContractIssue[]) : [],
       coverage: (details.coverage as ContractCoverage | null | undefined) || null,
-      warningsTruncated: typeof details.warnings_truncated === "number" ? details.warnings_truncated : 0,
+      warnings_truncated: typeof details.warnings_truncated === "number" ? details.warnings_truncated : 0,
     },
     error,
   );

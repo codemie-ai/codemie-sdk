@@ -61,12 +61,12 @@ export class NotFoundError extends ApiError {
  * with error.details.error_type "contract_validation"). Issue text comes from
  * the workflow author: escape it before rendering it as HTML.
  */
-export class WorkflowValidationError extends ApiError {
+export class ContractValidationError extends ApiError {
   errors: ContractIssue[];
   warnings: ContractIssue[];
   coverage?: ContractCoverage | null;
   /** Number of warnings omitted by the backend cap; 0 when none */
-  warningsTruncated: number;
+  warnings_truncated: number;
 
   constructor(
     message: string,
@@ -74,15 +74,15 @@ export class WorkflowValidationError extends ApiError {
       errors: ContractIssue[];
       warnings?: ContractIssue[];
       coverage?: ContractCoverage | null;
-      warningsTruncated?: number;
+      warnings_truncated?: number;
     },
     source?: ApiError,
   ) {
     super(message, source?.statusCode ?? 400, source?.response, source?.request, source?.body);
-    this.name = "WorkflowValidationError";
+    this.name = "ContractValidationError";
     this.errors = details.errors;
     this.warnings = details.warnings ?? [];
     this.coverage = details.coverage ?? null;
-    this.warningsTruncated = details.warningsTruncated ?? 0;
+    this.warnings_truncated = details.warnings_truncated ?? 0;
   }
 }

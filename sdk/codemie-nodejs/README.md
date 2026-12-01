@@ -851,18 +851,18 @@ const result = await client.workflows.delete("workflow-id");
 `create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came; `data` and `id` are typed, so the saved workflow's ID reads as `result.data?.id` or `result.id`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants).
 
 ```typescript
-import { WorkflowValidationError } from "codemie-sdk";
+import { ContractValidationError } from "codemie-sdk";
 
 // Opt in to a typed error. Without typedErrors the behaviour is unchanged.
 try {
   const result = await client.workflows.create(workflowParams, { typedErrors: true });
 } catch (error) {
-  if (error instanceof WorkflowValidationError) {
-    console.log(error.errors, error.warnings, error.coverage, error.warningsTruncated);
+  if (error instanceof ContractValidationError) {
+    console.log(error.errors, error.warnings, error.coverage, error.warnings_truncated);
   }
 }
 
-// Validate without saving. Always throws WorkflowValidationError on a contract failure.
+// Validate without saving. Always throws ContractValidationError on a contract failure.
 const check = await client.workflows.dryRun({
   yaml_config: "your-yaml-configuration",
   project: "project-id",

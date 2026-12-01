@@ -108,7 +108,7 @@ export type WorkflowExecutionStateListParams = Partial<
 
 /**
  * Options for create and update. With `typedErrors` the request carries
- * error_format=json and a contract validation failure throws WorkflowValidationError.
+ * error_format=json and a contract validation failure throws ContractValidationError.
  */
 export interface WorkflowSaveOptions {
   typedErrors?: boolean;

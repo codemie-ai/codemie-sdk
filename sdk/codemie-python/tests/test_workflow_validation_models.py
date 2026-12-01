@@ -154,3 +154,46 @@ def test_contract_validation_error_pickle_round_trip():
     assert back.warnings[0].tool_name == "t"
     assert back.coverage.total_states == 2
     assert back.warnings_truncated == 4
+
+
+def test_unwrapped_body_keeps_workflow_keys_minus_meta():
+    result = WorkflowSaveResult.from_response(
+        {
+            "id": "w1",
+            "name": "n",
+            "message": "ok",
+            "warnings": [],
+            "coverage": None,
+            "warnings_truncated": 0,
+        }
+    )
+    assert dict(result) == {"id": "w1", "name": "n"}
+    assert result.message == "ok"
+
+
+def test_malformed_issue_does_not_raise_after_a_successful_save():
+    result = WorkflowSaveResult.from_response(
+        {
+            "message": "ok",
+            "data": {"id": "w1"},
+            "warnings": [{"id": 5, "message": "bad id"}, {"id": "w", "message": "m"}],
+            "coverage": {"validated_states": "many"},
+        }
+    )
+    assert result["id"] == "w1"
+    assert [w.id for w in result.warnings] == ["w"]
+    assert result.coverage is None
+
+
+def test_dry_run_result_accepts_null_fields():
+    result = WorkflowDryRunResult.model_validate(
+        {"warnings": None, "warnings_truncated": None}
+    )
+    assert result.warnings == []
+    assert result.warnings_truncated == 0
+
+
+def test_contract_validation_error_lives_in_exceptions_module():
+    from codemie_sdk import exceptions
+
+    assert exceptions.ContractValidationError is ContractValidationError

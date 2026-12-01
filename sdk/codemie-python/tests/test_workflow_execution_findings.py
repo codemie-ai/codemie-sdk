@@ -96,3 +96,18 @@ def test_create_passes_counts_without_findings_key():
 def test_finding_provenance_object_parses():
     ex = WorkflowExecution.model_validate(_body(findings=[_finding("1", "s1")]))
     assert ex.findings[0].provenance == {"source": "runtime", "check_id": "c1"}
+
+
+def test_null_findings_parse_as_empty_list():
+    ex = WorkflowExecution.model_validate(_body(findings=None))
+    assert ex.findings == []
+    assert ex.findings_by_state() == {}
+
+
+def test_findings_without_state_id_are_skipped_when_grouping():
+    ex = WorkflowExecution.model_validate(
+        _body(findings=[_finding("1", None), _finding("2", "s")])
+    )
+    grouped = ex.findings_by_state()
+    assert list(grouped) == ["s"]
+    assert [f.id for f in grouped["s"]] == ["2"]

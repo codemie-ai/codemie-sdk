@@ -1,9 +1,25 @@
 """Typed results for workflow save calls and contract validation."""
 
+import logging
 from typing import Any, Dict, List, Optional
 
-import requests
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
+
+from codemie_sdk.exceptions import (  # noqa: F401  (re-exported for compatibility)
+    ContractValidationError,
+    _rebuild_contract_validation_error,
+)
+
+logger = logging.getLogger(__name__)
+
+# Keys of a save response that are not part of the saved workflow.
+_SAVE_META_KEYS = ("message", "warnings", "coverage", "warnings_truncated")
 
 OUTCOME_ERROR = "ERROR"
 OUTCOME_WARNING = "WARNING"
@@ -63,6 +79,34 @@ class ContractCoverage(BaseModel):
     cap_reached: Optional[bool] = None
 
 
+def _as_count(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _parse_issues(raw: Any) -> List[ContractIssue]:
+    """Parse issues leniently: an entry that does not validate is logged and dropped."""
+    issues: List[ContractIssue] = []
+    for item in raw or []:
+        try:
+            issues.append(ContractIssue.model_validate(item))
+        except ValidationError:
+            logger.warning("Dropping a contract issue that failed to parse")
+    return issues
+
+
+def _parse_coverage(raw: Any) -> Optional[ContractCoverage]:
+    if raw is None:
+        return None
+    try:
+        return ContractCoverage.model_validate(raw)
+    except ValidationError:
+        logger.warning("Dropping contract coverage that failed to parse")
+        return None
+
+
 class WorkflowSaveResult(dict):
     """Result of creating or updating a workflow.
 
@@ -98,20 +142,23 @@ class WorkflowSaveResult(dict):
 
     @classmethod
     def from_response(cls, body: Any) -> "WorkflowSaveResult":
-        """Build the result from the whole response body."""
+        """Build the result from the whole response body.
+
+        The saved workflow is ``body["data"]`` when that is a dict; otherwise
+        the body minus its meta keys, so an unwrapped response still works.
+        Issues or coverage that fail to parse are logged and dropped: the
+        workflow is already saved, so the call must not raise.
+        """
         body = body if isinstance(body, dict) else {}
         data = body.get("data")
-        coverage = body.get("coverage")
+        if not isinstance(data, dict):
+            data = {k: v for k, v in body.items() if k not in _SAVE_META_KEYS}
         return cls(
-            data if isinstance(data, dict) else {},
+            data,
             message=body.get("message"),
-            warnings=[
-                ContractIssue.model_validate(w) for w in body.get("warnings") or []
-            ],
-            coverage=ContractCoverage.model_validate(coverage)
-            if coverage is not None
-            else None,
-            warnings_truncated=int(body.get("warnings_truncated") or 0),
+            warnings=_parse_issues(body.get("warnings")),
+            coverage=_parse_coverage(body.get("coverage")),
+            warnings_truncated=_as_count(body.get("warnings_truncated")),
         )
 
     @property
@@ -136,6 +183,16 @@ class WorkflowDryRunResult(BaseModel):
     warnings_truncated: int = 0
     """Number of warnings omitted by the backend cap; 0 when none."""
 
+    @field_validator("warnings", mode="before")
+    @classmethod
+    def _null_warnings(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+    @field_validator("warnings_truncated", mode="before")
+    @classmethod
+    def _null_warnings_truncated(cls, value: Any) -> Any:
+        return 0 if value is None else value
+
 
 class WorkflowFinding(BaseModel):
     """One runtime finding recorded for a workflow execution.
@@ -158,61 +215,3 @@ class WorkflowFinding(BaseModel):
     message: Optional[str] = None
     provenance: Optional[Dict[str, Any]] = None
     date: Optional[str] = None
-
-
-class ContractValidationError(requests.HTTPError):
-    """A workflow save or dry-run was rejected by contract validation.
-
-    Raised only for an HTTP 400 whose ``error.details.error_type`` is
-    ``contract_validation``. The original ``requests.HTTPError`` is the
-    ``__cause__``. Issue text comes from the workflow author: escape it
-    before rendering it as HTML.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        errors: List[ContractIssue],
-        warnings: List[ContractIssue],
-        coverage: Optional[ContractCoverage] = None,
-        warnings_truncated: int = 0,
-        response: Any = None,
-    ):
-        super().__init__(message, response=response)
-        self.errors = errors
-        self.warnings = warnings
-        self.coverage = coverage
-        self.warnings_truncated = warnings_truncated
-
-    def __reduce__(self) -> Any:
-        # The keyword-only arguments defeat the default exception pickling,
-        # which calls ``cls(*args)``. The HTTP response is not carried over.
-        return (
-            _rebuild_contract_validation_error,
-            (
-                type(self),
-                self.args[0] if self.args else "",
-                self.errors,
-                self.warnings,
-                self.coverage,
-                self.warnings_truncated,
-            ),
-        )
-
-
-def _rebuild_contract_validation_error(
-    cls: Any,
-    message: str,
-    errors: List[ContractIssue],
-    warnings: List[ContractIssue],
-    coverage: Optional[ContractCoverage],
-    warnings_truncated: int,
-) -> ContractValidationError:
-    return cls(
-        message,
-        errors=errors,
-        warnings=warnings,
-        coverage=coverage,
-        warnings_truncated=warnings_truncated,
-    )
