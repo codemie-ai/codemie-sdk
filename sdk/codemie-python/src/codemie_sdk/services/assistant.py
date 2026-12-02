@@ -19,6 +19,9 @@ from ..models.assistant import (
     AssistantCreateResponse,
     AssistantUpdateResponse,
     BuiltinSubagent,
+    MCPServerCheckRequest,
+    MCPServerCheckResponse,
+    MCPServerDetails,
     ToolKitDetails,
     AssistantChatRequest,
     VirtualAssistantChatRequest,
@@ -175,6 +178,56 @@ class AssistantService:
         """
         return self._api.get(
             "/v1/assistants/tools", list[ToolKitDetails], wrap_response=False
+        )
+
+    def test_mcp_server(
+        self, mcp_server: MCPServerDetails, assistant_id: str | None = None
+    ) -> MCPServerCheckResponse:
+        """Test whether an MCP server configuration works.
+
+        Calls POST /v1/assistants/mcp/test.
+
+        Args:
+            mcp_server: MCP server configuration to test
+            assistant_id: Saved assistant whose stored MCP server supplies the values of
+                masked secrets; requires write access to that assistant
+
+        Returns:
+            MCPServerCheckResponse with ``success`` and the tester's ``message``
+        """
+        request = MCPServerCheckRequest(
+            mcp_server=mcp_server, assistant_id=assistant_id
+        )
+        return self._api.post(
+            "/v1/assistants/mcp/test",
+            MCPServerCheckResponse,
+            json_data=request.model_dump(exclude_none=True),
+            wrap_response=False,
+        )
+
+    def get_mcp_tools(
+        self, mcp_server: MCPServerDetails, assistant_id: str | None = None
+    ) -> list[ToolKitDetails]:
+        """List the tools an MCP server exposes.
+
+        Calls POST /v1/assistants/mcp_tools, with ``assistant_id`` as a query parameter
+        when given.
+
+        Args:
+            mcp_server: MCP server configuration to read the tools from
+            assistant_id: Saved assistant whose stored MCP server supplies the values of
+                masked secrets; requires write access to that assistant
+
+        Returns:
+            List holding the MCP toolkit with the server's tools
+        """
+        params = {"assistant_id": assistant_id} if assistant_id else None
+        return self._api.post(
+            "/v1/assistants/mcp_tools",
+            list[ToolKitDetails],
+            json_data=mcp_server.model_dump(exclude_none=True),
+            params=params,
+            wrap_response=False,
         )
 
     def get_context(self, project_name: str) -> list[Context]:

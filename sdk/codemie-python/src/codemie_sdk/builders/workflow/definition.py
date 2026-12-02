@@ -385,6 +385,10 @@ class WorkflowState(BaseModel):
     resolve_dynamic_values_in_prompt: bool = False
     result_as_human_message: bool = False
     finish_iteration: bool = False
+    input_schema: str | None = None
+    save_validation: Literal["warn", "strict"] | None = None
+    # Depends on an unmerged backend branch; unset keeps the backend default.
+    runtime_validation: Literal["warn", "strict"] | None = None
 
     @model_validator(mode="after")
     def check_state_type(self) -> "WorkflowState":
@@ -432,6 +436,10 @@ class WorkflowDefinition(BaseModel):
     max_nesting_level: int | None = Field(None, ge=1)
     pool_config: WorkflowPoolConfig | None = None
     retry_policy: WorkflowEngineRetryPolicy | None = None
+    save_validation: Literal["warn", "strict"] | None = None
+    # Depends on an unmerged backend branch; unset keeps the backend default.
+    runtime_validation: Literal["warn", "strict"] | None = None
+    require_input_contracts: bool | None = None
 
     def to_yaml_config(
         self, resolve_assistant_name: Callable[[str], str] | None = None
@@ -472,6 +480,9 @@ class WorkflowDefinition(BaseModel):
             "max_nesting_level",
             "pool_config",
             "retry_policy",
+            "save_validation",
+            "runtime_validation",
+            "require_input_contracts",
         )
         values = {name: getattr(self, name) for name in names}
         return {

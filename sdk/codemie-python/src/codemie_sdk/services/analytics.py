@@ -132,6 +132,29 @@ class AnalyticsService:
             wrap_response=False,
         )
 
+    def get_routing_summary(
+        self, params: AnalyticsQueryParams | None = None
+    ) -> SummariesResponse:
+        """Get routing summary metrics.
+
+        Requires the routing analytics feature to be enabled on the deployment.
+
+        Args:
+            params: Query parameters (time filters, user/project filters). A
+                start date without an end date covers the period up to now.
+
+        Returns:
+            SummariesResponse with routing metrics including the request count,
+            the classifier cost and the potential savings
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/routing/summary",
+            SummariesResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
     def get_assistants_chats(
         self, params: PaginatedAnalyticsQueryParams | None = None
     ) -> TabularResponse:

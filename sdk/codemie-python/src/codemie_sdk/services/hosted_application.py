@@ -20,7 +20,7 @@ latest answer. Every change also carries an ``Idempotency-Key``: pass one to rep
 request safely, or leave it out to get a fresh key per call.
 """
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -50,6 +50,7 @@ from ..utils import ApiRequestHandler, TokenSource
 _BASE = "/v1/hosted-applications"
 _ADMIN_BASE = "/v1/admin/hosted-applications"
 _IF_MATCH = "If-Match"
+_IF_NONE_MATCH = "If-None-Match"
 _IDEMPOTENCY_KEY = "Idempotency-Key"
 _UPLOAD_GENERATION = "X-Upload-Generation"
 
@@ -148,13 +149,77 @@ class HostedApplicationService:
         """Get one application."""
         return self._api.get(self._path(app_id), HostedApplication, wrap_response=False)
 
-    def get_thumbnail(self, app_id: str) -> requests.Response:
+    def get_thumbnail(
+        self, app_id: str, if_none_match: str | None = None
+    ) -> requests.Response:
         """Get the cover image of an application.
 
-        Returns the raw response: the image bytes, or an empty 204 answer when the
+        Args:
+            app_id: Application id
+            if_none_match: ``ETag`` of an earlier answer, quotes included. When it still
+                matches, the platform answers 304 with no body
+
+        Returns the raw response: the image bytes, an empty 304 answer when
+        ``if_none_match`` matches the current cover, or an empty 204 answer when the
         application has no cover.
         """
-        return self._api.get(self._path(app_id, "thumbnail"), requests.Response)
+        return self._api.request(
+            "GET",
+            self._path(app_id, "thumbnail"),
+            requests.Response,
+            extra_headers={_IF_NONE_MATCH: if_none_match} if if_none_match else None,
+        )
+
+    def upload_cover(
+        self,
+        app_id: str,
+        content: bytes,
+        content_type: Literal["image/png", "image/jpeg", "image/webp"],
+        if_match: str,
+        idempotency_key: str | None = None,
+    ) -> HostedApplication:
+        """Set the cover image of an application, replacing the current one.
+
+        Args:
+            app_id: Application id
+            content: The image bytes, PNG, JPEG or WebP, up to 1 MiB
+            content_type: Media type of the image: ``image/png``, ``image/jpeg`` or
+                ``image/webp``. The platform answers 415 to any other value, including
+                ``image/jpg`` and types with parameters
+            if_match: ``etag`` of the application
+            idempotency_key: Key to repeat the request safely
+        """
+        return self._api.request(
+            "PUT",
+            self._path(app_id, "cover"),
+            HostedApplication,
+            data=content,
+            extra_headers={
+                "Content-Type": content_type,
+                **self._headers(if_match, idempotency_key),
+            },
+            wrap_response=False,
+        )
+
+    def remove_cover(
+        self, app_id: str, if_match: str, idempotency_key: str | None = None
+    ) -> HostedApplication:
+        """Remove the uploaded cover.
+
+        The application falls back to its bundled or automatic image.
+
+        Args:
+            app_id: Application id
+            if_match: ``etag`` of the application
+            idempotency_key: Key to repeat the request safely
+        """
+        return self._api.request(
+            "DELETE",
+            self._path(app_id, "cover"),
+            HostedApplication,
+            extra_headers=self._headers(if_match, idempotency_key),
+            wrap_response=False,
+        )
 
     def create_application(
         self,
