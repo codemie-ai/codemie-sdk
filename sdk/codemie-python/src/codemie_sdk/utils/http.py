@@ -19,6 +19,17 @@ TokenSource = str | Callable[[], str]
 logger = logging.getLogger(__name__)
 
 
+def _describe_body(json_data: Any) -> str:
+    """Describe a request body for logs without its values.
+
+    Bodies can carry credentials (MCP server headers and env, integration
+    credentials), so only the top-level field names are logged.
+    """
+    if isinstance(json_data, dict):
+        return f"fields={sorted(json_data)}"
+    return f"type={type(json_data).__name__}"
+
+
 def log_request(func):
     """Decorator to log request details"""
 
@@ -216,7 +227,7 @@ class ApiRequestHandler:
             data: Raw request body for non-JSON payloads; set its Content-Type via extra_headers
         """
         if json_data:
-            logger.debug(f"Request body: {json_data}")
+            logger.debug(f"Request body: {_describe_body(json_data)}")
 
         headers = self._get_headers(include_auth=include_auth)
         if extra_headers:
@@ -337,7 +348,7 @@ class ApiRequestHandler:
         Returns:
             Parsed response object or list of objects
         """
-        logger.debug(f"Request body: {json_data}")
+        logger.debug(f"Request body: {_describe_body(json_data)}")
         headers = self._get_headers()
         if extra_headers:
             headers.update(extra_headers)
@@ -372,7 +383,7 @@ class ApiRequestHandler:
         Returns:
             Parsed response object or list of objects
         """
-        logger.debug(f"Request body: {json_data}")
+        logger.debug(f"Request body: {_describe_body(json_data)}")
         response = requests.patch(
             url=f"{self._base_url}{endpoint}",
             headers=self._get_headers(),
