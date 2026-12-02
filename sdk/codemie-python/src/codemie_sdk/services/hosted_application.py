@@ -20,7 +20,7 @@ latest answer. Every change also carries an ``Idempotency-Key``: pass one to rep
 request safely, or leave it out to get a fresh key per call.
 """
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -163,20 +163,18 @@ class HostedApplicationService:
         ``if_none_match`` matches the current cover, or an empty 204 answer when the
         application has no cover.
         """
-        if if_none_match is None:
-            return self._api.get(self._path(app_id, "thumbnail"), requests.Response)
         return self._api.request(
             "GET",
             self._path(app_id, "thumbnail"),
             requests.Response,
-            extra_headers={_IF_NONE_MATCH: if_none_match},
+            extra_headers={_IF_NONE_MATCH: if_none_match} if if_none_match else None,
         )
 
     def upload_cover(
         self,
         app_id: str,
         content: bytes,
-        content_type: str,
+        content_type: Literal["image/png", "image/jpeg", "image/webp"],
         if_match: str,
         idempotency_key: str | None = None,
     ) -> HostedApplication:
@@ -185,7 +183,9 @@ class HostedApplicationService:
         Args:
             app_id: Application id
             content: The image bytes, PNG, JPEG or WebP, up to 1 MiB
-            content_type: Media type of the image, for example ``image/png``
+            content_type: Media type of the image: ``image/png``, ``image/jpeg`` or
+                ``image/webp``. The platform answers 415 to any other value, including
+                ``image/jpg`` and types with parameters
             if_match: ``etag`` of the application
             idempotency_key: Key to repeat the request safely
         """
