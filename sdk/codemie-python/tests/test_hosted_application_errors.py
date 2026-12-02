@@ -177,6 +177,7 @@ _TABLE = [
     ("NOT_FOUND", 404, HostedAppNotFoundError),
     ("VALIDATION_IMMUTABLE", 409, VersionStateError),
     ("UPLOAD_TOO_LARGE", 413, UploadTooLargeError),
+    ("COVER_TOO_LARGE", 413, UploadTooLargeError),
     ("CSRF_REJECTED", 403, RequestRejectedError),
     ("UNSUPPORTED_MEDIA_TYPE", 415, RequestRejectedError),
     ("DOWNLOADS_BUSY", 429, ServiceBusyError),

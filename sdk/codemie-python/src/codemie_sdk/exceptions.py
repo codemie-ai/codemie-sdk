@@ -198,6 +198,7 @@ _HOSTED_ERRORS_BY_CODE: dict[str, type[HostedAppError]] = {
     "NOT_FOUND": HostedAppNotFoundError,
     "VALIDATION_IMMUTABLE": VersionStateError,
     "UPLOAD_TOO_LARGE": UploadTooLargeError,
+    "COVER_TOO_LARGE": UploadTooLargeError,
     "CSRF_REJECTED": RequestRejectedError,
     "UNSUPPORTED_MEDIA_TYPE": RequestRejectedError,
 }
