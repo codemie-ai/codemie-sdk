@@ -16,7 +16,10 @@ import {
   UploadTooLargeError,
   ValidationTimeoutError,
 } from "../../../src/exceptions/hosted";
-import type { HostedApplicationVersion } from "../../../src/models/hosted_application";
+import type {
+  HostedApplicationVersion,
+  HostedWriteOptions,
+} from "../../../src/models/hosted_application";
 import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { RETRYABLE_VALIDATION_CODES } from "../../../src/utils/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
@@ -251,7 +254,7 @@ describe("HostedApplicationService uploads and waits", () => {
         filename: "index.html",
       });
 
-      expect(result).toEqual(queued);
+      expect(result).toEqual({ ...queued, version_id: "ver-1" });
       const [startCall, completeCall] = requested("post");
       expect(startCall[0]).toBe(`${BASE}/app-1/versions`);
       expect(startCall[1]).toEqual({
@@ -315,6 +318,20 @@ describe("HostedApplicationService uploads and waits", () => {
       expect(typeof body.pipe).toBe("function");
       body.on("error", () => undefined);
       body.resume();
+    });
+
+    it("sends the caller's idempotency key on the start, so a retry replays it", async () => {
+      const key = "upload-key-0000000000001";
+      const options: HostedWriteOptions = { idempotency_key: key };
+      api.get.mockResolvedValueOnce(AVAILABLE as never).mockResolvedValueOnce(app as never);
+      api.post.mockResolvedValueOnce(started as never).mockResolvedValueOnce(queued as never);
+      api.put.mockResolvedValueOnce(receipt as never);
+
+      await service.uploadVersion("app-1", { source: Buffer.from("x"), filename: "a.html" }, options);
+
+      const [startCall, completeCall] = requested("post");
+      expect((startCall[3] as Record<string, string>)["Idempotency-Key"]).toBe(key);
+      expect((completeCall[3] as Record<string, string>)["Idempotency-Key"]).not.toBe(key);
     });
 
     it("requires a filename for a Buffer and sends nothing", async () => {

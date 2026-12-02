@@ -32,6 +32,7 @@ import type {
   HostedApplicationUploadHandle,
   HostedApplicationUploadReceipt,
   HostedApplicationUploadResetRequest,
+  HostedApplicationUploadResult,
   HostedApplicationValidationOutcome,
   HostedApplicationValidationParams,
   HostedApplicationValidationReport,
@@ -46,16 +47,25 @@ import type {
   HostedWriteOptions,
 } from "../models/hosted_application";
 import {
+  hostedApplicationCreateRequestSchema,
+  hostedApplicationListParamsSchema,
+  hostedApplicationUpdateRequestSchema,
+  hostedApplicationVersionListParamsSchema,
+  hostedApplicationVersionStartRequestSchema,
+} from "../schemas/hosted_application";
+import {
   CLIENT_MARKER_HEADER,
   HOSTED_BASE,
   IDEMPOTENCY_KEY_HEADER,
   IF_MATCH_HEADER,
   RETRYABLE_VALIDATION_CODES,
   UPLOAD_GENERATION_HEADER,
+  canWriteApp,
   definedOnly,
   hostedPath,
   managesApp,
   parseContentDisposition,
+  parseHostedInput,
   resolveIdempotencyKey,
   validateClientMarker,
 } from "../utils/hosted";
@@ -158,11 +168,17 @@ export class HostedApplicationService {
     return this.send("get", { path: hostedPath("capabilities") });
   }
 
-  /** List the applications the caller may open; unset filters are not sent. */
+  /**
+   * List the applications the caller may open; unset filters are not sent.
+   *
+   * A filter of the wrong shape (e.g. `limit` outside 1 to 100, an unknown `shared` or `status`) raises
+   * `InvalidRequestError` before the request.
+   */
   async listApplications(params: HostedApplicationListParams = {}): Promise<HostedApplicationList> {
+    const filters = parseHostedInput(hostedApplicationListParamsSchema, params, "list parameters");
     return this.send("get", {
       path: HOSTED_BASE,
-      params: definedOnly(params),
+      params: definedOnly(filters),
       // `project` and `category` repeat as `project=a&project=b`.
       config: { paramsSerializer: { indexes: null } },
     });
@@ -177,9 +193,10 @@ export class HostedApplicationService {
     request: HostedApplicationCreateRequest,
     options: Pick<HostedWriteOptions, "idempotency_key"> = {},
   ): Promise<HostedApplication> {
+    const body = parseHostedInput(hostedApplicationCreateRequestSchema, request, "application");
     return this.send(
       "post",
-      { path: HOSTED_BASE, data: definedOnly(request) },
+      { path: HOSTED_BASE, data: definedOnly(body) },
       { kind: "json", options: { idempotency_key: options.idempotency_key } },
     );
   }
@@ -190,9 +207,10 @@ export class HostedApplicationService {
     changes: HostedApplicationUpdateRequest,
     options: HostedWriteOptions = {},
   ): Promise<HostedApplication> {
+    const body = parseHostedInput(hostedApplicationUpdateRequestSchema, changes, "application changes");
     return this.send(
       "patch",
-      { path: hostedPath(appId), data: definedOnly(changes) },
+      { path: hostedPath(appId), data: definedOnly(body) },
       { kind: "json", options, revision: this.appRevision(appId) },
     );
   }
@@ -230,12 +248,13 @@ export class HostedApplicationService {
     request: HostedApplicationVersionStartRequest,
     options: HostedWriteOptions = {},
   ): Promise<HostedApplicationVersionStart> {
-    // The key is checked first, so a malformed one sends nothing, not even the capabilities read.
+    // The key and the body are checked first, so malformed ones send nothing, not even the capabilities read.
     const idempotencyKey = resolveIdempotencyKey(options.idempotency_key);
-    await this.checkUploadAllowed(request);
+    const body = parseHostedInput(hostedApplicationVersionStartRequestSchema, request, "version start");
+    await this.checkUploadAllowed(body);
     return this.send(
       "post",
-      { path: hostedPath(appId, "versions"), data: definedOnly(request) },
+      { path: hostedPath(appId, "versions"), data: definedOnly(body) },
       {
         kind: "json",
         options: { ...options, idempotency_key: idempotencyKey },
@@ -247,17 +266,19 @@ export class HostedApplicationService {
   /**
    * Start, transfer and complete a version in one call; the version is then queued for validation.
    *
-   * Start and complete each carry a fresh Idempotency-Key; the transfer carries none. A file path is read
-   * twice as a stream, once for its sha256 and once for the transfer. Local refusals and the server's
-   * refusals at start are those of `startVersion`. An error after start carries `uploadHandle` with the
-   * step reached and the latest ETags so the caller can retry, reset or cancel; nothing is canceled
-   * automatically.
+   * The start carries `options.idempotency_key` when given, so a retry after a lost start answer replays
+   * that start instead of starting a second version; otherwise it gets a fresh key. Complete carries a
+   * fresh key and the transfer none. A file path is read twice as a stream, once for its sha256 and once
+   * for the transfer. Local refusals and the server's refusals at start are those of `startVersion`. An
+   * error after start carries `uploadHandle` with the step reached and the latest ETags so the caller can
+   * retry, reset or cancel; nothing is canceled automatically. The answer is complete's, with the
+   * `version_id` of the started version.
    */
   async uploadVersion(
     appId: string,
     request: HostedApplicationUploadRequest,
-    options: Pick<HostedWriteOptions, "if_match"> = {},
-  ): Promise<HostedApplicationVersionQueued> {
+    options: HostedWriteOptions = {},
+  ): Promise<HostedApplicationUploadResult> {
     const { source } = request;
     let filename: string;
     let byteSize: number;
@@ -294,7 +315,7 @@ export class HostedApplicationService {
         site_root_hint: request.site_root_hint,
         entrypoint_hint: request.entrypoint_hint,
       },
-      { if_match: options.if_match },
+      { if_match: options.if_match, idempotency_key: options.idempotency_key },
     );
     const handle: HostedApplicationUploadHandle = {
       step: "transfer",
@@ -317,8 +338,9 @@ export class HostedApplicationService {
     }
 
     handle.step = "complete";
+    let queued: HostedApplicationVersionQueued;
     try {
-      return await this.completeVersion(
+      queued = await this.completeVersion(
         appId,
         started.version_id,
         { upload_id: started.upload_id, sha256, generation: started.generation },
@@ -327,6 +349,7 @@ export class HostedApplicationService {
     } catch (err) {
       throw withUploadHandle(err, handle);
     }
+    return { ...queued, version_id: started.version_id };
   }
 
   /**
@@ -414,7 +437,7 @@ export class HostedApplicationService {
   }
 
   /**
-   * Name why a download got a 404: no readable application, a caller who does not manage it, no live
+   * Name why a download got a 404: no readable application, a caller without the `write` ability, no live
    * version, or a version that cannot be downloaded. A failed lookup keeps the plain 404.
    */
   private async classifyDownloadNotFound(
@@ -428,12 +451,15 @@ export class HostedApplicationService {
       details: notFound.details,
       statusCode: 404,
       response: notFound.response,
+      body: notFound.body,
+      request: notFound.request,
       headers: notFound.headers,
+      retryAfter: notFound.retryAfter,
       cause: original,
     };
     try {
       const app = await this.getApplication(appId);
-      if (!managesApp(app)) {
+      if (!canWriteApp(app)) {
         return new NotManagerError("Only a manager of the application can download its original", options);
       }
       if (versionId === undefined && app.has_active_version === false) {
@@ -538,7 +564,8 @@ export class HostedApplicationService {
     appId: string,
     params: HostedApplicationVersionListParams = {},
   ): Promise<HostedApplicationVersionList> {
-    return this.send("get", { path: hostedPath(appId, "versions"), params: definedOnly(params) });
+    const page = parseHostedInput(hostedApplicationVersionListParamsSchema, params, "version list parameters");
+    return this.send("get", { path: hostedPath(appId, "versions"), params: definedOnly(page) });
   }
 
   /** The validation report of a version. */

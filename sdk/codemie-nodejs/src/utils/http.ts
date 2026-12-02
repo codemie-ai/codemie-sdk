@@ -13,6 +13,12 @@ export interface ApiResponse<T> {
 /** Upper bound on how much of a streamed error body is read before it is discarded. */
 const MAX_STREAMED_ERROR_BYTES = 64 * 1024;
 
+/**
+ * Upper bound, in ms, on reading a streamed error body. axios settles a stream response at its headers,
+ * so a request without its own timeout would otherwise wait forever on a body that stalls.
+ */
+const STREAMED_ERROR_READ_MS = 10_000;
+
 export interface StreamResult {
   stream: Readable;
   status: number;
@@ -47,7 +53,12 @@ function parseRetryAfter(value: string | undefined): number | undefined {
   return Math.max(0, Math.ceil((when - Date.now()) / 1000));
 }
 
-function readBoundedBody(stream: Readable, limit: number): Promise<{ text: string; truncated: boolean }> {
+/** Reads at most `limit` bytes within `timeoutMs`; a larger, failed or stalled body counts as truncated. */
+function readBoundedBody(
+  stream: Readable,
+  limit: number,
+  timeoutMs: number,
+): Promise<{ text: string; truncated: boolean }> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -55,9 +66,11 @@ function readBoundedBody(stream: Readable, limit: number): Promise<{ text: strin
     const finish = (truncated: boolean) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       stream.destroy();
       resolve({ text: Buffer.concat(chunks).toString("utf8"), truncated });
     };
+    const timer = setTimeout(() => finish(true), timeoutMs);
     stream.on("data", (chunk: Buffer | string) => {
       const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       size += buf.length;
@@ -252,7 +265,11 @@ export class ApiRequestHandler {
     const stream = response.data as Readable | undefined;
     let parsed: unknown;
     if (stream && typeof stream.on === "function") {
-      const { text, truncated } = await readBoundedBody(stream, MAX_STREAMED_ERROR_BYTES);
+      const { text, truncated } = await readBoundedBody(
+        stream,
+        MAX_STREAMED_ERROR_BYTES,
+        STREAMED_ERROR_READ_MS,
+      );
       if (!truncated) {
         try {
           parsed = JSON.parse(text);

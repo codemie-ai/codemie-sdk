@@ -155,9 +155,15 @@ export interface HostedWriteOptions {
   idempotency_key?: string;
 }
 
-/** Where a multi-step upload stopped, so the caller can continue it. */
+/** Answer of `uploadVersion`: the started version's id with the answer to completing its upload. */
+export interface HostedApplicationUploadResult extends HostedApplicationVersionQueued {
+  version_id: string;
+}
+
+/** Where a multi-step upload stopped after start, so the caller can continue it. */
 export interface HostedApplicationUploadHandle {
-  step: "start" | "transfer" | "complete";
+  /** The step that failed; an error at start carries no handle, as no version exists yet. */
+  step: "transfer" | "complete";
   version_id: string;
   upload_id: string;
   generation: number;

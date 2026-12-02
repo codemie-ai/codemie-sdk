@@ -1,6 +1,7 @@
 /** Helpers shared by the hosted application operations (`/v1/hosted-applications`). */
 
 import { randomUUID } from "node:crypto";
+import type { z } from "zod";
 import { InvalidRequestError } from "../exceptions/hosted";
 import type { HostedApplication } from "../models/hosted_application";
 import { clientMarkerSchema, idempotencyKeySchema } from "../schemas/hosted_application";
@@ -24,12 +25,22 @@ export const RETRYABLE_VALIDATION_CODES: ReadonlySet<string> = new Set([
   "SERVICE_BUSY",
 ]);
 
-/** Path under the hosted base; every segment is quoted, so an id cannot leave its place. */
+/**
+ * Path under the hosted base; every segment is quoted, so an id cannot leave its place.
+ *
+ * An empty id, `.` or `..` raises `InvalidRequestError` (code `INVALID_REQUEST`): quoting leaves dots as
+ * they are, and the URL parser would resolve such a segment to another route.
+ */
 export function hostedPath(...segments: string[]): string {
   return [
     HOSTED_BASE,
     ...segments.map((segment) => {
-      if (!segment) throw new Error("hosted application path id must not be empty");
+      if (!segment || segment === "." || segment === "..") {
+        throw new InvalidRequestError(
+          `hosted application path id must not be empty, "." or "..": got ${JSON.stringify(segment)}`,
+          { code: "INVALID_REQUEST" },
+        );
+      }
       return encodeURIComponent(segment);
     }),
   ].join("/");
@@ -38,6 +49,30 @@ export function hostedPath(...segments: string[]): string {
 /** True when the caller manages the application: only managers get its `etag`. */
 export function managesApp(app: Pick<HostedApplication, "etag">): boolean {
   return typeof app.etag === "string" && app.etag.length > 0;
+}
+
+/** True when the caller's abilities on the application include `write`. */
+export function canWriteApp(app: Pick<HostedApplication, "user_abilities">): boolean {
+  return Array.isArray(app.user_abilities) && app.user_abilities.includes("write");
+}
+
+/**
+ * Checks caller input against its zod schema and gives the parsed value.
+ *
+ * A mismatch raises `InvalidRequestError` (code `INVALID_REQUEST`, `fields` naming the offending keys)
+ * before anything is sent.
+ */
+export function parseHostedInput<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const issues = result.error.issues.map((issue) => ({
+    field: issue.path.map(String).join(".") || "(root)",
+    message: issue.message,
+  }));
+  throw new InvalidRequestError(
+    `Invalid ${what}: ${issues.map((issue) => `${issue.field}: ${issue.message}`).join("; ")}`,
+    { code: "INVALID_REQUEST", details: { fields: issues.map((issue) => issue.field) } },
+  );
 }
 
 /**

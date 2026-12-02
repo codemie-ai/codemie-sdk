@@ -285,12 +285,45 @@ describe("HostedApplicationService.downloadOriginal", () => {
       expect(getMock()).toHaveBeenCalledTimes(1);
     });
 
-    it("names a caller who does not manage the application", async () => {
-      getMock().mockResolvedValue({ ...managed, etag: undefined });
+    it("names a caller whose abilities lack write as not a manager", async () => {
+      getMock().mockResolvedValue({ ...managed, user_abilities: ["read"] });
       const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
       expect(err).toBeInstanceOf(NotManagerError);
       expect(err.statusCode).toBe(404);
       expect(err.cause).toBe(original);
+      expect(getMock()).toHaveBeenCalledTimes(1);
+    });
+
+    it("classifies a writer further even when the app read has no etag", async () => {
+      getMock()
+        .mockResolvedValueOnce({ ...managed, etag: undefined })
+        .mockResolvedValueOnce(goodVersion);
+      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
+      expect(err).toBeInstanceOf(HostedAppNotFoundError);
+      expect(err).not.toBeInstanceOf(NotManagerError);
+      expect(getMock()).toHaveBeenCalledTimes(2);
+    });
+
+    it("carries the 404's body, request and retry delay onto the classified error", async () => {
+      const body = { error: { message: "Not found", details: { code: "NOT_FOUND" } } };
+      const request = { method: "GET", path: `${BASE}/app-1/original` };
+      streamMock().mockRejectedValue(
+        new NotFoundError("Resource", `${BASE}/app-1/original`, {
+          message: "Not found",
+          response: body,
+          body,
+          request,
+          headers: { "retry-after": "7" },
+          retryAfter: 7,
+        }),
+      );
+      getMock().mockRejectedValue(notFound());
+      const err = await service.downloadOriginal("app-1").catch((e) => e);
+      expect(err).toBeInstanceOf(HostedAppNotFoundError);
+      expect(err.retryAfter).toBe(7);
+      expect(err.body).toEqual(body);
+      expect(err.request).toEqual(request);
+      expect(err.headers).toEqual({ "retry-after": "7" });
     });
 
     it("names a missing live version", async () => {

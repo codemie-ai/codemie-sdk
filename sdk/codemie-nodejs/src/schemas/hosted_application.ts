@@ -8,3 +8,57 @@ export const clientMarkerSchema = z
   .string()
   .min(1)
   .refine((value) => !/[\r\n]/.test(value), { message: "must not contain CR or LF" });
+
+/** At most 3 category ids, as the backend allows. */
+const categoryIdsSchema = z.array(z.string()).max(3);
+
+/** Filters of the application catalog; `shared` and `status` apply to the `mine` scope only. */
+export const hostedApplicationListParamsSchema = z.object({
+  scope: z.string().optional(),
+  q: z.string().optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  cursor: z.string().optional(),
+  sort: z.string().optional(),
+  artifact_kind: z.string().optional(),
+  version_state: z.string().optional(),
+  created_by: z.string().optional(),
+  project: z.array(z.string()).optional(),
+  category: z.array(z.string()).optional(),
+  shared: z.enum(["private", "people", "project"]).optional(),
+  status: z.enum(["draft", "published", "unpublished"]).optional(),
+});
+
+/** Body of a new application. */
+export const hostedApplicationCreateRequestSchema = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  project: z.string().min(1),
+  shared: z.boolean().optional(),
+  categories: categoryIdsSchema.optional(),
+});
+
+/** Metadata changes of an application; only the values given are sent. */
+export const hostedApplicationUpdateRequestSchema = z.object({
+  name: z.string().min(1).optional(),
+  description: z.string().optional(),
+  project: z.string().min(1).optional(),
+  shared: z.boolean().optional(),
+  categories: categoryIdsSchema.optional(),
+});
+
+/** Body of a new version whose artifact is uploaded next. */
+export const hostedApplicationVersionStartRequestSchema = z.object({
+  filename: z.string().min(1),
+  artifact_kind: z.enum(["html", "zip"]),
+  byte_size: z.number().int().nonnegative(),
+  sha256: z.string().optional(),
+  routing_mode: z.enum(["static", "spa_history"]).optional(),
+  site_root_hint: z.string().optional(),
+  entrypoint_hint: z.string().optional(),
+});
+
+/** Page of the versions of an application. */
+export const hostedApplicationVersionListParamsSchema = z.object({
+  limit: z.number().int().min(1).optional(),
+  cursor: z.string().optional(),
+});

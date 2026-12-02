@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Readable } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+import { afterAll, beforeAll, describe, expect, it, jest } from "@jest/globals";
 import { ApiError, NotFoundError } from "../../../src/exceptions";
 import { ApiRequestHandler } from "../../../src/utils/http";
 
@@ -32,6 +32,10 @@ function route(req: IncomingMessage, res: ServerResponse): void {
     } else if (url.startsWith("/missing")) {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "nope", details: { code: "NOT_FOUND" } } }));
+    } else if (url.startsWith("/stall")) {
+      // Error headers, then a body that never finishes.
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.write('{"error":');
     } else if (url.startsWith("/html")) {
       res.writeHead(500, { "Content-Type": "text/html" });
       res.end(`<html>${"x".repeat(100 * 1024)}</html>`);
@@ -50,6 +54,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -118,4 +123,38 @@ describe("ApiRequestHandler raw transport", () => {
     expect(err.response).toEqual({});
     expect((err.response as Record<string, unknown>).error).toBeUndefined();
   });
+
+  it("gives up on a stalled streamed error body within the request timeout", async () => {
+    const begun = Date.now();
+    const err = (await handler
+      .getStream("/stall", { timeout: 300 })
+      .catch((e: unknown) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.statusCode).toBe(503);
+    expect(Date.now() - begun).toBeLessThan(2000);
+  }, 4000);
+
+  it("gives up on a stalled streamed error body of a call without a timeout", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+    try {
+      let settled = false;
+      const pending = handler
+        .stream("/stall")
+        .catch((e: unknown) => e)
+        .finally(() => {
+          settled = true;
+        });
+      // Real I/O moves on between turns while fake time runs ahead, far past any bound on the read.
+      for (let turn = 0; turn < 500 && !settled; turn++) {
+        await new Promise((resolve) => setImmediate(resolve));
+        jest.advanceTimersByTime(500);
+      }
+
+      const err = (await pending) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.statusCode).toBe(503);
+    } finally {
+      jest.useRealTimers();
+    }
+  }, 4000);
 });

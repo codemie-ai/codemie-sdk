@@ -672,6 +672,60 @@ describe("HostedApplicationService", () => {
     });
   });
 
+  describe("input validation", () => {
+    type Run = (s: HostedApplicationService) => Promise<unknown>;
+    const refused: Array<[string, Run]> = [
+      ["listApplications with limit 0", (s) => s.listApplications({ limit: 0 })],
+      ["listApplications with an unknown sharing", (s) => s.listApplications({ shared: "yes" })],
+      ["listApplications with an unknown status", (s) => s.listApplications({ status: "active" })],
+      ["listApplications with a project that is not a list", (s) =>
+        s.listApplications({ project: "a" as never })],
+      ["createApplication without a name", (s) =>
+        s.createApplication({ description: "d", project: "p" } as never)],
+      ["createApplication with 4 categories", (s) =>
+        s.createApplication({ name: "D", description: "d", project: "p", categories: ["a", "b", "c", "d"] })],
+      ["updateApplication with a shared that is not a boolean", (s) =>
+        s.updateApplication("app-1", { shared: "yes" as never }, { if_match: GIVEN_ETAG })],
+      ["startVersion with a negative size", (s) =>
+        s.startVersion("app-1", { filename: "index.html", artifact_kind: "html", byte_size: -1 })],
+      ["startVersion with an unknown artifact kind", (s) =>
+        s.startVersion("app-1", { filename: "index.html", artifact_kind: "pdf" as never, byte_size: 5 })],
+      ["listVersions with a fractional limit", (s) => s.listVersions("app-1", { limit: 1.5 })],
+    ];
+
+    it.each(refused)("%s is refused locally with InvalidRequestError", async (_name, run) => {
+      const error = await run(service).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(InvalidRequestError);
+      expect((error as InvalidRequestError).code).toBe("INVALID_REQUEST");
+      expect((error as InvalidRequestError).fields.length).toBeGreaterThan(0);
+      expect(transportCalls()).toBe(0);
+    });
+
+    it.each(["", ".", ".."])("refuses the path id %j before any call", async (id) => {
+      const runs: Run[] = [
+        (s) => s.getApplication(id),
+        (s) => s.cancelVersion("app-1", id, { if_match: GIVEN_ETAG }),
+        (s) => s.downloadOriginal(id),
+      ];
+      for (const run of runs) {
+        const error = await run(service).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(InvalidRequestError);
+      }
+      expect(transportCalls()).toBe(0);
+      expect(api.getStream).not.toHaveBeenCalled();
+    });
+
+    it("keeps ids that only contain dots among other characters", async () => {
+      api.get.mockResolvedValueOnce(app as never);
+
+      await service.getApplication("...");
+
+      expect(mockOf("get").mock.calls[0][0]).toBe(`${BASE}/...`);
+    });
+  });
+
   describe("client marker", () => {
     const markerHeaders = (headers: Record<string, string> | undefined) =>
       Object.keys(headers ?? {}).filter((name) => name.toLowerCase() === "x-codemie-client");
