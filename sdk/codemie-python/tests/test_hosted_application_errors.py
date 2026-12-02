@@ -361,6 +361,20 @@ _APP_WRITES = {
         _APP,
     ),
 }
+_CAPABILITIES = {
+    "create": True,
+    "view": True,
+    "disabled_reason": None,
+    "launch_policy": None,
+    "limits": {},
+}
+
+
+def _capabilities_first(name: str) -> list[requests.Response]:
+    """``start_version`` reads the capabilities before anything else."""
+    return [_answer(_CAPABILITIES)] if name == "start_version" else []
+
+
 _VERSION_WRITES = {
     "complete_version": (
         lambda s, **kw: s.complete_version(
@@ -383,10 +397,14 @@ _VERSION_WRITES = {
 def test_an_app_write_without_if_match_reads_the_application_first(service, name):
     write, method, answer = _APP_WRITES[name]
     with patch(_REQUEST) as request:
-        request.side_effect = [_answer(_APP), _answer(answer)]
+        request.side_effect = [
+            *_capabilities_first(name),
+            _answer(_APP),
+            _answer(answer),
+        ]
         write(service)
 
-    read, sent = request.call_args_list
+    read, sent = request.call_args_list[-2:]
     assert read.kwargs["method"] == "GET"
     assert read.kwargs["url"] == f"{_BASE}/{_APP_ID}"
     assert sent.kwargs["method"] == method
@@ -418,12 +436,15 @@ def test_a_given_if_match_is_sent_without_a_read(service):
 @pytest.mark.parametrize("name", sorted(_APP_WRITES))
 def test_an_app_without_etag_raises_not_manager_after_one_request(service, name):
     write = _APP_WRITES[name][0]
-    with patch(_REQUEST, return_value=_answer(_READER_APP)) as request:
+    reads = [*_capabilities_first(name), _answer(_READER_APP)]
+    with patch(_REQUEST, side_effect=reads) as request:
         with pytest.raises(NotManagerError) as caught:
             write(service, idempotency_key=_KEY)
 
-    assert request.call_count == 1
+    # Only reads: any capabilities read first, then the one application read.
+    assert request.call_count == len(reads)
     assert request.call_args.kwargs["method"] == "GET"
+    assert request.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}"
     assert caught.value.idempotency_key == _KEY
 
 

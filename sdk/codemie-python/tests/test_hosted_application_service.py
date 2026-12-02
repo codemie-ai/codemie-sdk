@@ -266,8 +266,9 @@ def test_start_version_sends_hints_only_when_given(service):
         "limits": {"byte_size": 12},
     }
 
+    capabilities = {"create": True, "view": True, "limits": {}}
     with patch("codemie_sdk.utils.http.requests.request") as request:
-        request.return_value = _ok_response(body, 201)
+        request.side_effect = [_ok_response(capabilities), _ok_response(body, 201)]
         result = service.start_version(
             _APP_ID, "site.zip", "zip", 12, _ETAG, routing_mode="spa_history"
         )

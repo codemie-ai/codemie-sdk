@@ -23,8 +23,12 @@ repeat a request safely, or leave it out to get a fresh key per call. A failed c
 If-Match the change sent.
 """
 
+import hashlib
+import os
 import re
-from typing import Any, Callable, Literal
+import time
+from os import PathLike
+from typing import Any, BinaryIO, Callable, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -34,6 +38,10 @@ from ..exceptions import (
     HostedAppError,
     InvalidRequestError,
     NotManagerError,
+    ServiceBusyError,
+    UnsupportedArtifactError,
+    UploadTooLargeError,
+    ValidationTimeoutError,
     hosted_error_from,
 )
 from ..models.hosted_application import (
@@ -47,8 +55,10 @@ from ..models.hosted_application import (
     HostedApplicationSharedWith,
     HostedApplicationShareLink,
     HostedApplicationShareLinkTarget,
+    HostedApplicationUploadHandle,
     HostedApplicationUploadReceipt,
     HostedApplicationUsage,
+    HostedApplicationValidationOutcome,
     HostedApplicationValidationReport,
     HostedApplicationVersion,
     HostedApplicationVersionList,
@@ -65,6 +75,23 @@ _IDEMPOTENCY_KEY = "Idempotency-Key"
 _UPLOAD_GENERATION = "X-Upload-Generation"
 _CLIENT_MARKER = "X-CodeMie-Client"
 _KEY_RULE = re.compile(r"[A-Za-z0-9._:-]{16,128}")
+_HASH_CHUNK = 64 * 1024
+_POLL_REQUEST_CAP = 30.0
+_MAX_VALIDATION_RETRIES = 3
+
+# Validation failure codes the backend retries by itself, up to three times.
+RETRYABLE_VALIDATION_CODES: frozenset[str] = frozenset(
+    {
+        "VALIDATION_UNAVAILABLE",
+        "STORAGE_UNAVAILABLE",
+        "STORAGE_LIMIT",
+        "STORAGE_IMMUTABLE",
+        "WRITER_ACTIVE",
+        "UPLOAD_SIZE_MISMATCH",
+        "CONTENT_UNAVAILABLE",
+        "SERVICE_BUSY",
+    }
+)
 
 
 def _resolve_idempotency_key(key: str | None) -> str:
@@ -90,6 +117,47 @@ def _validate_client_marker(marker: str | None) -> str | None:
     if not isinstance(marker, str) or not marker or "\r" in marker or "\n" in marker:
         raise ValueError("client_marker must be a non-empty string without CR or LF")
     return marker
+
+
+def _artifact_kind_of(filename: str) -> str:
+    """``html`` or ``zip`` from the extension, case-insensitive; else ``UnsupportedArtifactError``."""
+    extension = os.path.splitext(filename)[1].lower()
+    if extension in (".html", ".htm"):
+        return "html"
+    if extension == ".zip":
+        return "zip"
+    raise UnsupportedArtifactError(
+        f'Unsupported artifact "{filename}": only .html, .htm and .zip files can be hosted'
+    )
+
+
+def _still_validating(version: HostedApplicationVersion) -> bool:
+    """True while validation runs, or failed in a way the backend retries by itself."""
+    state = version.validation_state
+    if state in ("queued", "validating"):
+        return True
+    if state != "failed":
+        return False
+    details = (version.job or {}).get("details") or {}
+    return (
+        details.get("error_code") in RETRYABLE_VALIDATION_CODES
+        and (details.get("retry_count") or 0) < _MAX_VALIDATION_RETRIES
+    )
+
+
+def _with_upload_handle(
+    error: BaseException, handle: HostedApplicationUploadHandle
+) -> HostedAppError:
+    """Attach the position of a partial upload to the error; a foreign error is wrapped."""
+    position = handle.model_copy()
+    if isinstance(error, HostedAppError):
+        error.upload_handle = position
+        return error
+    wrapped = HostedAppError(
+        f"Upload failed at step {handle.step}: {error}", upload_handle=position
+    )
+    wrapped.__cause__ = error  # also set implicitly, as it is raised inside the handler
+    return wrapped
 
 
 def _manages_app(app: HostedApplication) -> bool:
@@ -175,7 +243,7 @@ class HostedApplicationService:
         *,
         params: dict[str, Any] | None = None,
         json_data: dict[str, Any] | None = None,
-        data: bytes | None = None,
+        data: bytes | BinaryIO | None = None,
         content_type: str | None = None,
         if_match: str | None = None,
         if_none_match: str | None = None,
@@ -204,7 +272,8 @@ class HostedApplicationService:
                 raw answer
             params: Query parameters
             json_data: JSON body
-            data: Raw body, for the artifact PUT and the cover PUT
+            data: Raw body (bytes or a binary file object, which is streamed), for the artifact
+                PUT and the cover PUT
             content_type: Content-Type of a raw-body change; ``application/json`` when ``None``
             if_match: If-Match to send
             if_none_match: If-None-Match to send on a GET
@@ -516,6 +585,21 @@ class HostedApplicationService:
     ) -> HostedApplicationVersionStart:
         """Start a new version; upload its artifact next.
 
+        The capabilities are read first, and a file the account cannot host is refused locally
+        with ``UnsupportedArtifactError`` (type) or ``UploadTooLargeError`` (size) before the
+        start is sent. When the account may not create (``create`` is false) the check is
+        skipped and the start's own refusal (``FeatureDisabledError``,
+        ``AccountNotSupportedError``, ``AuthenticationRequiredError``) is raised. Empty limits
+        skip the size check; limits without the size of the type raise ``HostedAppError`` with
+        code ``LIMITS_UNAVAILABLE``.
+
+        A size or type refusal by the server at start stays ``InvalidRequestError``. The
+        per-creator limit codes ``UPLOAD_CONCURRENCY_LIMIT``, ``VALIDATION_CONCURRENCY_LIMIT``,
+        ``QUOTA_EXCEEDED``, ``VERSION_LIMIT`` and ``UPLOAD_EXPIRED`` surface as plain
+        ``HostedAppError`` with ``.code``. A started version that is abandoned holds one of the
+        creator's four upload slots until it is canceled or swept after 24 hours: use the
+        ``upload_handle`` of the error to complete, reset or cancel it.
+
         Args:
             app_id: Application id
             filename: Name of the artifact, ``.html`` or ``.zip``
@@ -528,6 +612,9 @@ class HostedApplicationService:
             entrypoint_hint: Entry page inside a ZIP
             idempotency_key: Key to repeat the request safely
         """
+        # The key is checked first, so a malformed one sends nothing, not even the capabilities.
+        resolved_key = _resolve_idempotency_key(idempotency_key)
+        self._check_upload_allowed(filename, artifact_kind, byte_size)
         body: dict[str, Any] = {
             "filename": filename,
             "artifact_kind": artifact_kind,
@@ -547,15 +634,41 @@ class HostedApplicationService:
             HostedApplicationVersionStart,
             json_data=body,
             if_match=if_match,
-            idempotency_key=idempotency_key,
+            idempotency_key=resolved_key,
             revision=self._app_revision(app_id),
         )
+
+    def _check_upload_allowed(
+        self, filename: str, artifact_kind: str, byte_size: int
+    ) -> None:
+        """The local refusal of ``start_version``: type and size against the capabilities."""
+        capabilities = self.capabilities()
+        if not capabilities.create:
+            return
+        kind = _artifact_kind_of(filename)
+        if artifact_kind != kind:
+            raise UnsupportedArtifactError(
+                f'"{filename}" is a {kind} file but the artifact kind is {artifact_kind}'
+            )
+        limits = capabilities.limits or {}
+        if not limits:
+            return
+        limit = limits.get(f"{kind}_bytes")
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+            raise HostedAppError(
+                f"The capabilities carry no size limit for {kind} files",
+                code="LIMITS_UNAVAILABLE",
+            )
+        if byte_size > limit:
+            raise UploadTooLargeError(
+                f"The {kind} artifact is {byte_size} bytes; the limit is {limit} bytes"
+            )
 
     def upload_artifact(
         self,
         app_id: str,
         version_id: str,
-        content: bytes,
+        content: bytes | BinaryIO,
         upload_etag: str,
         generation: int,
     ) -> HostedApplicationUploadReceipt:
@@ -567,7 +680,7 @@ class HostedApplicationService:
         Args:
             app_id: Application id
             version_id: Version id from ``start_version``
-            content: The artifact bytes
+            content: The artifact bytes, or a binary file object that is streamed
             upload_etag: ``upload_etag`` of ``start_version``
             generation: ``generation`` of ``start_version``
         """
@@ -616,12 +729,183 @@ class HostedApplicationService:
             revision=self._version_revision(app_id, version_id),
         )
 
+    def upload_version(
+        self,
+        app_id: str,
+        source: "str | PathLike[str] | bytes",
+        filename: str | None = None,
+        routing_mode: str = "static",
+        site_root_hint: str | None = None,
+        entrypoint_hint: str | None = None,
+        if_match: str | None = None,
+    ) -> HostedApplicationVersionQueued:
+        """Start, transfer and complete a version in one call; it is then queued for validation.
+
+        Start and complete each carry a fresh Idempotency-Key; the transfer carries none. A file
+        path is read twice as a stream, once for its sha256 and once for the transfer, so the
+        file is never held in memory. Local refusals and the server's refusals at start are
+        those of ``start_version``. An error after start carries ``upload_handle`` with the step
+        reached and the latest etags, so the caller can complete, reset or cancel the version;
+        nothing is canceled automatically.
+
+        Args:
+            app_id: Application id
+            source: Path of the file, or its bytes (then ``filename`` is required)
+            filename: Name of the artifact, ``.html``, ``.htm`` or ``.zip``; defaults to the
+                base name of a path
+            routing_mode: static or spa_history
+            site_root_hint: Folder of the site inside a ZIP
+            entrypoint_hint: Entry page inside a ZIP
+            if_match: ``etag`` of the application; read from the application when left out
+
+        Returns:
+            The queued version, as answered by ``complete_version``
+
+        Raises:
+            InvalidRequestError: Bytes were given without a filename; nothing is sent
+            HostedAppError: The matching subclass for a refusal; one raised after start
+                carries ``upload_handle``
+        """
+        path: str | None = None
+        if isinstance(source, (bytes, bytearray)):
+            if not filename:
+                raise InvalidRequestError(
+                    "filename is required when the source is bytes",
+                    code="INVALID_REQUEST",
+                )
+            content = bytes(source)
+            byte_size = len(content)
+            sha256 = hashlib.sha256(content).hexdigest()
+        else:
+            path = os.fspath(source)
+            filename = filename or os.path.basename(path)
+            _artifact_kind_of(filename)
+            byte_size = os.stat(path).st_size
+            digest = hashlib.sha256()
+            with open(path, "rb") as stream:
+                while chunk := stream.read(_HASH_CHUNK):
+                    digest.update(chunk)
+            sha256 = digest.hexdigest()
+
+        started = self.start_version(
+            app_id,
+            filename,
+            _artifact_kind_of(filename),
+            byte_size,
+            if_match=if_match,
+            sha256=sha256,
+            routing_mode=routing_mode,
+            site_root_hint=site_root_hint,
+            entrypoint_hint=entrypoint_hint,
+        )
+        handle = HostedApplicationUploadHandle(
+            step="transfer",
+            version_id=started.version_id,
+            upload_id=started.upload_id,
+            generation=started.generation,
+            version_etag=started.version_etag,
+            upload_etag=started.upload_etag,
+        )
+
+        try:
+            if path is None:
+                receipt = self.upload_artifact(
+                    app_id,
+                    started.version_id,
+                    content,
+                    started.upload_etag,
+                    started.generation,
+                )
+            else:
+                with open(path, "rb") as body:
+                    receipt = self.upload_artifact(
+                        app_id,
+                        started.version_id,
+                        body,
+                        started.upload_etag,
+                        started.generation,
+                    )
+            handle.version_etag = receipt.version_etag or handle.version_etag
+            handle.upload_etag = receipt.upload_etag or handle.upload_etag
+        except Exception as error:
+            raise _with_upload_handle(error, handle)
+
+        handle.step = "complete"
+        try:
+            return self.complete_version(
+                app_id,
+                started.version_id,
+                started.upload_id,
+                sha256,
+                started.generation,
+                if_match=handle.version_etag,
+            )
+        except Exception as error:
+            raise _with_upload_handle(error, handle)
+
+    def wait_for_validation(
+        self,
+        app_id: str,
+        version_id: str,
+        timeout: float = 1200.0,
+        interval: float = 5.0,
+    ) -> HostedApplicationValidationOutcome:
+        """Poll a version until validation settles; ``timeout`` and ``interval`` are seconds.
+
+        Polling continues while the version is queued or validating, or failed with a retryable
+        code and fewer than 3 retries. A busy service (429/503) on a poll waits the larger of
+        ``interval`` and its ``Retry-After`` and goes on; a missing version and every other
+        error propagate. The validation report is attached for ``awaiting_configuration``,
+        ``failed`` and ``rejected``. Each poll waits for the server at most 30 seconds, and the
+        wait never sleeps past its deadline.
+
+        Raises:
+            ValidationTimeoutError: Validation did not settle within ``timeout``
+        """
+        deadline = time.monotonic() + timeout
+
+        def pause(seconds: float) -> None:
+            time.sleep(max(0.0, min(seconds, deadline - time.monotonic())))
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValidationTimeoutError(
+                    f"Validation of version {version_id} did not settle in {timeout}s"
+                )
+            try:
+                version = self._read_version(
+                    app_id, version_id, timeout=min(remaining, _POLL_REQUEST_CAP)
+                )
+            except ServiceBusyError as busy:
+                pause(max(interval, busy.retry_after or 0))
+                continue
+            if _still_validating(version):
+                pause(interval)
+                continue
+            if version.validation_state in (
+                "awaiting_configuration",
+                "failed",
+                "rejected",
+            ):
+                return HostedApplicationValidationOutcome(
+                    version=version,
+                    report=self.get_version_validation(app_id, version_id),
+                )
+            return HostedApplicationValidationOutcome(version=version)
+
     def get_version(self, app_id: str, version_id: str) -> HostedApplicationVersion:
         """Get one version with its validation state."""
+        return self._read_version(app_id, version_id)
+
+    def _read_version(
+        self, app_id: str, version_id: str, timeout: float | None = None
+    ) -> HostedApplicationVersion:
         return self._send(
             "GET",
             self._path(app_id, "versions", version_id),
             HostedApplicationVersion,
+            timeout=timeout,
         )
 
     def list_versions(

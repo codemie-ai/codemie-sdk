@@ -18,7 +18,7 @@ Shapes of the management API under ``/v1/hosted-applications``: applications, th
 versions and uploads, sharing and the launch ticket of a viewing session.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -201,6 +201,23 @@ class HostedApplicationVersionList(BaseModel):
     next_cursor: str | None = None
 
 
+class HostedApplicationUploadHandle(BaseModel):
+    """Where a partial ``upload_version`` stopped, with the latest etags.
+
+    Set as ``upload_handle`` on an error raised after the version was started; use it to
+    complete, reset or cancel the version. ``step`` is the step that failed.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    step: Literal["start", "transfer", "complete"]
+    version_id: str
+    upload_id: str
+    generation: int
+    version_etag: str | None = None
+    upload_etag: str | None = None
+
+
 class HostedApplicationValidationReport(BaseModel):
     """Validation report of a version: detected options, findings and the rejection code."""
 
@@ -301,3 +318,15 @@ class HostedApplicationDeletionStatus(BaseModel):
     remaining_prefixes: int = 0
     charged_bytes: int = 0
     etag: str | None = None
+
+
+class HostedApplicationValidationOutcome(BaseModel):
+    """The settled version from ``wait_for_validation``, with its report when it has one.
+
+    The report is attached for ``awaiting_configuration``, ``failed`` and ``rejected``.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    version: HostedApplicationVersion
+    report: HostedApplicationValidationReport | None = None
