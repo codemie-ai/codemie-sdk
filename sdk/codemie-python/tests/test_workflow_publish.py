@@ -35,20 +35,31 @@ from codemie_sdk.builders.workflow.builder import WorkflowBuilder
 class _FakeWorkflowsApi:
     """Minimal ApiRequestHandler stand-in that records post/put calls."""
 
-    def __init__(self, post_error: Exception | None = None):
+    def __init__(self, post_error: Exception | None = None, wrapped: bool = True):
+        self._wrapped = wrapped
         self.post_calls: list[tuple[str, dict]] = []
         self.put_calls: list[tuple[str, dict]] = []
         self._post_error = post_error
 
-    def post(self, endpoint, response_model, json_data=None):
+    def post(
+        self, endpoint, response_model, json_data=None, params=None, wrap_response=True
+    ):
         if self._post_error is not None:
             raise self._post_error
         self.post_calls.append((endpoint, json_data))
-        return {"id": "wf-1", **json_data}
+        return self._body(json_data)
 
-    def put(self, endpoint, response_model, json_data=None):
+    def put(
+        self, endpoint, response_model, json_data=None, params=None, wrap_response=True
+    ):
         self.put_calls.append((endpoint, json_data))
-        return {"id": "wf-1", **json_data}
+        return self._body(json_data)
+
+    def _body(self, json_data):
+        if self._wrapped:
+            return {"message": "ok", "data": {"id": "wf-1", **json_data}}
+        # Older backends returned the workflow without a ``data`` wrapper.
+        return {"message": "ok", "id": "wf-1", **json_data}
 
 
 class _FakeAssistantsApi:
@@ -114,6 +125,18 @@ def test_publish_create_no_workflow_id():
     assert json_data["project"] == "proj1"
     assert json_data["name"] == "wf"
     assert workflows_api.put_calls == []
+
+
+def test_publish_create_accepts_unwrapped_body():
+    workflows_api = _FakeWorkflowsApi(wrapped=False)
+    client = _client_with(workflows_api, _FakeAssistantsApi([]))
+
+    result = _basic_builder().publish(client, "proj1")
+
+    assert result["id"] == "wf-1"
+    assert result["name"] == "wf"
+    assert "message" not in result
+    assert result.message == "ok"
 
 
 def test_publish_update_given_workflow_id():

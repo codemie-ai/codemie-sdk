@@ -1,8 +1,12 @@
 import { WorkflowMapper } from "../mappers/workflow.mapper";
 import type { AnyJson, PaginatedResponse, AuthConfig } from "../models/common";
-import type { Workflow, WorkflowResponse } from "../models/workflow";
+import { ApiError, ContractValidationError } from "../exceptions";
+import type { ContractCoverage, ContractIssue, Workflow, WorkflowResponse, WorkflowSaveResult } from "../models/workflow";
 import {
   WorkflowCreateParamsSchema,
+  WorkflowDryRunParamsSchema,
+  type WorkflowDryRunParams,
+  type WorkflowSaveOptions,
   type WorkflowCreateParams,
   WorkflowEvaluationParamsSchema,
   type WorkflowEvaluationParams,
@@ -31,19 +35,58 @@ export class WorkflowService {
   }
 
   /**
-   * Create a new workflow.
+   * Create a new workflow. With `typedErrors` a contract validation failure
+   * throws ContractValidationError.
    */
-  async create(_params: WorkflowCreateParams): Promise<AnyJson> {
+  async create(
+    _params: WorkflowCreateParams,
+    options: WorkflowSaveOptions = {},
+  ): Promise<WorkflowSaveResult> {
     const params = WorkflowCreateParamsSchema.parse(_params);
-    return this.api.post("/v1/workflows", params);
+    return this.save("post", "/v1/workflows", params, options.typedErrors === true);
   }
 
   /**
-   * Update an existing workflow.
+   * Update an existing workflow. With `typedErrors` a contract validation
+   * failure throws ContractValidationError.
    */
-  async update(workflowId: string, _params: WorkflowUpdateParams): Promise<AnyJson> {
+  async update(
+    workflowId: string,
+    _params: WorkflowUpdateParams,
+    options: WorkflowSaveOptions = {},
+  ): Promise<WorkflowSaveResult> {
     const params = WorkflowUpdateParamsSchema.parse(_params);
-    return this.api.put(`/v1/workflows/${workflowId}`, params);
+    return this.save("put", `/v1/workflows/${workflowId}`, params, options.typedErrors === true);
+  }
+
+  /**
+   * Validate a workflow configuration without saving it. Always sends
+   * error_format=json. A 404 may mean the backend is older and has no
+   * validate endpoint.
+   */
+  async dryRun(_params: WorkflowDryRunParams): Promise<WorkflowSaveResult> {
+    const params = WorkflowDryRunParamsSchema.parse(_params);
+    return this.save("post", "/v1/workflows/validate", params, true);
+  }
+
+  private async save(
+    method: "post" | "put",
+    path: string,
+    body: unknown,
+    typedErrors: boolean,
+  ): Promise<WorkflowSaveResult> {
+    let response: Record<string, unknown>;
+    try {
+      response = typedErrors
+        ? await this.api[method]<Record<string, unknown>>(path, body, {
+            params: { error_format: "json" },
+          })
+        : await this.api[method]<Record<string, unknown>>(path, body);
+    } catch (error) {
+      const typed = typedErrors && error instanceof ApiError ? toContractError(error) : undefined;
+      throw typed ?? error;
+    }
+    return WorkflowMapper.mapSaveResult(response ?? {});
   }
 
   /**
@@ -123,4 +166,31 @@ export class WorkflowService {
   executions(workflowId: string): WorkflowExecutionService {
     return new WorkflowExecutionService(this.api, workflowId);
   }
+}
+
+function toContractError(error: ApiError): ContractValidationError | undefined {
+  if (error.statusCode !== 400) return undefined;
+  const body = error.body as
+    | { error?: { message?: unknown; details?: Record<string, unknown> } }
+    | null
+    | undefined;
+  const inner = body?.error;
+  const details = inner?.details;
+  if (!details || typeof details !== "object" || details.error_type !== "contract_validation") {
+    return undefined;
+  }
+  if (!Array.isArray(details.errors)) return undefined;
+  const text = [details.message, inner?.message, error.message].find(
+    (v): v is string => typeof v === "string" && v.length > 0,
+  );
+  return new ContractValidationError(
+    text ?? "Contract validation failed",
+    {
+      errors: details.errors as ContractIssue[],
+      warnings: Array.isArray(details.warnings) ? (details.warnings as ContractIssue[]) : [],
+      coverage: (details.coverage as ContractCoverage | null | undefined) || null,
+      warnings_truncated: typeof details.warnings_truncated === "number" ? details.warnings_truncated : 0,
+    },
+    error,
+  );
 }

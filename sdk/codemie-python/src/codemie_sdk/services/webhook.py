@@ -22,6 +22,7 @@ class WebhookService:
         webhook_id: str,
         data: dict[str, Any] = None,
         extra_headers: dict[str, str] = None,
+        raw_body: bytes | str | None = None,
     ) -> requests.Response:
         """Trigger a webhook by sending a POST request with the provided data.
 
@@ -30,10 +31,36 @@ class WebhookService:
             data: Request body data. Defaults to {"test": "data"} if not provided
             extra_headers: Optional additional HTTP headers (e.g. GitLab's
                 X-Gitlab-Token / X-Gitlab-Event webhook delivery headers)
+            raw_body: Exact request body to send, byte for byte. Use it when the
+                receiver checks a signature computed over the body (e.g. GitHub's
+                X-Hub-Signature-256 HMAC), because ``data`` is re-serialised by
+                requests and may not match the bytes that were signed. A ``str``
+                is encoded as UTF-8 before sending. The Content-Type stays
+                application/json unless ``extra_headers`` overrides it. Cannot
+                be combined with ``data``.
 
         Returns:
             Response object from requests library
+
+        Raises:
+            ValueError: If both ``data`` and ``raw_body`` are given.
         """
+        if data is not None and raw_body is not None:
+            raise ValueError("pass either data or raw_body, not both")
+
+        if raw_body is not None:
+            if isinstance(raw_body, str):
+                raw_body = raw_body.encode("utf-8")
+            return self._api.post(
+                f"/v1/webhooks/{webhook_id}",
+                response_model=requests.Response,
+                wrap_response=False,
+                raise_on_error=False,
+                include_auth=False,
+                extra_headers=extra_headers,
+                data=raw_body,
+            )
+
         if data is None:
             data = {"test": "data"}
 

@@ -1,5 +1,15 @@
 """Custom exceptions for the CodeMie SDK."""
 
+from typing import TYPE_CHECKING, Any, List, Optional
+
+import requests
+
+if TYPE_CHECKING:
+    from codemie_sdk.models.workflow_validation import (
+        ContractCoverage,
+        ContractIssue,
+    )
+
 
 class CodeMieError(Exception):
     """Base exception for all CodeMie SDK errors."""
@@ -41,3 +51,61 @@ class NotFoundError(ApiError):
         super().__init__(
             message=f"{resource_type} with {resource_id} not found", status_code=404
         )
+
+
+class ContractValidationError(requests.HTTPError):
+    """A workflow save or dry-run was rejected by contract validation.
+
+    Raised only for an HTTP 400 whose ``error.details.error_type`` is
+    ``contract_validation``. The original ``requests.HTTPError`` is the
+    ``__cause__``. Issue text comes from the workflow author: escape it
+    before rendering it as HTML.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        errors: "List[ContractIssue]",
+        warnings: "List[ContractIssue]",
+        coverage: "Optional[ContractCoverage]" = None,
+        warnings_truncated: int = 0,
+        response: Any = None,
+    ):
+        super().__init__(message, response=response)
+        self.errors = errors
+        self.warnings = warnings
+        self.coverage = coverage
+        self.warnings_truncated = warnings_truncated
+
+    def __reduce__(self) -> Any:
+        # The keyword-only arguments defeat the default exception pickling,
+        # which calls ``cls(*args)``. The HTTP response is not carried over.
+        return (
+            _rebuild_contract_validation_error,
+            (
+                type(self),
+                self.args[0] if self.args else "",
+                self.errors,
+                self.warnings,
+                self.coverage,
+                self.warnings_truncated,
+            ),
+        )
+
+
+def _rebuild_contract_validation_error(
+    cls: Any,
+    message: str,
+    errors: "List[ContractIssue]",
+    warnings: "List[ContractIssue]",
+    coverage: "Optional[ContractCoverage]",
+    warnings_truncated: int,
+) -> ContractValidationError:
+    return cls(
+        message,
+        errors=errors,
+        warnings=warnings,
+        coverage=coverage,
+        warnings_truncated=warnings_truncated,
+    )

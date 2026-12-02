@@ -9,7 +9,7 @@ import {
   WorkflowUpdateParams,
 } from "../../../src/schemas/workflow";
 import { WorkflowExecutionService } from "../../../src/services/workflow_execution";
-import { ApiError, NotFoundError } from "../../../src/exceptions";
+import { ApiError, NotFoundError, ContractValidationError } from "../../../src/exceptions";
 import { omitKeys } from "../helpers";
 
 jest.mock("../../../src/utils/http", () => ({
@@ -129,7 +129,7 @@ describe("WorkflowService", () => {
       const result = await service.create(createRequest);
 
       expect(apiHandler.post).toHaveBeenCalledWith("/v1/workflows", createRequest);
-      expect(result).toEqual(mockResponse);
+      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: 0 });
     });
 
     it("should handle API errors during creation", async () => {
@@ -156,7 +156,7 @@ describe("WorkflowService", () => {
       const result = await service.update("123", updateRequest);
 
       expect(apiHandler.put).toHaveBeenCalledWith("/v1/workflows/123", updateRequest);
-      expect(result).toEqual(mockResponse);
+      expect(result).toEqual({ ...mockResponse, warnings: [], warnings_truncated: 0 });
     });
 
     it("should handle API errors during update", async () => {
@@ -467,6 +467,191 @@ describe("WorkflowService", () => {
 
       expect(executionService).toBeInstanceOf(WorkflowExecutionService);
       expect((executionService as any).workflowId).toBe(workflowId);
+    });
+  });
+
+  describe("typed contract results", () => {
+    const params: WorkflowCreateParams = {
+      project: "p",
+      name: "n",
+      yaml_config: "states: []",
+      mode: WorkflowMode.SEQUENTIAL as WorkflowModeType,
+      shared: false,
+    };
+    const issue = {
+      id: "i1",
+      message: "bad",
+      path: "a.b",
+      state_id: "s1",
+      config_line: 3,
+      outcome: "ERROR",
+      meta: { label: "L", strict_source: "x" },
+      kind: "k",
+    };
+    const coverage = {
+      validated_states: 1,
+      total_states: 2,
+      uncovered_state_ids: ["s2"],
+      analysed: true,
+      cap_reached: false,
+    };
+    const contractBody = {
+      error: {
+        message: "outer",
+        details: {
+          error_type: "contract_validation",
+          message: "Contract validation failed",
+          errors: [issue],
+          warnings: [{ id: "w1", message: "warn" }],
+          coverage,
+          warnings_truncated: 2,
+        },
+      },
+    };
+    const apiError = (status: number, body: unknown, message = "orig") =>
+      new ApiError(message, status, undefined, undefined, body);
+    const json = { params: { error_format: "json" } };
+
+    it("create without typedErrors sends no config", async () => {
+      apiHandler.post.mockResolvedValue({ message: "ok" });
+      await service.create(params);
+      expect(apiHandler.post).toHaveBeenCalledWith("/v1/workflows", params);
+    });
+
+    it("create with typedErrors sends error_format and maps result", async () => {
+      apiHandler.post.mockResolvedValue({ message: "ok", coverage, warnings: [issue] });
+      const result = await service.create(params, { typedErrors: true });
+      expect(apiHandler.post).toHaveBeenCalledWith("/v1/workflows", params, json);
+      expect(result.warnings).toEqual([issue]);
+      expect(result.coverage).toEqual(coverage);
+      expect(result.warnings_truncated).toBe(0);
+    });
+
+    it("update with typedErrors sends error_format", async () => {
+      apiHandler.put.mockResolvedValue({ message: "ok" });
+      await service.update("9", params, { typedErrors: true });
+      expect(apiHandler.put).toHaveBeenCalledWith("/v1/workflows/9", params, json);
+    });
+
+    it("throws ContractValidationError on contract 400 (opt-in)", async () => {
+      apiHandler.post.mockRejectedValue(apiError(400, contractBody));
+      const err = await service.create(params, { typedErrors: true }).catch((e) => e);
+      expect(err).toBeInstanceOf(ContractValidationError);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.statusCode).toBe(400);
+      expect(err.message).toBe("Contract validation failed");
+      expect(err.errors).toEqual([issue]);
+      expect(err.warnings).toEqual([{ id: "w1", message: "warn" }]);
+      expect(err.coverage).toEqual(coverage);
+      expect(err.warnings_truncated).toBe(2);
+    });
+
+    it("typed error without warnings_truncated exposes 0", async () => {
+      const { warnings_truncated: _omit, ...details } = contractBody.error.details;
+      apiHandler.post.mockRejectedValue(apiError(400, { error: { details } }));
+      const err = await service.create(params, { typedErrors: true }).catch((e) => e);
+      expect(err.warnings_truncated).toBe(0);
+    });
+
+    it("save result passes warnings_truncated count through", async () => {
+      apiHandler.post.mockResolvedValue({ message: "ok", warnings_truncated: 2 });
+      const result = await service.create(params, { typedErrors: true });
+      expect(result.warnings_truncated).toBe(2);
+    });
+
+    it("does not convert contract 400 without typedErrors", async () => {
+      const original = apiError(400, contractBody);
+      apiHandler.post.mockRejectedValue(original);
+      await expect(service.create(params)).rejects.toBe(original);
+    });
+
+    it("dryRun accepts null name and description", async () => {
+      apiHandler.post.mockResolvedValueOnce({ message: "valid" });
+      await service.dryRun({ yaml_config: "x: 1", project: "p", name: null, description: null });
+      expect(apiHandler.post).toHaveBeenCalledWith(
+        "/v1/workflows/validate",
+        { yaml_config: "x: 1", project: "p", name: null, description: null },
+        json,
+      );
+    });
+
+    it("keeps integration warning fields on save and dry-run", async () => {
+      const slot = { kind: "consumer_slot", assistant_ref: "a1", tool_name: "t", credential_type: "Jira" };
+      const owner = {
+        kind: "tool_access_owner_integration",
+        message: "m",
+        step_id: "s1",
+        tool_name: "t",
+        integration_alias: "alias",
+      };
+      apiHandler.post.mockResolvedValueOnce({ data: { id: "w1" }, warnings: [slot, owner] });
+      const saved = await service.create(params);
+      expect(saved.warnings[0].assistant_ref).toBe("a1");
+      expect(saved.warnings[0].credential_type).toBe("Jira");
+      expect(saved.warnings[1].step_id).toBe("s1");
+      expect(saved.warnings[1].integration_alias).toBe("alias");
+
+      apiHandler.post.mockResolvedValueOnce({ warnings: [slot, owner] });
+      const checked = await service.dryRun({ yaml_config: "x: 1", project: "p" });
+      expect(checked.warnings).toEqual([slot, owner]);
+    });
+
+    it("dryRun posts to validate with error_format and throws typed error", async () => {
+      apiHandler.post.mockResolvedValueOnce({ message: "valid", warnings: [issue], warnings_truncated: 2 });
+      const ok = await service.dryRun({ yaml_config: "x: 1", project: "p", mode: "Sequential", name: "n" });
+      expect(apiHandler.post).toHaveBeenCalledWith(
+        "/v1/workflows/validate",
+        { yaml_config: "x: 1", project: "p", mode: "Sequential", name: "n" },
+        json,
+      );
+      expect(ok.warnings).toEqual([issue]);
+      expect(ok.warnings_truncated).toBe(2);
+
+      apiHandler.post.mockRejectedValueOnce(apiError(400, contractBody));
+      await expect(service.dryRun({ yaml_config: "x", project: "p" })).rejects.toBeInstanceOf(
+        ContractValidationError,
+      );
+    });
+
+    it.each([
+      ["non-contract 400", apiError(400, { error: { details: { error_type: "other" } } })],
+      ["422", apiError(422, contractBody)],
+      ["404", new NotFoundError("Resource", "/v1/workflows/validate", { body: contractBody })],
+      ["string body", apiError(400, "<html>bad</html>")],
+      ["null body", apiError(400, null)],
+      ["malformed details", apiError(400, { error: { details: { error_type: "contract_validation" } } })],
+    ])("rethrows %s untouched", async (_name, original) => {
+      apiHandler.post.mockRejectedValue(original);
+      await expect(service.create(params, { typedErrors: true })).rejects.toBe(original);
+      await expect(service.dryRun({ yaml_config: "x", project: "p" })).rejects.toBe(original);
+    });
+
+    it("round-trips the four workflow keys through create, update and read", async () => {
+      // input_schema is a per-state JSON string, as the Python builder renders it.
+      const yaml_config = [
+        "states:",
+        "  - id: s1",
+        "    input_schema: '{\"type\": \"object\"}'",
+        "    save_validation: strict",
+        "require_input_contracts: true",
+        "runtime_validation: warn",
+      ].join("\n");
+      const keys = ["input_schema", "save_validation", "require_input_contracts", "runtime_validation"];
+      apiHandler.post.mockResolvedValue({ message: "ok" });
+      apiHandler.put.mockResolvedValue({ message: "ok" });
+      apiHandler.get.mockResolvedValue({ ...mockWorkflow, yaml_config });
+      await service.create({ ...params, yaml_config });
+      await service.update("123", { ...params, yaml_config });
+      const read = await service.get("123");
+      const sent = [
+        (apiHandler.post.mock.calls[0][1] as { yaml_config: string }).yaml_config,
+        (apiHandler.put.mock.calls[0][1] as { yaml_config: string }).yaml_config,
+        read.yaml_config,
+      ];
+      for (const text of sent) {
+        expect(text).toBe(yaml_config);
+        for (const key of keys) expect(text).toContain(key);
+      }
     });
   });
 });

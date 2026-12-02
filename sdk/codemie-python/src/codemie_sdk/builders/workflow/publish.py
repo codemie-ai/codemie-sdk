@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from ...models.assistant import Assistant, AssistantBase
 from ...models.workflow import WorkflowCreateRequest, WorkflowUpdateRequest
+from ...models.workflow_validation import WorkflowSaveResult
 from .definition import WorkflowDefinition
 
 if TYPE_CHECKING:
@@ -151,7 +152,7 @@ def _publish(
     project: str,
     *,
     workflow_id: str | None = None,
-) -> dict:
+) -> WorkflowSaveResult:
     """Render `definition` and create or update it on the live platform.
 
     Private helper behind `WorkflowBuilder.publish`; not part of the
@@ -166,15 +167,17 @@ def _publish(
             creating a new one.
 
     Returns:
-        Whatever `WorkflowService.create_workflow`/`.update` returns today
-        (currently the raw response `dict`, not a `Workflow` model).
+        The `WorkflowSaveResult` from `WorkflowService.create_workflow`/
+        `.update`: the saved workflow as a dict (`result["id"]`
+        works), with `.warnings` and `.coverage`.
 
     Raises:
         ValueError: An assistant name in `definition` matches zero or more
             than one assistant in `project`.
-        Exception: Whatever `create_workflow`/`.update` raises (currently an
-            unwrapped `requests.HTTPError` on backend rejection) propagates
-            unchanged — never wrapped, reshaped, or swallowed here.
+        Exception: Whatever `create_workflow`/`.update` raises (a plain
+            `requests.HTTPError` on backend rejection, since no typed errors
+            are requested here) propagates unchanged — never wrapped,
+            reshaped, or swallowed here.
     """
     resolve_assistant_name = _make_assistant_resolver(client, project)
     yaml_config = definition.to_yaml_config(

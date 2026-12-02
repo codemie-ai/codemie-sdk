@@ -1,6 +1,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from codemie_sdk.models.analytics import AnalyticsQueryParams
 from codemie_sdk.services.analytics import AnalyticsService
 
 
@@ -121,3 +122,42 @@ def test_get_cli_sessions_passes_query_params():
         kwargs["url"] == "https://api.example.com/v1/analytics/cli-analytics/sessions"
     )
     assert kwargs["params"] == {"search": "autotest/repo", "per_page": 20}
+
+
+def test_get_routing_summary_sends_start_date_without_end_date():
+    service = AnalyticsService("https://api.example.com", "token")
+    body = {
+        "data": {
+            "metrics": [
+                {
+                    "id": "request_count",
+                    "label": "Requests",
+                    "type": "number",
+                    "value": 3,
+                }
+            ]
+        },
+        "metadata": {
+            "timestamp": "2026-12-01T00:00:00Z",
+            "data_as_of": "2026-12-01T00:00:00Z",
+            "filters_applied": {"start_date": "2026-11-30T23:00:00.000Z"},
+            "execution_time_ms": 1.0,
+        },
+    }
+
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        result = service.get_routing_summary(
+            AnalyticsQueryParams(
+                projects="demo-project", start_date="2026-11-30T23:00:00.000Z"
+            )
+        )
+
+    kwargs = get.call_args.kwargs
+    assert kwargs["url"] == "https://api.example.com/v1/analytics/routing/summary"
+    assert kwargs["params"] == {
+        "projects": "demo-project",
+        "start_date": "2026-11-30T23:00:00.000Z",
+    }
+    assert result.data.metrics[0].id == "request_count"
+    assert result.data.metrics[0].value == 3
