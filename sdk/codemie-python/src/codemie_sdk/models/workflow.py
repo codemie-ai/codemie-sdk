@@ -5,7 +5,7 @@ from enum import StrEnum, Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from codemie_sdk.models.common import User, TokensUsage
+from codemie_sdk.models.common import ListPagination, User, TokensUsage
 from codemie_sdk.models.headroom import HeadroomOverride
 from codemie_sdk.models.workflow_validation import WorkflowFinding
 
@@ -263,3 +263,12 @@ class WorkflowGeneratorResponse(BaseModel):
 
     workflow_config: WorkflowGeneratorConfig
     workflow_id: str | None = None
+
+
+class WorkflowListPage(BaseModel):
+    """One page of the workflows list with its pagination block."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[Workflow] = Field(default_factory=list)
+    pagination: ListPagination
