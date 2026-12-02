@@ -130,6 +130,25 @@ class ConversationService:
         )
         return response
 
+    def export(self, conversation_id: str) -> dict:
+        """Export a conversation as JSON.
+
+        Calls GET /v1/conversations/{conversation_id}/export?export_format=json.
+
+        Args:
+            conversation_id: Conversation ID
+
+        Returns:
+            Exported conversation: ``assistants`` that took part in it, ``history``,
+            ``very_first_msg_at`` and ``very_last_msg_at``
+        """
+        return self._api.get(
+            f"/v1/conversations/{conversation_id}/export",
+            dict,
+            params={"export_format": "json"},
+            wrap_response=False,
+        )
+
     def delete(self, conversation_id: str) -> dict:
         """Delete a specific conversation by its ID.
 

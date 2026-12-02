@@ -1,9 +1,12 @@
 import type {
   Workflow,
+  WorkflowFinding,
+  WorkflowSaveResult,
   WorkflowExecution,
   WorkflowExecutionResponse,
   WorkflowResponse,
 } from "../models";
+import { groupFindingsByState } from "../models/workflow";
 import { omitUndefined } from "../utils/helpers";
 
 export class WorkflowMapper {
@@ -35,6 +38,25 @@ export class WorkflowMapper {
       updated_date: response.updated_date,
       created_by: response.created_by,
       tokens_usage: response.tokens_usage,
+      // Findings depend on an unmerged backend branch; older bodies omit them.
+      findings: response.findings ?? [],
+      // Absent means the check was off or the read failed; keep it unknown.
+      findings_total: response.findings_total,
+      dropped_count: response.dropped_count,
     });
+  }
+
+  /** Map a save response body; unknown keys and vocabulary strings are kept. */
+  static mapSaveResult(body: Record<string, unknown>): WorkflowSaveResult {
+    return {
+      ...body,
+      warnings: (body.warnings as WorkflowSaveResult["warnings"] | undefined) ?? [],
+      warnings_truncated: (body.warnings_truncated as number | undefined) ?? 0,
+    };
+  }
+
+  /** Group findings by state_id; see groupFindingsByState. */
+  static findingsByState(findings: readonly WorkflowFinding[] | null | undefined): Record<string, WorkflowFinding[]> {
+    return groupFindingsByState(findings);
   }
 }
