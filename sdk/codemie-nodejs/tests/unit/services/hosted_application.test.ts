@@ -26,6 +26,15 @@ const MARKER = "codemie-cli/0.1.0";
 const CALLER_KEY = "caller-key-000000000001";
 const GIVEN_ETAG = "given-etag";
 const SHA = "a".repeat(64);
+const CAPABILITIES_PATH = `${BASE}/capabilities`;
+// A start reads the capabilities first; this account may create and the limits admit the test files.
+const OPEN_CAPABILITIES = {
+  create: true,
+  view: true,
+  disabled_reason: null,
+  launch_policy: null,
+  limits: { html_bytes: 20 * 1024 ** 2, zip_bytes: 100 * 1024 ** 2 },
+};
 
 const app: HostedApplication = {
   id: "app-1",
@@ -247,12 +256,14 @@ describe("HostedApplicationService", () => {
     ];
 
     it.each(writes)("$name sends its verb, path, body and write headers", async (write) => {
+      const readsCapabilities = write.name === "startVersion";
+      if (readsCapabilities) api.get.mockResolvedValueOnce(OPEN_CAPABILITIES as never);
       mockOf(write.verb).mockResolvedValueOnce({ ok: true } as never);
 
       const result = await write.run(service);
 
       expect(result).toEqual({ ok: true });
-      expect(transportCalls()).toBe(1);
+      expect(transportCalls()).toBe(readsCapabilities ? 2 : 1);
       const expectedHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         "Idempotency-Key": CALLER_KEY,
@@ -394,14 +405,19 @@ describe("HostedApplicationService", () => {
         (s: HostedApplicationService) => s.activate("app-1", { version_id: "ver-1" }),
       ],
     ])("%s reads the app first and sends its etag as If-Match", async (_name, verb, run) => {
+      const readsCapabilities = _name === "startVersion";
+      if (readsCapabilities) api.get.mockResolvedValueOnce(OPEN_CAPABILITIES as never);
       api.get.mockResolvedValueOnce(app as never);
       mockOf(verb).mockResolvedValueOnce({} as never);
 
       await run(service);
 
-      expect(mockOf("get").mock.calls).toEqual([[`${BASE}/app-1`, undefined, {}]]);
+      const appRead = [`${BASE}/app-1`, undefined, {}];
+      expect(mockOf("get").mock.calls).toEqual(
+        readsCapabilities ? [[CAPABILITIES_PATH, undefined, {}], appRead] : [appRead],
+      );
       expect(headersOf(verb)["If-Match"]).toBe(app.etag);
-      expect(mockOf("get").mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mockOf("get").mock.invocationCallOrder.at(-1)).toBeLessThan(
         mockOf(verb).mock.invocationCallOrder[0],
       );
     });

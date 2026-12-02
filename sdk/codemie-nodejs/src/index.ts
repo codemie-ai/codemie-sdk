@@ -7,5 +7,5 @@ export {
   HostedApplicationService,
   type HostedApplicationServiceOptions,
 } from "./services/hosted_application";
-export { managesApp } from "./utils/hosted";
+export { RETRYABLE_VALIDATION_CODES, managesApp } from "./utils/hosted";
 export { formatCookies } from "./utils/http";

@@ -12,6 +12,18 @@ export const IF_MATCH_HEADER = "If-Match";
 export const CLIENT_MARKER_HEADER = "X-CodeMie-Client";
 export const UPLOAD_GENERATION_HEADER = "X-Upload-Generation";
 
+/** Validation failure codes the backend retries by itself; a wait keeps polling while one is within its retry budget. */
+export const RETRYABLE_VALIDATION_CODES: ReadonlySet<string> = new Set([
+  "VALIDATION_UNAVAILABLE",
+  "STORAGE_UNAVAILABLE",
+  "STORAGE_LIMIT",
+  "STORAGE_IMMUTABLE",
+  "WRITER_ACTIVE",
+  "UPLOAD_SIZE_MISMATCH",
+  "CONTENT_UNAVAILABLE",
+  "SERVICE_BUSY",
+]);
+
 /** Path under the hosted base; every segment is quoted, so an id cannot leave its place. */
 export function hostedPath(...segments: string[]): string {
   return [

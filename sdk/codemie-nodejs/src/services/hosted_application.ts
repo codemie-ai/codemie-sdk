@@ -1,6 +1,20 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import type { Readable } from "node:stream";
 import { ApiError } from "../exceptions/exceptions";
-import { HostedAppError, NotManagerError, toHostedError } from "../exceptions/hosted";
+import {
+  HostedAppError,
+  HostedAppNotFoundError,
+  InvalidRequestError,
+  NotManagerError,
+  ServiceBusyError,
+  UnsupportedArtifactError,
+  UploadTooLargeError,
+  ValidationTimeoutError,
+  toHostedError,
+} from "../exceptions/hosted";
 import type { AuthConfig } from "../models/common";
 import type {
   HostedApplication,
@@ -12,8 +26,10 @@ import type {
   HostedApplicationList,
   HostedApplicationListParams,
   HostedApplicationUpdateRequest,
+  HostedApplicationUploadHandle,
   HostedApplicationUploadReceipt,
   HostedApplicationUploadResetRequest,
+  HostedApplicationValidationOutcome,
   HostedApplicationValidationParams,
   HostedApplicationValidationReport,
   HostedApplicationVersion,
@@ -31,6 +47,7 @@ import {
   HOSTED_BASE,
   IDEMPOTENCY_KEY_HEADER,
   IF_MATCH_HEADER,
+  RETRYABLE_VALIDATION_CODES,
   UPLOAD_GENERATION_HEADER,
   definedOnly,
   hostedPath,
@@ -77,6 +94,43 @@ const UNCAPPED_BODY = {
   maxBodyLength: Number.POSITIVE_INFINITY,
   maxContentLength: Number.POSITIVE_INFINITY,
 };
+
+/** Request of `uploadVersion`: the artifact and the options of its version. */
+export interface HostedApplicationUploadRequest {
+  /** Path of the file, or its bytes (then `filename` is required). */
+  source: string | Buffer;
+  /** Name of the artifact, `.html`, `.htm` or `.zip`; defaults to the base name of a path. */
+  filename?: string;
+  /** Defaults to `static`. */
+  routing_mode?: "static" | "spa_history";
+  site_root_hint?: string;
+  entrypoint_hint?: string;
+}
+
+/** Options of `waitForValidation`, in seconds. */
+export interface HostedApplicationWaitOptions {
+  /** Longest total wait; default 1200. */
+  timeout?: number;
+  /** Pause between polls; default 5. */
+  interval?: number;
+}
+
+const POLL_REQUEST_CAP_MS = 30_000;
+const MAX_VALIDATION_RETRIES = 3;
+
+function artifactKindOf(filename: string): "html" | "zip" {
+  const extension = extname(filename).toLowerCase();
+  if (extension === ".html" || extension === ".htm") return "html";
+  if (extension === ".zip") return "zip";
+  throw new UnsupportedArtifactError(
+    `Unsupported artifact "${filename}": only .html, .htm and .zip files can be hosted`,
+  );
+}
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 /**
  * Hosted static applications: catalog, metadata and the steps of a new version.
@@ -151,17 +205,170 @@ export class HostedApplicationService {
     );
   }
 
-  /** Start a new version; upload its artifact next with `uploadArtifact`. */
+  /**
+   * Start a new version; upload its artifact next with `uploadArtifact`.
+   *
+   * The capabilities are read first, and a file the account cannot host is refused locally with
+   * `UnsupportedArtifactError` (type) or `UploadTooLargeError` (size) before the start is sent. When the
+   * account may not create (`create: false`), the check is skipped and the start's own refusal
+   * (`FeatureDisabledError`, `AccountNotSupportedError`, `AuthenticationRequiredError`) is raised. Empty
+   * limits skip the size check; limits without the size of the type raise `HostedAppError` with code
+   * `LIMITS_UNAVAILABLE`.
+   *
+   * A size or type refusal by the server at start stays `InvalidRequestError`. The per-creator limit codes
+   * `UPLOAD_CONCURRENCY_LIMIT`, `VALIDATION_CONCURRENCY_LIMIT`, `QUOTA_EXCEEDED`, `VERSION_LIMIT` and
+   * `UPLOAD_EXPIRED` surface as plain `HostedAppError` with `.code`. A started version that is abandoned
+   * holds one of the creator's upload slots until it is canceled or swept after 24 hours, so complete,
+   * reset or cancel it.
+   */
   async startVersion(
     appId: string,
     request: HostedApplicationVersionStartRequest,
     options: HostedWriteOptions = {},
   ): Promise<HostedApplicationVersionStart> {
+    // The key is checked first, so a malformed one sends nothing, not even the capabilities read.
+    const idempotencyKey = resolveIdempotencyKey(options.idempotency_key);
+    await this.checkUploadAllowed(request);
     return this.send(
       "post",
       { path: hostedPath(appId, "versions"), data: definedOnly(request) },
-      { kind: "json", options, revision: this.appRevision(appId) },
+      {
+        kind: "json",
+        options: { ...options, idempotency_key: idempotencyKey },
+        revision: this.appRevision(appId),
+      },
     );
+  }
+
+  /**
+   * Start, transfer and complete a version in one call; the version is then queued for validation.
+   *
+   * Start and complete each carry a fresh Idempotency-Key; the transfer carries none. A file path is read
+   * twice as a stream, once for its sha256 and once for the transfer. Local refusals and the server's
+   * refusals at start are those of `startVersion`. An error after start carries `uploadHandle` with the
+   * step reached and the latest ETags so the caller can retry, reset or cancel; nothing is canceled
+   * automatically.
+   */
+  async uploadVersion(
+    appId: string,
+    request: HostedApplicationUploadRequest,
+    options: Pick<HostedWriteOptions, "if_match"> = {},
+  ): Promise<HostedApplicationVersionQueued> {
+    const { source } = request;
+    let filename: string;
+    let byteSize: number;
+    let sha256: string;
+    let openBody: () => Buffer | Readable;
+    if (typeof source === "string") {
+      filename = request.filename ?? basename(source);
+      artifactKindOf(filename);
+      byteSize = (await stat(source)).size;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(source)) hash.update(chunk as Buffer);
+      sha256 = hash.digest("hex");
+      openBody = () => createReadStream(source);
+    } else {
+      if (!request.filename) {
+        throw new InvalidRequestError("filename is required when the source is a Buffer", {
+          code: "INVALID_REQUEST",
+        });
+      }
+      filename = request.filename;
+      byteSize = source.length;
+      sha256 = createHash("sha256").update(source).digest("hex");
+      openBody = () => source;
+    }
+
+    const started = await this.startVersion(
+      appId,
+      {
+        filename,
+        artifact_kind: artifactKindOf(filename),
+        byte_size: byteSize,
+        sha256,
+        routing_mode: request.routing_mode ?? "static",
+        site_root_hint: request.site_root_hint,
+        entrypoint_hint: request.entrypoint_hint,
+      },
+      { if_match: options.if_match },
+    );
+    const handle: HostedApplicationUploadHandle = {
+      step: "transfer",
+      version_id: started.version_id,
+      upload_id: started.upload_id,
+      generation: started.generation,
+      version_etag: started.version_etag,
+      upload_etag: started.upload_etag,
+    };
+
+    try {
+      const receipt = await this.uploadArtifact(appId, started.version_id, openBody(), {
+        upload_etag: started.upload_etag,
+        generation: started.generation,
+      });
+      handle.version_etag = receipt.version_etag || handle.version_etag;
+      handle.upload_etag = receipt.upload_etag || handle.upload_etag;
+    } catch (err) {
+      throw withUploadHandle(err, handle);
+    }
+
+    handle.step = "complete";
+    try {
+      return await this.completeVersion(
+        appId,
+        started.version_id,
+        { upload_id: started.upload_id, sha256, generation: started.generation },
+        { if_match: handle.version_etag },
+      );
+    } catch (err) {
+      throw withUploadHandle(err, handle);
+    }
+  }
+
+  /**
+   * Poll a version until validation settles; `timeout` and `interval` are in seconds.
+   *
+   * Polling continues while the version is queued or validating, or failed with a retryable code and fewer
+   * than 3 retries. A busy service (429/503) on a poll waits `max(interval, retry-after)` and goes on; a
+   * missing version and every other error propagate. The report is attached for `awaiting_configuration`,
+   * `failed` and `rejected`. Past the timeout it raises `ValidationTimeoutError`.
+   */
+  async waitForValidation(
+    appId: string,
+    versionId: string,
+    options: HostedApplicationWaitOptions = {},
+  ): Promise<HostedApplicationValidationOutcome> {
+    const { timeout = 1200, interval = 5 } = options;
+    const deadline = Date.now() + timeout * 1000;
+    const pause = (ms: number) => sleep(Math.max(0, Math.min(ms, deadline - Date.now())));
+    const timeoutError = () =>
+      new ValidationTimeoutError(
+        `Validation of version ${versionId} did not settle in ${timeout}s`,
+      );
+
+    for (;;) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw timeoutError();
+      let version: HostedApplicationVersion;
+      try {
+        version = await this.readVersion(appId, versionId, {
+          timeout: Math.min(remaining, POLL_REQUEST_CAP_MS),
+        });
+      } catch (err) {
+        if (!(err instanceof ServiceBusyError)) throw err;
+        await pause(Math.max(interval, err.retryAfter ?? 0) * 1000);
+        continue;
+      }
+      if (stillValidating(version)) {
+        await pause(interval * 1000);
+        continue;
+      }
+      const state = version.validation_state;
+      if (state === "awaiting_configuration" || state === "failed" || state === "rejected") {
+        return { version, report: await this.getVersionValidation(appId, versionId) };
+      }
+      return { version };
+    }
   }
 
   /** Send the artifact bytes of a started version; the target comes from `startVersion`. */
@@ -205,7 +412,40 @@ export class HostedApplicationService {
 
   /** One version with its validation state. */
   async getVersion(appId: string, versionId: string): Promise<HostedApplicationVersion> {
-    return this.send("get", { path: hostedPath(appId, "versions", versionId) });
+    return this.readVersion(appId, versionId);
+  }
+
+  private async readVersion(
+    appId: string,
+    versionId: string,
+    config?: Record<string, unknown>,
+  ): Promise<HostedApplicationVersion> {
+    return this.send("get", { path: hostedPath(appId, "versions", versionId), config });
+  }
+
+  /** The local refusal of `startVersion`: type and size against the account's capabilities. */
+  private async checkUploadAllowed(request: HostedApplicationVersionStartRequest): Promise<void> {
+    const capabilities = await this.capabilities();
+    if (!capabilities.create) return;
+    const kind = artifactKindOf(request.filename);
+    if (request.artifact_kind !== kind) {
+      throw new UnsupportedArtifactError(
+        `"${request.filename}" is a ${kind} file but the artifact kind is ${request.artifact_kind}`,
+      );
+    }
+    const limits = capabilities.limits ?? {};
+    if (Object.keys(limits).length === 0) return;
+    const limit = limits[`${kind}_bytes`];
+    if (typeof limit !== "number") {
+      throw new HostedAppError(`The capabilities carry no size limit for ${kind} files`, {
+        code: "LIMITS_UNAVAILABLE",
+      });
+    }
+    if (request.byte_size > limit) {
+      throw new UploadTooLargeError(
+        `The ${kind} artifact is ${request.byte_size} bytes; the limit is ${limit} bytes`,
+      );
+    }
   }
 
   /** The versions of an application, newest first. */
@@ -385,4 +625,34 @@ export class HostedApplicationService {
       throw err instanceof ApiError ? toHostedError(err, { idempotencyKey, ifMatch }) : err;
     }
   }
+}
+
+/** True while a version is still in validation, or failed in a way the backend retries by itself. */
+function stillValidating(version: HostedApplicationVersion): boolean {
+  const state = version.validation_state;
+  if (state === "queued" || state === "validating") return true;
+  if (state !== "failed") return false;
+  const details = version.job?.details;
+  return (
+    details?.error_code !== undefined &&
+    RETRYABLE_VALIDATION_CODES.has(details.error_code) &&
+    (details.retry_count ?? 0) < MAX_VALIDATION_RETRIES
+  );
+}
+
+/** Attach the position of a partial upload to the error and return it; foreign errors are wrapped. */
+function withUploadHandle(
+  err: unknown,
+  handle: HostedApplicationUploadHandle,
+): HostedAppError | HostedAppNotFoundError {
+  const position = { ...handle };
+  if (err instanceof HostedAppError || err instanceof HostedAppNotFoundError) {
+    err.uploadHandle = position;
+    return err;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return new HostedAppError(`Upload failed at step ${handle.step}: ${message}`, {
+    cause: err,
+    uploadHandle: position,
+  });
 }
