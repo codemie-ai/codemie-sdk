@@ -16,16 +16,25 @@
 
 Wraps the management API under ``/v1/hosted-applications``. Changes to an existing
 application or version carry the ``etag`` of the item as ``If-Match``; read it from the
-latest answer. Every change also carries an ``Idempotency-Key``: pass one to repeat a
-request safely, or leave it out to get a fresh key per call.
+latest answer. Metadata, delete and version changes may leave it out: the service then
+reads the current one first. Every change also carries an ``Idempotency-Key``: pass one to
+repeat a request safely, or leave it out to get a fresh key per call. A failed call raises a
+``HostedAppError`` (also a ``requests.HTTPError``) with the backend code and the key and
+If-Match the change sent.
 """
 
-from typing import Any, Literal
+import re
+from typing import Any, Callable, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
 import requests
 
+from ..exceptions import (
+    InvalidRequestError,
+    NotManagerError,
+    hosted_error_from,
+)
 from ..models.hosted_application import (
     HostedApplication,
     HostedApplicationCapabilities,
@@ -53,6 +62,38 @@ _IF_MATCH = "If-Match"
 _IF_NONE_MATCH = "If-None-Match"
 _IDEMPOTENCY_KEY = "Idempotency-Key"
 _UPLOAD_GENERATION = "X-Upload-Generation"
+_CLIENT_MARKER = "X-CodeMie-Client"
+_KEY_RULE = re.compile(r"[A-Za-z0-9._:-]{16,128}")
+
+
+def _resolve_idempotency_key(key: str | None) -> str:
+    """The caller's key once it passes the key rule, or a fresh UUID4 when there is none.
+
+    A malformed key raises ``InvalidRequestError`` (code ``INVALID_IDEMPOTENCY_KEY``), so
+    nothing is sent.
+    """
+    if key is None:
+        return str(uuid4())
+    if not isinstance(key, str) or not _KEY_RULE.fullmatch(key):
+        raise InvalidRequestError(
+            "Idempotency-Key must be 16 to 128 characters of letters, digits and ._:-",
+            code="INVALID_IDEMPOTENCY_KEY",
+        )
+    return key
+
+
+def _validate_client_marker(marker: str | None) -> str | None:
+    """A client marker is sent as a header value, so it must be one non-empty line."""
+    if marker is None:
+        return None
+    if not isinstance(marker, str) or not marker or "\r" in marker or "\n" in marker:
+        raise ValueError("client_marker must be a non-empty string without CR or LF")
+    return marker
+
+
+def _manages_app(app: HostedApplication) -> bool:
+    """True when the caller manages the application: only managers get its ``etag``."""
+    return isinstance(app.etag, str) and bool(app.etag)
 
 
 class HostedApplicationService:
@@ -61,19 +102,32 @@ class HostedApplicationService:
     Every change sends an idempotency key. Without an ``idempotency_key`` argument the service
     generates a fresh one per call, so a retry after a timeout is not protected from running twice
     (for example, a second application is created). A caller that retries must generate one key
-    and pass the same value on every attempt.
+    and pass the same value on every attempt; a failed change exposes the key and If-Match it sent
+    as ``idempotency_key`` and ``if_match`` on the error.
     """
 
-    def __init__(self, api_domain: str, token: TokenSource, verify_ssl: bool = True):
+    def __init__(
+        self,
+        api_domain: str,
+        token: TokenSource,
+        verify_ssl: bool = True,
+        client_marker: str | None = None,
+    ):
         """Initialize the hosted application service.
 
         Args:
             api_domain: Base URL for the CodeMie API
             token: Authentication token
             verify_ssl: Whether to verify SSL certificates
+            client_marker: Sent as ``X-CodeMie-Client`` on every change, to name the tool
+                that made it; one non-empty line
+
+        Raises:
+            ValueError: The client marker is empty or contains CR or LF
         """
         self._api_domain = api_domain.rstrip("/")
         self._verify_ssl = verify_ssl
+        self._client_marker = _validate_client_marker(client_marker)
         self._api = ApiRequestHandler(self._api_domain, token, verify_ssl)
 
     def with_token(self, token: TokenSource) -> "HostedApplicationService":
@@ -83,34 +137,138 @@ class HostedApplicationService:
             token: Authentication token, for example the token of a service account
 
         Returns:
-            A new HostedApplicationService; this one is left unchanged
+            A new HostedApplicationService with the same client marker; this one is left
+            unchanged
         """
-        return HostedApplicationService(self._api_domain, token, self._verify_ssl)
+        return HostedApplicationService(
+            self._api_domain,
+            token,
+            self._verify_ssl,
+            client_marker=self._client_marker,
+        )
 
     @staticmethod
     def _path(*parts: str) -> str:
         return "/".join([_BASE, *(quote(str(part), safe="") for part in parts)])
 
-    @staticmethod
-    def _headers(
-        if_match: str | None = None, idempotency_key: str | None = None
-    ) -> dict[str, str]:
-        headers = {_IDEMPOTENCY_KEY: idempotency_key or str(uuid4())}
-        if if_match is not None:
-            headers[_IF_MATCH] = if_match
-        return headers
+    def _app_revision(self, app_id: str) -> Callable[[], str | None]:
+        """Reads the application; gives its ``etag``, or ``None`` for a non-manager."""
+
+        def read() -> str | None:
+            app = self.get_application(app_id)
+            return app.etag if _manages_app(app) else None
+
+        return read
+
+    def _version_revision(
+        self, app_id: str, version_id: str
+    ) -> Callable[[], str | None]:
+        """Reads the version; gives its ``etag``, or ``None`` when the answer has none."""
+        return lambda: self.get_version(app_id, version_id).etag
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        response_model: Any,
+        *,
+        params: dict[str, Any] | None = None,
+        json_data: dict[str, Any] | None = None,
+        data: bytes | None = None,
+        content_type: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        idempotency_key: str | None = None,
+        revision: Callable[[], str | None] | None = None,
+        upload_generation: int | None = None,
+        stream: bool = False,
+        timeout: float | tuple[float, float] | None = None,
+    ) -> Any:
+        """The only path to the transport for this service.
+
+        A GET is sent as it is, with ``If-None-Match`` when one is given. Any other method is a
+        change: it sends exactly one Content-Type (``content_type`` for a raw body such as the
+        cover image, else ``application/json``), an ``Idempotency-Key`` (the caller's once it
+        passes the key rule, checked before anything is sent, or a fresh UUID4) and the If-Match
+        of the caller. Without one, ``revision`` reads the current ``etag`` first; no ``etag``
+        raises ``NotManagerError`` and the change is not sent. ``upload_generation`` marks the
+        artifact PUT instead: ``application/octet-stream``, ``if_match`` and
+        ``X-Upload-Generation``, no key. Every change carries the client marker once, when one
+        is set.
+
+        Args:
+            method: HTTP method
+            path: API path under the CodeMie API domain
+            response_model: Model to parse the answer into, or ``requests.Response`` for the
+                raw answer
+            params: Query parameters
+            json_data: JSON body
+            data: Raw body, for the artifact PUT and the cover PUT
+            content_type: Content-Type of a raw-body change; ``application/json`` when ``None``
+            if_match: If-Match to send
+            if_none_match: If-None-Match to send on a GET
+            idempotency_key: Caller's Idempotency-Key
+            revision: Gives the If-Match when ``if_match`` is ``None``
+            upload_generation: Generation of the upload, for the artifact PUT
+            stream: Leave the body of the answer unread
+            timeout: Seconds to wait for the server, as for ``requests``
+
+        Raises:
+            HostedAppError: The matching subclass for a failed answer, with the key and If-Match
+                the change sent, or one raised before sending (a malformed key, no ``etag``)
+        """
+        http_method = method.upper()
+        headers: dict[str, str] = {}
+        key: str | None = None
+        if http_method == "GET":
+            if if_none_match:
+                headers[_IF_NONE_MATCH] = if_none_match
+        else:
+            if upload_generation is not None:
+                headers["Content-Type"] = "application/octet-stream"
+                headers[_UPLOAD_GENERATION] = str(upload_generation)
+            else:
+                key = _resolve_idempotency_key(idempotency_key)
+                if if_match is None and revision is not None:
+                    if_match = revision()
+                    if not if_match:
+                        raise NotManagerError(
+                            "Only a manager of the application can change it",
+                            idempotency_key=key,
+                        )
+                headers["Content-Type"] = content_type or "application/json"
+                headers[_IDEMPOTENCY_KEY] = key
+            if if_match is not None:
+                headers[_IF_MATCH] = if_match
+            if self._client_marker is not None:
+                headers[_CLIENT_MARKER] = self._client_marker
+        try:
+            return self._api.request(
+                http_method,
+                path,
+                response_model,
+                json_data=json_data,
+                params=params,
+                data=data,
+                extra_headers=headers,
+                wrap_response=False,
+                stream=stream,
+                timeout=timeout,
+            )
+        except requests.HTTPError as error:
+            if error.response is None:
+                raise
+            raise hosted_error_from(
+                error.response, idempotency_key=key, if_match=if_match
+            ) from error
 
     def capabilities(self) -> HostedApplicationCapabilities:
         """What the caller may do. Accounts that cannot use the feature get ``view=False``."""
-        return self._api.get(
-            f"{_BASE}/capabilities", HostedApplicationCapabilities, wrap_response=False
-        )
+        return self._send("GET", f"{_BASE}/capabilities", HostedApplicationCapabilities)
 
     def usage(self) -> HostedApplicationUsage:
         """Storage quota of the caller."""
-        return self._api.get(
-            f"{_BASE}/usage", HostedApplicationUsage, wrap_response=False
-        )
+        return self._send("GET", f"{_BASE}/usage", HostedApplicationUsage)
 
     def list_applications(
         self,
@@ -141,13 +299,11 @@ class HostedApplicationService:
         }
         if cursor:
             params["cursor"] = cursor
-        return self._api.get(
-            _BASE, HostedApplicationList, params=params, wrap_response=False
-        )
+        return self._send("GET", _BASE, HostedApplicationList, params=params)
 
     def get_application(self, app_id: str) -> HostedApplication:
         """Get one application."""
-        return self._api.get(self._path(app_id), HostedApplication, wrap_response=False)
+        return self._send("GET", self._path(app_id), HostedApplication)
 
     def get_thumbnail(
         self, app_id: str, if_none_match: str | None = None
@@ -163,11 +319,11 @@ class HostedApplicationService:
         ``if_none_match`` matches the current cover, or an empty 204 answer when the
         application has no cover.
         """
-        return self._api.request(
+        return self._send(
             "GET",
             self._path(app_id, "thumbnail"),
             requests.Response,
-            extra_headers={_IF_NONE_MATCH: if_none_match} if if_none_match else None,
+            if_none_match=if_none_match,
         )
 
     def upload_cover(
@@ -189,16 +345,14 @@ class HostedApplicationService:
             if_match: ``etag`` of the application
             idempotency_key: Key to repeat the request safely
         """
-        return self._api.request(
+        return self._send(
             "PUT",
             self._path(app_id, "cover"),
             HostedApplication,
             data=content,
-            extra_headers={
-                "Content-Type": content_type,
-                **self._headers(if_match, idempotency_key),
-            },
-            wrap_response=False,
+            content_type=content_type,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
         )
 
     def remove_cover(
@@ -213,12 +367,12 @@ class HostedApplicationService:
             if_match: ``etag`` of the application
             idempotency_key: Key to repeat the request safely
         """
-        return self._api.request(
+        return self._send(
             "DELETE",
             self._path(app_id, "cover"),
             HostedApplication,
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
         )
 
     def create_application(
@@ -233,7 +387,7 @@ class HostedApplicationService:
         """Create a private application, or one shared with every member of ``project``."""
         # ``categories`` holds up to 3 category ids; an empty list is sent as given and
         # ``None`` leaves the key out of the request.
-        return self._api.request(
+        return self._send(
             "POST",
             _BASE,
             HostedApplication,
@@ -244,14 +398,13 @@ class HostedApplicationService:
                 "shared": shared,
                 **({"categories": categories} if categories is not None else {}),
             },
-            extra_headers=self._headers(idempotency_key=idempotency_key),
-            wrap_response=False,
+            idempotency_key=idempotency_key,
         )
 
     def update_application(
         self,
         app_id: str,
-        if_match: str,
+        if_match: str | None = None,
         name: str | None = None,
         description: str | None = None,
         project: str | None = None,
@@ -263,7 +416,7 @@ class HostedApplicationService:
 
         Args:
             app_id: Application id
-            if_match: ``etag`` of the application
+            if_match: ``etag`` of the application; read from the application when left out
             name: New name
             description: New description
             project: New project
@@ -279,35 +432,46 @@ class HostedApplicationService:
             "shared": shared,
             "categories": categories,
         }
-        return self._api.request(
+        return self._send(
             "PATCH",
             self._path(app_id),
             HostedApplication,
             json_data={
                 key: value for key, value in changes.items() if value is not None
             },
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._app_revision(app_id),
         )
 
     def delete_application(
-        self, app_id: str, if_match: str, idempotency_key: str | None = None
+        self,
+        app_id: str,
+        if_match: str | None = None,
+        idempotency_key: str | None = None,
     ) -> HostedApplicationDeletion:
-        """Delete an application. Its files are purged afterwards; see ``deletion_status``."""
-        return self._api.request(
+        """Delete an application. Its files are purged afterwards; see ``deletion_status``.
+
+        Args:
+            app_id: Application id
+            if_match: ``etag`` of the application; read from the application when left out
+            idempotency_key: Key to repeat the request safely
+        """
+        return self._send(
             "DELETE",
             self._path(app_id),
             HostedApplicationDeletion,
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._app_revision(app_id),
         )
 
     def deletion_status(self, app_id: str) -> HostedApplicationDeletionStatus:
         """Progress of the purge of a deleted application."""
-        return self._api.get(
+        return self._send(
+            "GET",
             self._path(app_id, "deletion-status"),
             HostedApplicationDeletionStatus,
-            wrap_response=False,
         )
 
     def start_version(
@@ -316,7 +480,7 @@ class HostedApplicationService:
         filename: str,
         artifact_kind: str,
         byte_size: int,
-        if_match: str,
+        if_match: str | None = None,
         sha256: str | None = None,
         routing_mode: str = "static",
         site_root_hint: str | None = None,
@@ -330,7 +494,7 @@ class HostedApplicationService:
             filename: Name of the artifact, ``.html`` or ``.zip``
             artifact_kind: html or zip
             byte_size: Size of the artifact in bytes
-            if_match: ``etag`` of the application
+            if_match: ``etag`` of the application; read from the application when left out
             sha256: Hex digest the stored bytes must match, when known
             routing_mode: static or spa_history
             site_root_hint: Folder of the site inside a ZIP
@@ -350,13 +514,14 @@ class HostedApplicationService:
         ):
             if value is not None:
                 body[key] = value
-        return self._api.request(
+        return self._send(
             "POST",
             self._path(app_id, "versions"),
             HostedApplicationVersionStart,
             json_data=body,
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._app_revision(app_id),
         )
 
     def upload_artifact(
@@ -369,6 +534,9 @@ class HostedApplicationService:
     ) -> HostedApplicationUploadReceipt:
         """Send the bytes of the artifact of a started version.
 
+        The upload is guarded by its ``upload_etag`` and generation, so it carries no
+        idempotency key.
+
         Args:
             app_id: Application id
             version_id: Version id from ``start_version``
@@ -376,17 +544,13 @@ class HostedApplicationService:
             upload_etag: ``upload_etag`` of ``start_version``
             generation: ``generation`` of ``start_version``
         """
-        return self._api.request(
+        return self._send(
             "PUT",
             self._path(app_id, "versions", version_id, "artifact"),
             HostedApplicationUploadReceipt,
             data=content,
-            extra_headers={
-                "Content-Type": "application/octet-stream",
-                _IF_MATCH: upload_etag,
-                _UPLOAD_GENERATION: str(generation),
-            },
-            wrap_response=False,
+            if_match=upload_etag,
+            upload_generation=generation,
         )
 
     def complete_version(
@@ -396,7 +560,7 @@ class HostedApplicationService:
         upload_id: str,
         sha256: str,
         generation: int,
-        if_match: str,
+        if_match: str | None = None,
         idempotency_key: str | None = None,
     ) -> HostedApplicationVersionQueued:
         """Finish an upload and queue the version for validation.
@@ -407,10 +571,11 @@ class HostedApplicationService:
             upload_id: ``upload_id`` of ``start_version``
             sha256: Digest from the upload receipt
             generation: Generation of the upload
-            if_match: ``version_etag`` of the upload receipt
+            if_match: ``version_etag`` of the upload receipt; read from the version when
+                left out
             idempotency_key: Key to repeat the request safely
         """
-        return self._api.request(
+        return self._send(
             "POST",
             self._path(app_id, "versions", version_id, "complete"),
             HostedApplicationVersionQueued,
@@ -419,16 +584,17 @@ class HostedApplicationService:
                 "upload_id": upload_id,
                 "sha256": sha256,
             },
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._version_revision(app_id, version_id),
         )
 
     def get_version(self, app_id: str, version_id: str) -> HostedApplicationVersion:
         """Get one version with its validation state."""
-        return self._api.get(
+        return self._send(
+            "GET",
             self._path(app_id, "versions", version_id),
             HostedApplicationVersion,
-            wrap_response=False,
         )
 
     def list_versions(
@@ -438,22 +604,22 @@ class HostedApplicationService:
         params: dict[str, Any] = {"limit": limit}
         if cursor:
             params["cursor"] = cursor
-        return self._api.get(
+        return self._send(
+            "GET",
             self._path(app_id, "versions"),
             HostedApplicationVersionList,
             params=params,
-            wrap_response=False,
         )
 
     def get_version_validation(
         self, app_id: str, version_id: str, offset: int = 0, limit: int = 100
     ) -> HostedApplicationValidationReport:
         """Get the validation report of a version."""
-        return self._api.get(
+        return self._send(
+            "GET",
             self._path(app_id, "versions", version_id, "validation"),
             HostedApplicationValidationReport,
             params={"offset": offset, "limit": limit},
-            wrap_response=False,
         )
 
     def configure_version(
@@ -465,15 +631,16 @@ class HostedApplicationService:
         routing_mode: str,
         candidate_manifest_digest: str,
         configuration_revision: int,
-        if_match: str,
+        if_match: str | None = None,
         idempotency_key: str | None = None,
     ) -> HostedApplicationVersionQueued:
         """Choose the site root and entry page of a version that awaits configuration.
 
         Take ``site_root`` and ``entrypoint_path`` from the ``roots`` and ``entries`` of
-        the validation report, and the digest and revision from the same report.
+        the validation report, and the digest and revision from the same report. Without
+        ``if_match`` the ``etag`` of the version is read first.
         """
-        return self._api.request(
+        return self._send(
             "PUT",
             self._path(app_id, "versions", version_id, "configuration"),
             HostedApplicationVersionQueued,
@@ -484,42 +651,51 @@ class HostedApplicationService:
                 "candidate_manifest_digest": candidate_manifest_digest,
                 "configuration_revision": configuration_revision,
             },
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._version_revision(app_id, version_id),
         )
 
     def select_version(
         self,
         app_id: str,
         version_id: str,
-        if_match: str,
+        if_match: str | None = None,
         idempotency_key: str | None = None,
     ) -> HostedApplication:
-        """Make an accepted version the working version; the live version is untouched."""
-        return self._api.request(
+        """Make an accepted version the working version; the live version is untouched.
+
+        Without ``if_match`` the ``etag`` of the application is read first.
+        """
+        return self._send(
             "POST",
             self._path(app_id, "select-version"),
             HostedApplication,
             json_data={"version_id": version_id},
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._app_revision(app_id),
         )
 
     def activate(
         self,
         app_id: str,
         version_id: str,
-        if_match: str,
+        if_match: str | None = None,
         idempotency_key: str | None = None,
     ) -> HostedApplication:
-        """Make an accepted version the live version that recipients open."""
-        return self._api.request(
+        """Make an accepted version the live version that recipients open.
+
+        Without ``if_match`` the ``etag`` of the application is read first.
+        """
+        return self._send(
             "POST",
             self._path(app_id, "activate"),
             HostedApplication,
             json_data={"version_id": version_id},
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._app_revision(app_id),
         )
 
     def marketplace_publish(
@@ -540,98 +716,89 @@ class HostedApplicationService:
                 without them, so leaving this out only works against a platform
                 that does not ask for categories.
         """
-        return self._api.request(
+        return self._send(
             "POST",
             self._path(app_id, "marketplace", "publish"),
             HostedApplication,
             json_data={} if categories is None else {"categories": categories},
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
         )
 
     def marketplace_unpublish(
         self, app_id: str, if_match: str, idempotency_key: str | None = None
     ) -> HostedApplication:
         """Remove an application from the marketplace."""
-        return self._api.request(
+        return self._send(
             "POST",
             self._path(app_id, "marketplace", "unpublish"),
             HostedApplication,
             json_data={},
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
         )
 
     def share_with_users(
         self, app_id: str, user_ids: list[str]
     ) -> HostedApplicationSharedWith:
         """Grant view access by name (owner only)."""
-        return self._api.post(
+        return self._send(
+            "POST",
             self._path(app_id, "share"),
             HostedApplicationSharedWith,
             json_data={"user_ids": user_ids},
-            wrap_response=False,
         )
 
     def unshare(self, app_id: str, user_ids: list[str]) -> HostedApplicationSharedWith:
         """Revoke the view access granted by name (owner only)."""
-        return self._api.delete(
+        return self._send(
+            "DELETE",
             self._path(app_id, "share"),
             HostedApplicationSharedWith,
             json_data={"user_ids": user_ids},
-            wrap_response=False,
         )
 
     def shared_with(self, app_id: str) -> HostedApplicationSharedWith:
         """People the application is shared with by name (owner only)."""
-        return self._api.get(
-            self._path(app_id, "shared-with"),
-            HostedApplicationSharedWith,
-            wrap_response=False,
+        return self._send(
+            "GET", self._path(app_id, "shared-with"), HostedApplicationSharedWith
         )
 
     def sharable_users(self, app_id: str, q: str) -> HostedApplicationSharableUsers:
         """Directory users matching ``q`` that can be granted access (owner only)."""
-        return self._api.get(
+        return self._send(
+            "GET",
             self._path(app_id, "sharable-users"),
             HostedApplicationSharableUsers,
             params={"q": q},
-            wrap_response=False,
         )
 
     def get_share_link(self, app_id: str) -> HostedApplicationShareLink:
         """The live share link of an application, if any (owner only)."""
-        return self._api.get(
-            self._path(app_id, "share-link"),
-            HostedApplicationShareLink,
-            wrap_response=False,
+        return self._send(
+            "GET", self._path(app_id, "share-link"), HostedApplicationShareLink
         )
 
     def create_share_link(self, app_id: str) -> HostedApplicationShareLink:
         """Create the share link of an application, or get the live one (owner only)."""
-        return self._api.post(
-            self._path(app_id, "share-link"),
-            HostedApplicationShareLink,
-            wrap_response=False,
+        return self._send(
+            "POST", self._path(app_id, "share-link"), HostedApplicationShareLink
         )
 
     def delete_share_link(self, app_id: str) -> HostedApplicationShareLink:
         """Revoke the share link and the access it gave."""
-        return self._api.delete(
-            self._path(app_id, "share-link"),
-            HostedApplicationShareLink,
-            wrap_response=False,
+        return self._send(
+            "DELETE", self._path(app_id, "share-link"), HostedApplicationShareLink
         )
 
     def open_share_link(self, token: str) -> HostedApplicationShareLinkTarget:
         """Open a share link: the caller gets view access and the application id."""
-        # `request` sends the body without logging it; `post` would write the token to the debug log.
-        return self._api.request(
+        # The transport never logs a request body, so the token stays out of the debug log.
+        return self._send(
             "POST",
             f"{_BASE}/share-links/open",
             HostedApplicationShareLinkTarget,
             json_data={"token": token},
-            wrap_response=False,
         )
 
     def launch(
@@ -655,11 +822,11 @@ class HostedApplicationService:
             body["version_id"] = version_id
         if path is not None:
             body["path"] = path
-        return self._api.post(
+        return self._send(
+            "POST",
             self._path(app_id, "launch"),
             HostedApplicationLaunch,
             json_data=body,
-            wrap_response=False,
         )
 
     def suspend_application(
@@ -696,11 +863,11 @@ class HostedApplicationService:
         if_match: str | None,
         idempotency_key: str | None,
     ) -> HostedApplication:
-        return self._api.request(
+        return self._send(
             "POST",
             f"{_ADMIN_BASE}/{quote(str(app_id), safe='')}/security/{action}",
             HostedApplication,
             json_data=body,
-            extra_headers=self._headers(if_match, idempotency_key),
-            wrap_response=False,
+            if_match=if_match,
+            idempotency_key=idempotency_key,
         )
