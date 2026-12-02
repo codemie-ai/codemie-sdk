@@ -29,19 +29,22 @@ import re
 import time
 from os import PathLike
 from typing import Any, BinaryIO, Callable, Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 import requests
 
 from ..exceptions import (
     HostedAppError,
+    HostedAppNotFoundError,
     InvalidRequestError,
+    NoLiveVersionError,
     NotManagerError,
     ServiceBusyError,
     UnsupportedArtifactError,
     UploadTooLargeError,
     ValidationTimeoutError,
+    VersionNotDownloadableError,
     hosted_error_from,
 )
 from ..models.hosted_application import (
@@ -49,6 +52,7 @@ from ..models.hosted_application import (
     HostedApplicationCapabilities,
     HostedApplicationDeletion,
     HostedApplicationDeletionStatus,
+    HostedApplicationDownload,
     HostedApplicationLaunch,
     HostedApplicationList,
     HostedApplicationSharableUsers,
@@ -77,6 +81,7 @@ _CLIENT_MARKER = "X-CodeMie-Client"
 _KEY_RULE = re.compile(r"[A-Za-z0-9._:-]{16,128}")
 _HASH_CHUNK = 64 * 1024
 _POLL_REQUEST_CAP = 30.0
+_ERROR_BODY_CAP = 64 * 1024
 _MAX_VALIDATION_RETRIES = 3
 
 # Validation failure codes the backend retries by itself, up to three times.
@@ -158,6 +163,64 @@ def _with_upload_handle(
     )
     wrapped.__cause__ = error  # also set implicitly, as it is raised inside the handler
     return wrapped
+
+
+def _disposition_param(header: str, name: str) -> str | None:
+    """Value of one ``name=value`` parameter of a Content-Disposition header, unquoted."""
+    match = re.search(
+        rf'(?:^|[;\s]){name}\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)', header, re.IGNORECASE
+    )
+    if match is None:
+        return None
+    raw = match.group(1).strip()
+    if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
+        return raw[1:-1].replace('\\"', '"')
+    return raw
+
+
+def _parse_content_disposition(header: str | None) -> str | None:
+    """The file name a Content-Disposition header proposes, reduced to a base name.
+
+    ``filename*`` (percent-decoded, charset and language prefix dropped) wins over ``filename``;
+    a malformed escape falls back to ``filename``. Path parts split on ``/`` and ``\\``, and an
+    empty name, ``.`` or ``..`` give ``None``. Never raises.
+    """
+    if not header:
+        return None
+    candidate: str | None = None
+    extended = _disposition_param(header, r"filename\*")
+    if extended is not None:
+        first = extended.find("'")
+        encoded = (
+            extended[extended.find("'", first + 1) + 1 :] if first >= 0 else extended
+        )
+        if not re.search(r"%(?![0-9A-Fa-f]{2})", encoded):
+            try:
+                candidate = unquote(encoded, errors="strict")
+            except UnicodeDecodeError:
+                candidate = None
+    if candidate is None:
+        candidate = _disposition_param(header, "filename")
+    if candidate is None:
+        return None
+    base = re.split(r"[/\\]", candidate)[-1].strip()
+    return None if base in ("", ".", "..") else base
+
+
+def _settle_streamed_error(response: requests.Response) -> None:
+    """Keep at most 64 KiB of a refused streamed answer, then close it.
+
+    The kept bytes become the body, so the error is built from them; a larger or non-JSON body
+    is classified by its status alone.
+    """
+    try:
+        body = next(response.iter_content(_ERROR_BODY_CAP), b"")
+    except Exception:  # the status still classifies the refusal
+        body = b""
+    finally:
+        response.close()  # before the body is marked as read, so the connection is dropped
+    response._content = body
+    response._content_consumed = True
 
 
 def _manages_app(app: HostedApplication) -> bool:
@@ -328,6 +391,8 @@ class HostedApplicationService:
         except requests.HTTPError as error:
             if error.response is None:
                 raise
+            if stream:
+                _settle_streamed_error(error.response)
             raise hosted_error_from(
                 error.response, idempotency_key=key, if_match=if_match
             ) from error
@@ -897,6 +962,100 @@ class HostedApplicationService:
     def get_version(self, app_id: str, version_id: str) -> HostedApplicationVersion:
         """Get one version with its validation state."""
         return self._read_version(app_id, version_id)
+
+    def download_original(
+        self,
+        app_id: str,
+        version_id: str | None = None,
+        timeout: tuple[float, float] = (10.0, 60.0),
+    ) -> HostedApplicationDownload:
+        """Stream the original artifact of the live version, or of one version.
+
+        Only a manager of the application can download. The body is not read here: read it with
+        ``iter_content`` and close the result, or use it as a context manager.
+
+        Args:
+            app_id: Application id
+            version_id: Version to download; the live version when ``None``
+            timeout: ``(connect, read)`` seconds; the read timeout applies to each wait for
+                data, so a stalled download fails instead of hanging
+
+        Returns:
+            The stream with ``filename``, ``content_type`` and ``content_length``
+
+        Raises:
+            NotManagerError: The caller does not manage the application
+            NoLiveVersionError: No version is live (live route only)
+            VersionNotDownloadableError: The version has no artifact to download
+            HostedAppNotFoundError: Nothing else explains the 404
+            ServiceBusyError: Downloads are busy; see ``retry_after``
+        """
+        path = (
+            self._path(app_id, "original")
+            if version_id is None
+            else self._path(app_id, "versions", version_id, "original")
+        )
+        try:
+            response = self._send(
+                "GET", path, requests.Response, stream=True, timeout=timeout
+            )
+        except HostedAppNotFoundError as error:
+            raise self._classify_download_not_found(
+                app_id, version_id, error
+            ) from error
+        headers = response.headers
+        length = (headers.get("Content-Length") or "").strip()
+        return HostedApplicationDownload(
+            response,
+            filename=_parse_content_disposition(headers.get("Content-Disposition")),
+            content_type=headers.get("Content-Type") or "",
+            content_length=int(length) if re.fullmatch(r"[0-9]+", length) else None,
+        )
+
+    def _classify_download_not_found(
+        self, app_id: str, version_id: str | None, original: HostedAppNotFoundError
+    ) -> HostedAppNotFoundError:
+        """Name why a download got a 404, with at most one application and one version read.
+
+        A failed lookup keeps a plain not-found error with the download's 404 as its cause.
+        """
+
+        def refuse(
+            error_class: type[HostedAppNotFoundError], message: str
+        ) -> HostedAppNotFoundError:
+            return error_class(
+                message,
+                code=original.code,
+                status_code=404,
+                details=original.details,
+                body=original.body,
+                response=original.response,
+                retry_after=original.retry_after,
+            )
+
+        try:
+            app = self.get_application(app_id)
+            if not _manages_app(app):
+                return refuse(
+                    NotManagerError,
+                    "Only a manager of the application can download its original",
+                )
+            if version_id is None and app.has_active_version is False:
+                return refuse(NoLiveVersionError, "The application has no live version")
+            target = version_id or app.active_version_id
+            if target:
+                version = self.get_version(app_id, target)
+                if (
+                    version.validation_state in ("failed", "canceled", "rejected")
+                    or version.security_state == "blocked"
+                    or version.can_download is False
+                ):
+                    return refuse(
+                        VersionNotDownloadableError, "The version cannot be downloaded"
+                    )
+        except Exception:  # a failed lookup leaves the download's own 404
+            pass
+        return refuse(HostedAppNotFoundError, str(original))
 
     def _read_version(
         self, app_id: str, version_id: str, timeout: float | None = None

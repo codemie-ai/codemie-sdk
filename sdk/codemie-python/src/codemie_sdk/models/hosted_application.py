@@ -18,8 +18,10 @@ Shapes of the management API under ``/v1/hosted-applications``: applications, th
 versions and uploads, sharing and the launch ticket of a viewing session.
 """
 
-from typing import Any, Literal
+from types import TracebackType
+from typing import Any, Iterator, Literal
 
+import requests
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -330,3 +332,51 @@ class HostedApplicationValidationOutcome(BaseModel):
 
     version: HostedApplicationVersion
     report: HostedApplicationValidationReport | None = None
+
+
+class HostedApplicationDownload:
+    """The original artifact of a version, streamed from the server.
+
+    The body is never held whole: read it in chunks with ``iter_content``, then the connection
+    is closed. Use the object as a context manager, or call ``close``, to stop early.
+
+    Attributes:
+        filename: Base name from ``Content-Disposition``, or ``None`` when there is no usable name
+        content_type: The ``Content-Type`` header, or an empty string when absent
+        content_length: Size in bytes from ``Content-Length``, or ``None`` when absent or unusable
+    """
+
+    def __init__(
+        self,
+        response: requests.Response,
+        filename: str | None,
+        content_type: str,
+        content_length: int | None,
+    ):
+        """Wrap a streamed response; ``HostedApplicationService.download_original`` builds this."""
+        self._response = response
+        self.filename = filename
+        self.content_type = content_type
+        self.content_length = content_length
+
+    def iter_content(self, chunk_size: int = 65536) -> Iterator[bytes]:
+        """Yield the body in chunks; the connection closes when the iteration ends or fails."""
+        try:
+            yield from self._response.iter_content(chunk_size=chunk_size)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        """Close the connection; safe to call more than once."""
+        self._response.close()
+
+    def __enter__(self) -> "HostedApplicationDownload":
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
