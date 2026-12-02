@@ -7,10 +7,13 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
+import requests
+
 from .workflow_execution import WorkflowExecutionService
 from ..models.common import PaginationParams
 from ..models.workflow import (
     WorkflowCreateRequest,
+    WorkflowMode,
     WorkflowUpdateRequest,
     WorkflowEvaluationRequest,
     WorkflowGeneratorRequest,
@@ -19,6 +22,13 @@ from ..models.workflow import (
     WorkflowRollbackResponse,
     WorkflowVersionHistoryResponse,
     Workflow,
+)
+from ..models.workflow_validation import (
+    ContractCoverage,
+    ContractIssue,
+    ContractValidationError,
+    WorkflowDryRunResult,
+    WorkflowSaveResult,
 )
 from ..utils import ApiRequestHandler, TokenSource
 
@@ -44,7 +54,109 @@ class WorkflowService:
         """
         return self._api.get("/v1/workflows/prebuilt", list[Workflow])
 
-    def create_workflow(self, request: WorkflowCreateRequest) -> dict:
+    def _save(
+        self,
+        method: str,
+        endpoint: str,
+        json_data: dict[str, Any],
+        typed_errors: bool,
+    ) -> dict[str, Any]:
+        """Send a save or dry-run request and return the whole body.
+
+        With ``typed_errors`` the request carries ``error_format=json``. A 400
+        whose ``error.details.error_type`` is ``contract_validation`` is raised
+        as ``ContractValidationError``; every other failure, or a body that
+        cannot be parsed, re-raises the original error unchanged.
+        """
+        params = {"error_format": "json"} if typed_errors else None
+        call = self._api.post if method == "post" else self._api.put
+        try:
+            body = call(
+                endpoint,
+                dict,
+                json_data=json_data,
+                params=params,
+                wrap_response=False,
+            )
+        except requests.HTTPError as exc:
+            typed = self._to_contract_error(exc) if typed_errors else None
+            if typed is None:
+                raise
+            raise typed from exc
+        return body
+
+    @staticmethod
+    def _to_contract_error(exc: requests.HTTPError) -> ContractValidationError | None:
+        response = exc.response
+        if response is None or response.status_code != 400:
+            return None
+        try:
+            error = response.json()["error"]
+            details = error["details"]
+            if details["error_type"] != "contract_validation":
+                return None
+            coverage = details.get("coverage")
+            return ContractValidationError(
+                details.get("message") or error.get("message") or str(exc),
+                errors=[ContractIssue.model_validate(i) for i in details["errors"]],
+                warnings=[
+                    ContractIssue.model_validate(i)
+                    for i in details.get("warnings") or []
+                ],
+                coverage=ContractCoverage.model_validate(coverage)
+                if coverage
+                else None,
+                warnings_truncated=int(details.get("warnings_truncated") or 0),
+                response=response,
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    def dry_run_workflow(
+        self,
+        yaml_config: str,
+        project: str,
+        mode: WorkflowMode | None = None,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> WorkflowDryRunResult:
+        """Validate a workflow configuration without saving it.
+
+        Calls ``POST /v1/workflows/validate`` with ``error_format=json``.
+        Nothing is persisted.
+
+        Args:
+            yaml_config: YAML configuration to validate
+            project: Project identifier
+            mode: Optional workflow mode
+            name: Optional workflow name
+            description: Optional workflow description
+
+        Returns:
+            WorkflowDryRunResult with ``message``, ``warnings``, ``coverage``
+            and ``warnings_truncated``. It is always truthy.
+
+        Raises:
+            ContractValidationError: The configuration failed contract
+                validation.
+            requests.HTTPError: Any other failure. A 404 may mean the backend
+                is older and has no validate endpoint.
+        """
+        body = {"yaml_config": yaml_config, "project": project}
+        for key, value in (
+            ("mode", mode),
+            ("name", name),
+            ("description", description),
+        ):
+            if value is not None:
+                body[key] = value
+        return WorkflowDryRunResult.model_validate(
+            self._save("post", "/v1/workflows/validate", body, True) or {}
+        )
+
+    def create_workflow(
+        self, request: WorkflowCreateRequest, typed_errors: bool = False
+    ) -> WorkflowSaveResult:
         """Create a new workflow.
 
         Args:
@@ -58,11 +170,17 @@ class WorkflowService:
                     - shared: bool (defaults to False)
                     - icon_url: Optional URL for workflow icon
                     - categories: Optional list of category IDs (at most 3)
+            typed_errors: When True, send ``error_format=json`` and raise
+                ``ContractValidationError`` on a contract validation rejection.
 
         Returns:
-            Created WorkflowTemplate instance
+            WorkflowSaveResult, a dict of the saved workflow (``result["id"]``)
+            with ``message``, ``warnings``, ``coverage`` and
+            ``warnings_truncated`` as attributes.
         """
-        return self._api.post("/v1/workflows", dict, json_data=request.model_dump())
+        return WorkflowSaveResult.from_response(
+            self._save("post", "/v1/workflows", request.model_dump(), typed_errors)
+        )
 
     def generate(
         self,
@@ -103,7 +221,12 @@ class WorkflowService:
             json_data=request.model_dump(exclude_none=True),
         )
 
-    def update(self, workflow_id: str, request: WorkflowUpdateRequest) -> dict:
+    def update(
+        self,
+        workflow_id: str,
+        request: WorkflowUpdateRequest,
+        typed_errors: bool = False,
+    ) -> WorkflowSaveResult:
         """Update an existing workflow.
 
         Args:
@@ -118,14 +241,21 @@ class WorkflowService:
                     - categories: New list of category IDs (at most 3); omit to keep
                       the current ones, pass [] to clear them
                     Only specified fields will be updated.
+            typed_errors: When True, send ``error_format=json`` and raise
+                ``ContractValidationError`` on a contract validation rejection.
 
         Returns:
-            Updated WorkflowTemplate instance
+            WorkflowSaveResult, a dict of the saved workflow (``result["id"]``)
+            with ``message``, ``warnings``, ``coverage`` and
+            ``warnings_truncated`` as attributes.
         """
-        return self._api.put(
-            f"/v1/workflows/{workflow_id}",
-            dict,
-            json_data=request.model_dump(exclude_none=True),
+        return WorkflowSaveResult.from_response(
+            self._save(
+                "put",
+                f"/v1/workflows/{workflow_id}",
+                request.model_dump(exclude_none=True),
+                typed_errors,
+            )
         )
 
     def upload_icon(self, file_path: Path, content_type: str | None = None) -> dict:

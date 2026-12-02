@@ -811,6 +811,39 @@ prebuilt_workflows = client.workflows.get_prebuilt()
 result = client.workflows.delete("workflow-id")
 ```
 
+**Typed save result, contract errors and dry-run**
+
+`create_workflow` and `update` return a `WorkflowSaveResult`. It is a `dict` of the saved workflow, as these calls returned before, so `result["id"]`, `json.dumps(result)`, `isinstance(result, dict)`, `==`, `copy`, `|`, `setdefault` and `update` work. `message`, `warnings`, `coverage` and `warnings_truncated` are attributes, and `result.data` returns the saved workflow as a plain dict. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
+
+`dry_run_workflow` returns a `WorkflowDryRunResult` (`message`, `warnings`, `coverage`, `warnings_truncated`). It has no saved workflow and is always truthy.
+
+```python
+from codemie_sdk.models.workflow_validation import ContractValidationError
+
+# Opt in to a typed error. Without typed_errors the behaviour is unchanged.
+try:
+    result = client.workflows.create_workflow(workflow_request, typed_errors=True)
+except ContractValidationError as exc:
+    for issue in exc.errors:
+        print(issue.message)
+    print(exc.warnings, exc.coverage, exc.warnings_truncated)
+
+# Validate without saving. Always raises ContractValidationError on a contract failure.
+result = client.workflows.dry_run_workflow(
+    yaml_config="your-yaml-configuration",
+    project="project-id",
+)
+print(result.warnings, result.coverage)
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dry_run_workflow` may mean the backend is older and has no validate endpoint.
+
+The workflow builder accepts `input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts`.
+
+**Runtime findings**
+
+`WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`. Findings depend on an unmerged backend branch, so until it ships they are empty.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:

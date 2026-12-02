@@ -62,9 +62,19 @@ New in this change: `project_exists` / `projectExists` (both SDKs), the whole No
 | `vendor_runtime` | - (gap) | - | `get_runtime_settings`, `get_runtimes`, `get_runtime`, `get_endpoints`, `install_endpoints`, `uninstall_endpoint`, `get_endpoint` | - |
 | `vendor_workflow` | - (gap) | - | `get_workflow_settings`, `get_workflows`, `get_workflow`, `get_workflow_aliases`, `install_workflows`, `uninstall_workflow` | - |
 | `webhook` | - (gap) | - | `trigger`, `validate_msgraph_subscription` | - |
-| `workflow` | `workflow` | `getPrebuilt`, `update`, `list`, `get`, `delete`, `run`, `evaluate`, `executions` | `create_workflow`, `generate`, `publish`, `marketplace_validate`, `unpublish`, `list_versions`, `rollback` | `create` |
+| `workflow` | `workflow` | `getPrebuilt`, `update`, `list`, `get`, `delete`, `run`, `evaluate`, `executions` | `create_workflow`, `dry_run_workflow`, `generate`, `publish`, `marketplace_validate`, `unpublish`, `list_versions`, `rollback` | `create`, `dryRun` |
 | `workflow_execution` | `workflow_execution` | `list`, `create`, `get`, `states`, `deleteAll`, `abort`, `resume` | `delete`, `get_transition_to`, `get_thoughts` | - |
 | `workflow_execution_state` | `workflow_execution_state` | `list`, `getOutput` | - | - |
 | `workspace` | - (gap) | - | `create`, `get_by_conversation`, `list_files`, `write_file`, `read_file`, `delete_file`, `execute_script` | - |
+
+Workflow save results, dry-run and findings (both SDKs, same behaviour unless noted):
+
+- `create_workflow`/`update` (Python) and `create`/`update` (Node) return a typed save result: `message`, `warnings`, `coverage` (with `cap_reached`), `warnings_truncated` (number of warnings omitted; 0 when none). Python's `WorkflowSaveResult` is a `dict` of the saved workflow, as the old return value was, with those fields as attributes and `data` returning the same dict. Node keeps the raw response keys on the result and types `data` and `id`.
+- The typed contract error is opt-in: `typed_errors=True` (Python, raises `ContractValidationError`) or `{ typedErrors: true }` (Node, throws `ContractValidationError`, the same name in both SDKs). Without it, errors are unchanged. Both carry `errors`, `warnings`, `coverage` and `warnings_truncated` (number of warnings omitted; 0 when none).
+- `dry_run_workflow` (Python) and `dryRun` (Node) validate a configuration against `POST /v1/workflows/validate` without saving, and always raise the typed error. Python returns a `WorkflowDryRunResult` (no `data`, always truthy); Node returns the save result type. Node `dryRun` accepts `null` for `name` and `description`. The method names follow the usual Python/Node naming split, so they sit in the Python only and Node only columns. A 404 may mean an older backend without that endpoint.
+- Executions expose `findings`, `findings_total` and `dropped_count` in both SDKs. Python adds `WorkflowExecution.findings_by_state()`; in Node the exported `groupFindingsByState(findings)` does the same. Findings depend on an unmerged backend branch: until it ships, they are empty.
+- The Python workflow builder gains `input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts`. Node has no workflow builder, so this is not a gap in the Node client.
+- Runtime findings: Node leaves `findings_total` and `dropped_count` `undefined` when the backend omits them, as Python keeps `None`; explicit zeros stay `0`. Node `groupFindingsByState` accepts a missing list and returns `{}`.
+- Wiring these results into infrastructure-as-code tooling is a follow-up outside this repository. It is not a parity gap.
 
 Python-only modules (no Node counterpart yet): `a2a`, `activity_event`, `admin`, `budgets`, `codemie_guardrails`, `cost_center`, `customer_config_service`, `dynamic_config`, `export`, `hosted_application`, `marketplace_management`, `mcp_configs`, `mermaid`, `project_budget_groups`, `provisioning`, `usage_attribution`, `webhook`, `workspace`, and the `vendor_*` services. The table is kept by hand (no generator exists); refresh it against `sdk/codemie-python/src/codemie_sdk/services/` and `sdk/codemie-nodejs/src/services/` when you change either.

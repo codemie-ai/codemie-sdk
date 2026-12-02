@@ -846,6 +846,35 @@ const prebuiltWorkflows = await client.workflows.getPrebuilt();
 const result = await client.workflows.delete("workflow-id");
 ```
 
+**Typed save result, contract errors and dry-run**
+
+`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came; `data` and `id` are typed, so the saved workflow's ID reads as `result.data?.id` or `result.id`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants).
+
+```typescript
+import { ContractValidationError } from "codemie-sdk";
+
+// Opt in to a typed error. Without typedErrors the behaviour is unchanged.
+try {
+  const result = await client.workflows.create(workflowParams, { typedErrors: true });
+} catch (error) {
+  if (error instanceof ContractValidationError) {
+    console.log(error.errors, error.warnings, error.coverage, error.warnings_truncated);
+  }
+}
+
+// Validate without saving. Always throws ContractValidationError on a contract failure.
+const check = await client.workflows.dryRun({
+  yaml_config: "your-yaml-configuration",
+  project: "project-id",
+});
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dryRun` may mean the backend is older and has no validate endpoint.
+
+**Runtime findings**
+
+Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped, and a missing list gives `{}`. `findings_total` and `dropped_count` are `undefined` when the backend left them out (runtime checks off or the read failed) and `0` when a read found nothing. `dryRun` accepts `null` for `name` and `description`. Integration warnings keep `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`. Findings depend on an unmerged backend branch, so until it ships they are empty.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:
