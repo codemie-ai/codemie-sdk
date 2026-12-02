@@ -180,6 +180,7 @@ class HostedApplicationVersion(BaseModel):
     security_state: str | None = None
     can_preview: bool = False
     can_activate: bool = False
+    can_download: bool | None = None
     revision: int | None = None
     etag: str | None = None
     configuration_revision: int | None = None

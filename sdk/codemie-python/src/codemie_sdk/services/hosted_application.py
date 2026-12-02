@@ -31,6 +31,7 @@ from uuid import uuid4
 import requests
 
 from ..exceptions import (
+    HostedAppError,
     InvalidRequestError,
     NotManagerError,
     hosted_error_from,
@@ -277,6 +278,13 @@ class HostedApplicationService:
         limit: int = 24,
         cursor: str | None = None,
         sort: str = "updated_desc",
+        artifact_kind: str | None = None,
+        version_state: str | None = None,
+        created_by: str | None = None,
+        project: list[str] | None = None,
+        category: list[str] | None = None,
+        shared: bool | None = None,
+        status: str | None = None,
         **filters: Any,
     ) -> HostedApplicationList:
         """List the applications the caller may open in one scope.
@@ -287,15 +295,34 @@ class HostedApplicationService:
             limit: Page size, 1 to 100
             cursor: ``next_cursor`` of the previous page
             sort: updated_desc, created_desc or name_asc
-            **filters: Further server filters such as ``artifact_kind``, ``project``,
-                ``created_by``, ``shared`` or ``status``; unset values are not sent
+            artifact_kind: Only applications whose version has this artifact kind
+            version_state: Only applications with a version in this validation state
+            created_by: Only applications created by this user id
+            project: Only applications of these projects; sent as repeated keys
+            category: Only applications in these categories; sent as repeated keys
+            shared: Only shared (``True``) or private (``False``) applications
+            status: Only applications in this status
+            **filters: Further server filters; unset values are not sent
         """
         params: dict[str, Any] = {
             "scope": scope,
             "q": q,
             "limit": limit,
             "sort": sort,
-            **{key: value for key, value in filters.items() if value is not None},
+            **{
+                key: value
+                for key, value in {
+                    "artifact_kind": artifact_kind,
+                    "version_state": version_state,
+                    "created_by": created_by,
+                    "project": project,
+                    "category": category,
+                    "shared": shared,
+                    "status": status,
+                    **filters,
+                }.items()
+                if value is not None
+            },
         }
         if cursor:
             params["cursor"] = cursor
@@ -654,6 +681,95 @@ class HostedApplicationService:
             if_match=if_match,
             idempotency_key=idempotency_key,
             revision=self._version_revision(app_id, version_id),
+        )
+
+    def cancel_version(
+        self,
+        app_id: str,
+        version_id: str,
+        if_match: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> HostedApplicationVersionQueued:
+        """Cancel a version that is uploading, queued or awaiting configuration.
+
+        Without ``if_match`` the ``etag`` of the version is read first. A version that can no
+        longer change raises ``VersionStateError``. Nothing is cancelled automatically.
+        """
+        return self._send(
+            "POST",
+            self._path(app_id, "versions", version_id, "cancel"),
+            HostedApplicationVersionQueued,
+            json_data={},
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._version_revision(app_id, version_id),
+        )
+
+    def retry_version(
+        self,
+        app_id: str,
+        version_id: str,
+        if_match: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> HostedApplicationVersionQueued:
+        """Queue validation of a failed version again.
+
+        Without ``if_match`` the ``etag`` of the version is read first. Nothing is retried
+        automatically.
+        """
+        return self._send(
+            "POST",
+            self._path(app_id, "versions", version_id, "retry"),
+            HostedApplicationVersionQueued,
+            json_data={},
+            if_match=if_match,
+            idempotency_key=idempotency_key,
+            revision=self._version_revision(app_id, version_id),
+        )
+
+    def reset_upload(
+        self,
+        app_id: str,
+        version_id: str,
+        generation: int | None = None,
+        if_match: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> HostedApplicationVersionStart:
+        """Restart the upload of a version: a new generation with fresh upload etags.
+
+        Without ``generation`` or ``if_match`` the version is read once and its upload
+        ``generation`` and ``etag`` are used. A version without an upload raises
+        ``HostedAppError`` and nothing is sent. Nothing is reset automatically.
+
+        Args:
+            app_id: Application id
+            version_id: Version id
+            generation: Generation of the upload to reset
+            if_match: ``etag`` of the upload (not of the version)
+            idempotency_key: Key to repeat the request safely
+        """
+        key = _resolve_idempotency_key(idempotency_key)
+        if generation is None or if_match is None:
+            upload = self.get_version(app_id, version_id).upload or {}
+            upload_etag = upload.get("etag")
+            upload_generation = upload.get("generation")
+            if not upload_etag or upload_generation is None:
+                raise HostedAppError(
+                    "The version has no upload to reset",
+                    idempotency_key=key,
+                    if_match=if_match,
+                )
+            if generation is None:
+                generation = upload_generation
+            if if_match is None:
+                if_match = upload_etag
+        return self._send(
+            "POST",
+            self._path(app_id, "versions", version_id, "reset-upload"),
+            HostedApplicationVersionStart,
+            json_data={"generation": generation},
+            if_match=if_match,
+            idempotency_key=key,
         )
 
     def select_version(
