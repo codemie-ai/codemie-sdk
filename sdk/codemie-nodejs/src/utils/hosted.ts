@@ -71,3 +71,40 @@ export function definedOnly<T extends object>(value: T): Partial<T> {
     Object.entries(value).filter(([, entry]) => entry !== undefined),
   ) as Partial<T>;
 }
+
+/** Value of one `name=value` parameter of a Content-Disposition header, unquoted; `undefined` when absent. */
+function dispositionParam(header: string, name: string): string | undefined {
+  const pattern = new RegExp(`(?:^|[;\\s])${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|[^;]*)`, "i");
+  const raw = pattern.exec(header)?.[1]?.trim();
+  if (raw === undefined) return undefined;
+  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+    return raw.slice(1, -1).replace(/\\"/g, '"');
+  }
+  return raw;
+}
+
+/**
+ * The file name a Content-Disposition header proposes, reduced to a base name; `null` when there is none.
+ *
+ * `filename*` (percent-decoded, charset and language prefix dropped) wins over `filename`; a malformed
+ * escape falls back to `filename`. Path parts split on `/` and `\`, and `''`, `.` or `..` give `null`.
+ * Never throws.
+ */
+export function parseContentDisposition(header?: string): string | null {
+  if (!header) return null;
+  let candidate: string | undefined;
+  const extended = dispositionParam(header, "filename\\*");
+  if (extended !== undefined) {
+    const quote = extended.indexOf("'");
+    const encoded = quote >= 0 ? extended.slice(extended.indexOf("'", quote + 1) + 1) : extended;
+    try {
+      candidate = decodeURIComponent(encoded);
+    } catch {
+      candidate = undefined;
+    }
+  }
+  candidate ??= dispositionParam(header, "filename");
+  if (candidate === undefined) return null;
+  const base = (candidate.split(/[/\\]/).pop() ?? "").trim();
+  return base === "" || base === "." || base === ".." ? null : base;
+}

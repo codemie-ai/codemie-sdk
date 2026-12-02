@@ -2,15 +2,17 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import type { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 import { ApiError } from "../exceptions/exceptions";
 import {
   HostedAppError,
   HostedAppNotFoundError,
   InvalidRequestError,
+  NoLiveVersionError,
   NotManagerError,
   ServiceBusyError,
   UnsupportedArtifactError,
+  VersionNotDownloadableError,
   UploadTooLargeError,
   ValidationTimeoutError,
   toHostedError,
@@ -23,6 +25,7 @@ import type {
   HostedApplicationCapabilities,
   HostedApplicationCreateRequest,
   HostedApplicationDeletion,
+  HostedApplicationDownload,
   HostedApplicationList,
   HostedApplicationListParams,
   HostedApplicationUpdateRequest,
@@ -52,6 +55,7 @@ import {
   definedOnly,
   hostedPath,
   managesApp,
+  parseContentDisposition,
   resolveIdempotencyKey,
   validateClientMarker,
 } from "../utils/hosted";
@@ -371,6 +375,87 @@ export class HostedApplicationService {
     }
   }
 
+  /**
+   * Stream the original artifact of a version (the live one when `versionId` is omitted).
+   *
+   * `connect_timeout` (seconds, default 10) bounds the wait for the response; `idle_timeout` (seconds,
+   * default 60) destroys the stream with an error when no bytes arrive for that long. A refused 404 is
+   * classified with at most two reads, see `classifyDownloadNotFound`.
+   */
+  async downloadOriginal(
+    appId: string,
+    versionId?: string,
+    options: { connect_timeout?: number; idle_timeout?: number } = {},
+  ): Promise<HostedApplicationDownload> {
+    const { connect_timeout = 10, idle_timeout = 60 } = options;
+    const path =
+      versionId === undefined
+        ? hostedPath(appId, "original")
+        : hostedPath(appId, "versions", versionId, "original");
+    let result: Awaited<ReturnType<ApiRequestHandler["getStream"]>>;
+    try {
+      result = await this.api.getStream(path, { timeout: connect_timeout * 1000 });
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      const mapped = toHostedError(err);
+      if (mapped instanceof HostedAppNotFoundError) {
+        throw await this.classifyDownloadNotFound(appId, versionId, mapped, err);
+      }
+      throw mapped;
+    }
+    const { headers } = result;
+    const length = headers["content-length"];
+    return {
+      stream: guardIdle(result.stream, idle_timeout * 1000),
+      filename: parseContentDisposition(headers["content-disposition"]),
+      content_type: headers["content-type"] ?? "",
+      content_length: length !== undefined && /^\d+$/.test(length.trim()) ? Number(length) : undefined,
+    };
+  }
+
+  /**
+   * Name why a download got a 404: no readable application, a caller who does not manage it, no live
+   * version, or a version that cannot be downloaded. A failed lookup keeps the plain 404.
+   */
+  private async classifyDownloadNotFound(
+    appId: string,
+    versionId: string | undefined,
+    notFound: HostedAppNotFoundError,
+    original: ApiError,
+  ): Promise<HostedAppNotFoundError> {
+    const options = {
+      code: notFound.code,
+      details: notFound.details,
+      statusCode: 404,
+      response: notFound.response,
+      headers: notFound.headers,
+      cause: original,
+    };
+    try {
+      const app = await this.getApplication(appId);
+      if (!managesApp(app)) {
+        return new NotManagerError("Only a manager of the application can download its original", options);
+      }
+      if (versionId === undefined && app.has_active_version === false) {
+        return new NoLiveVersionError("The application has no live version", options);
+      }
+      const id = versionId ?? app.active_version_id ?? undefined;
+      if (id !== undefined) {
+        const version = await this.getVersion(appId, id);
+        if (
+          ["failed", "canceled", "rejected"].includes(version.validation_state) ||
+          version.security_state === "blocked" ||
+          version.can_download === false
+        ) {
+          return new VersionNotDownloadableError("The version cannot be downloaded", options);
+        }
+      }
+    } catch {
+      // A failed lookup (the app read included) leaves the download's own 404.
+    }
+    return new HostedAppNotFoundError(notFound.message, options);
+  }
+
   /** Send the artifact bytes of a started version; the target comes from `startVersion`. */
   async uploadArtifact(
     appId: string,
@@ -625,6 +710,42 @@ export class HostedApplicationService {
       throw err instanceof ApiError ? toHostedError(err, { idempotencyKey, ifMatch }) : err;
     }
   }
+}
+
+/**
+ * Destroy `source` when no bytes arrive for `ms`, without reading it before the caller does.
+ *
+ * A real response gets the socket idle timer through `setTimeout`. Any other readable is piped into a
+ * `PassThrough` whose timer restarts on every chunk and stands still while the caller is behind.
+ * Errors and destruction travel both ways, so no socket is left open.
+ */
+function guardIdle(source: Readable, ms: number): Readable {
+  const idleError = () => new Error(`Download idle: no data received for ${ms / 1000} seconds`);
+  const withTimer = source as Readable & { setTimeout?: (ms: number, cb: () => void) => unknown };
+  if (typeof withTimer.setTimeout === "function") {
+    withTimer.setTimeout(ms, () => source.destroy(idleError()));
+    source.on("error", () => source.destroy());
+    return source;
+  }
+  const out = new PassThrough();
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (out.writableNeedDrain) arm();
+      else out.destroy(idleError());
+    }, ms);
+    timer.unref?.();
+  };
+  source.on("data", arm);
+  source.on("error", (err) => out.destroy(err));
+  out.on("close", () => {
+    clearTimeout(timer);
+    source.destroy();
+  });
+  source.pipe(out);
+  arm();
+  return out;
 }
 
 /** True while a version is still in validation, or failed in a way the backend retries by itself. */
