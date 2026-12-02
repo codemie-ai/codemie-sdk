@@ -111,6 +111,18 @@ from .models.headroom import (
     HeadroomSavings,
     HeadroomStrategy,
 )
+from .models.workflow_validation import (
+    OUTCOME_ERROR,
+    OUTCOME_UNVERIFIED,
+    OUTCOME_WARNING,
+    ContractCoverage,
+    ContractIssue,
+    ContractIssueMeta,
+    ContractValidationError,
+    WorkflowFinding,
+    WorkflowDryRunResult,
+    WorkflowSaveResult,
+)
 from .services.customer_config_service import CustomerConfigService
 from .services.vendor_assistant import VendorAssistantService
 from .services.vendor_workflow import VendorWorkflowService
@@ -485,4 +497,14 @@ __all__ = [
     "SchedulerResourceRef",
     "SchedulerSchedule",
     "SchedulerService",
+    "OUTCOME_ERROR",
+    "OUTCOME_UNVERIFIED",
+    "OUTCOME_WARNING",
+    "ContractCoverage",
+    "ContractIssue",
+    "ContractIssueMeta",
+    "WorkflowSaveResult",
+    "WorkflowDryRunResult",
+    "WorkflowFinding",
+    "ContractValidationError",
 ]
