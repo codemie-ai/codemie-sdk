@@ -289,6 +289,36 @@ def test_dry_run_contract_400_always_typed():
     _assert_typed(info.value)
 
 
+def test_dry_run_saved_posts_workflow_validate_with_error_format_and_returns_result():
+    body = {
+        "message": "valid",
+        "warnings": [{"id": "w1", "outcome": OUTCOME_WARNING}],
+        "coverage": COVERAGE,
+        "warnings_truncated": 2,
+    }
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _resp(200, body)
+        result = _service().dry_run_saved_workflow("wf-1", _update_req("y: 1"))
+    assert post.call_args.kwargs["url"].endswith("/v1/workflows/wf-1/validate")
+    assert post.call_args.kwargs["params"] == {"error_format": "json"}
+    assert post.call_args.kwargs["json"] == _update_req("y: 1").model_dump(
+        exclude_none=True
+    )
+    assert isinstance(result, WorkflowDryRunResult)
+    assert result
+    assert result.warnings[0].id == "w1"
+    assert result.coverage.uncovered_state_ids == ["s2", "s3"]
+    assert result.warnings_truncated == 2
+
+
+def test_dry_run_saved_contract_400_always_typed():
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _resp(400, CONTRACT_BODY)
+        with pytest.raises(ContractValidationError) as info:
+            _service().dry_run_saved_workflow("wf-1", _update_req())
+    _assert_typed(info.value)
+
+
 @pytest.mark.parametrize(
     "status,body,text",
     [
