@@ -178,3 +178,115 @@ export interface HostedApplicationDownload {
   content_type: string;
   content_length?: number;
 }
+
+/** Answer to deleting an application: the purge is queued. */
+export interface HostedApplicationDeletion {
+  state: string;
+  job_id?: string | null;
+  application?: Record<string, unknown> | null;
+}
+
+/** Filters of the application catalog; unset values are not sent. */
+export interface HostedApplicationListParams {
+  /** mine, project, marketplace or shared. */
+  scope?: string;
+  /** Search text over name and description. */
+  q?: string;
+  /** Page size, 1 to 100. */
+  limit?: number;
+  /** `next_cursor` of the previous page. */
+  cursor?: string;
+  /** updated_desc, created_desc or name_asc. */
+  sort?: string;
+  artifact_kind?: string;
+  version_state?: string;
+  /** Creator display name. */
+  created_by?: string;
+  /** Project names; each one is sent as its own `project` parameter. */
+  project?: string[];
+  /** Category ids; each one is sent as its own `category` parameter. */
+  category?: string[];
+  /** mine scope only: private, people or project. */
+  shared?: string;
+  /** mine scope only: draft, published or unpublished. */
+  status?: string;
+}
+
+/** A new application. */
+export interface HostedApplicationCreateRequest {
+  name: string;
+  description: string;
+  project: string;
+  /** Share with every member of `project`. */
+  shared?: boolean;
+  /** Up to 3 category ids. */
+  categories?: string[];
+}
+
+/** Metadata changes of an application; only the values given are sent. */
+export interface HostedApplicationUpdateRequest {
+  name?: string;
+  description?: string;
+  project?: string;
+  shared?: boolean;
+  /** Up to 3 category ids that replace the current ones; an empty list clears them. */
+  categories?: string[];
+}
+
+/** A new version whose artifact is uploaded next. */
+export interface HostedApplicationVersionStartRequest {
+  /** Name of the artifact, `.html` or `.zip`. */
+  filename: string;
+  artifact_kind: "html" | "zip";
+  /** Size of the artifact in bytes. */
+  byte_size: number;
+  /** Hex digest the stored bytes must match, when known. */
+  sha256?: string;
+  routing_mode?: "static" | "spa_history";
+  /** Folder of the site inside a ZIP. */
+  site_root_hint?: string;
+  /** Entry page inside a ZIP. */
+  entrypoint_hint?: string;
+}
+
+/** Position of the upload an artifact is sent to, from the started version. */
+export interface HostedApplicationArtifactTarget {
+  upload_etag: string;
+  generation: number;
+}
+
+/** Finishes an upload; the values come from the started version and the upload receipt. */
+export interface HostedApplicationVersionCompleteRequest {
+  upload_id: string;
+  sha256: string;
+  generation: number;
+}
+
+export interface HostedApplicationVersionListParams {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface HostedApplicationValidationParams {
+  offset?: number;
+  limit?: number;
+}
+
+/** Site root and entry page of a version that awaits configuration, from its validation report. */
+export interface HostedApplicationVersionConfiguration {
+  site_root: string;
+  entrypoint_path: string;
+  routing_mode: "static" | "spa_history";
+  candidate_manifest_digest: string;
+  configuration_revision: number;
+}
+
+/** The accepted version to make live. */
+export interface HostedApplicationActivateRequest {
+  version_id: string;
+}
+
+/** Restarts an upload; the generation is read from the version when absent. */
+export interface HostedApplicationUploadResetRequest {
+  generation?: number;
+}
