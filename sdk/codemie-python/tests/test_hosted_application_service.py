@@ -39,7 +39,11 @@ from codemie_sdk.models.hosted_application import (
     HostedApplicationVersionQueued,
     HostedApplicationVersionStart,
 )
-from codemie_sdk.exceptions import HostedAppError, VersionStateError
+from codemie_sdk.exceptions import (
+    HostedAppError,
+    InvalidRequestError,
+    VersionStateError,
+)
 from codemie_sdk.services.hosted_application import HostedApplicationService
 
 _BASE = "https://api.example.com/v1/hosted-applications"
@@ -880,11 +884,11 @@ def test_list_applications_sends_the_catalog_filters_and_repeats_lists(service):
         service.list_applications(
             artifact_kind="zip",
             version_state="accepted",
-            created_by="u-1",
+            created_by="Owner Name",
             project=["a", "b"],
             category=["c1", "c2"],
-            shared=True,
-            status="active",
+            shared="project",
+            status="draft",
         )
         params = request.call_args.kwargs["params"]
         url = requests.Request("GET", _BASE, params=params).prepare().url
@@ -894,9 +898,56 @@ def test_list_applications_sends_the_catalog_filters_and_repeats_lists(service):
     assert "category=c1&category=c2" in url
     assert params["artifact_kind"] == "zip"
     assert params["version_state"] == "accepted"
-    assert params["created_by"] == "u-1"
-    assert params["shared"] is True
-    assert params["status"] == "active"
+    assert params["created_by"] == "Owner Name"
+    assert params["shared"] == "project"
+    assert params["status"] == "draft"
+
+
+def test_list_applications_types_shared_as_a_sharing_mode():
+    signature = inspect.signature(HostedApplicationService.list_applications)
+
+    assert signature.parameters["shared"].annotation == (str | None)
+    doc = HostedApplicationService.list_applications.__doc__
+    assert "private, people or project" in doc
+    assert "draft, published or unpublished" in doc
+    assert "display name" in doc
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("shared", True), ("shared", "public"), ("status", "active")],
+)
+def test_list_applications_refuses_a_value_the_catalog_does_not_know(
+    service, name, value
+):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.list_applications(**{name: value})
+
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_id", ["", ".", ".."])
+def test_a_path_id_that_would_leave_its_place_is_refused_before_sending(
+    service, bad_id
+):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.get_application(bad_id)
+        with pytest.raises(InvalidRequestError):
+            service.cancel_version(_APP_ID, bad_id, if_match=_ETAG)
+        with pytest.raises(InvalidRequestError):
+            service.download_original(bad_id)
+
+    request.assert_not_called()
+
+
+def test_a_path_id_with_dots_among_other_characters_is_kept(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_APP)
+        service.get_application("...")
+
+    assert request.call_args.kwargs["url"] == f"{_BASE}/..."
 
 
 def test_list_applications_drops_unset_filters_and_keeps_extra_ones(service):

@@ -38,7 +38,13 @@ _REQUEST = "codemie_sdk.utils.http.requests.request"
 _HOST = "https://your-codemie-host.example.com"
 _BASE = f"{_HOST}/v1/hosted-applications"
 _APP_ID = "app-1"
-_APP = {"id": _APP_ID, "name": "demo", "etag": "app-etag-3", "has_active_version": True}
+_APP = {
+    "id": _APP_ID,
+    "name": "demo",
+    "etag": "app-etag-3",
+    "user_abilities": ["read", "write"],
+    "has_active_version": True,
+}
 _APP_ACTIVE = {**_APP, "active_version_id": "ver-9"}
 
 
@@ -305,13 +311,21 @@ def test_an_unreadable_application_stays_not_found_with_the_404_as_cause(service
     assert _sent(request) == [("GET", f"/{_APP_ID}/original"), ("GET", f"/{_APP_ID}")]
 
 
-def test_an_app_read_without_etag_is_not_a_manager(service):
-    app = {"id": _APP_ID, "name": "demo"}
+def test_an_app_read_without_the_write_ability_is_not_a_manager(service):
+    app = {**_APP, "user_abilities": ["read"]}
     with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]) as request:
-        with pytest.raises(NotManagerError):
+        with pytest.raises(NotManagerError) as raised:
             service.download_original(_APP_ID)
 
+    assert raised.value.status_code == 404
     assert len(request.call_args_list) == 2
+
+
+def test_a_writer_whose_app_read_has_no_etag_is_classified_further(service):
+    app = {**_APP, "etag": None, "has_active_version": False}
+    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]):
+        with pytest.raises(NoLiveVersionError):
+            service.download_original(_APP_ID)
 
 
 def test_no_active_version_on_the_live_route_is_no_live_version(service):

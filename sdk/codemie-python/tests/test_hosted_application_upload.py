@@ -20,6 +20,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from pydantic import ValidationError
 
 import codemie_sdk
 from codemie_sdk.exceptions import (
@@ -303,6 +304,9 @@ def test_upload_version_starts_transfers_and_completes_bytes(service):
 
     assert isinstance(result, HostedApplicationVersionQueued)
     assert result.state == "queued"
+    assert result.version_id == "ver-1"
+    assert result.version_etag == "version-etag-3"
+    assert type(result) is codemie_sdk.HostedApplicationUploadResult
     start, complete = backend.sent("POST")
     assert start["json"] == {
         "filename": "index.html",
@@ -374,6 +378,26 @@ def test_upload_version_takes_a_string_path_too(service, tmp_path):
         service.upload_version(_APP_ID, str(path))
 
     assert backend.sent("POST")[0]["json"]["filename"] == "index.html"
+
+
+def test_upload_version_sends_the_callers_key_on_the_start_so_a_retry_replays_it(
+    service,
+):
+    key = "upload-key-0000000000001"
+    backend = _Backend()
+    with patch(_REQUEST, side_effect=backend):
+        service.upload_version(_APP_ID, b"x", filename="a.html", idempotency_key=key)
+
+    start, complete = backend.sent("POST")
+    assert start["headers"]["Idempotency-Key"] == key
+    assert complete["headers"]["Idempotency-Key"] != key
+
+
+def test_an_upload_handle_names_only_the_steps_after_start():
+    with pytest.raises(ValidationError):
+        HostedApplicationUploadHandle(
+            step="start", version_id="ver-1", upload_id="up-1", generation=1
+        )
 
 
 def test_bytes_without_a_filename_send_nothing(service):

@@ -163,6 +163,12 @@ class HostedApplicationVersionQueued(BaseModel):
     upload_etag: str | None = None
 
 
+class HostedApplicationUploadResult(HostedApplicationVersionQueued):
+    """Answer of ``upload_version``: complete's answer with the started version's id."""
+
+    version_id: str
+
+
 class HostedApplicationVersion(BaseModel):
     """A version of an application with its validation state."""
 
@@ -207,12 +213,13 @@ class HostedApplicationUploadHandle(BaseModel):
     """Where a partial ``upload_version`` stopped, with the latest etags.
 
     Set as ``upload_handle`` on an error raised after the version was started; use it to
-    complete, reset or cancel the version. ``step`` is the step that failed.
+    complete, reset or cancel the version. ``step`` is the step that failed; an error at
+    start carries no handle, as no version exists yet.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    step: Literal["start", "transfer", "complete"]
+    step: Literal["transfer", "complete"]
     version_id: str
     upload_id: str
     generation: int

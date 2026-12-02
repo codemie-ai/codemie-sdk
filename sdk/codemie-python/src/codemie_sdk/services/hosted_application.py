@@ -61,6 +61,7 @@ from ..models.hosted_application import (
     HostedApplicationShareLinkTarget,
     HostedApplicationUploadHandle,
     HostedApplicationUploadReceipt,
+    HostedApplicationUploadResult,
     HostedApplicationUsage,
     HostedApplicationValidationOutcome,
     HostedApplicationValidationReport,
@@ -83,6 +84,9 @@ _HASH_CHUNK = 64 * 1024
 _POLL_REQUEST_CAP = 30.0
 _ERROR_BODY_CAP = 64 * 1024
 _MAX_VALIDATION_RETRIES = 3
+# Catalog filters of the ``mine`` scope, as the backend accepts them.
+_SHARING_MODES = ("private", "people", "project")
+_PUBLICATION_STATUSES = ("draft", "published", "unpublished")
 
 # Validation failure codes the backend retries by itself, up to three times.
 RETRYABLE_VALIDATION_CODES: frozenset[str] = frozenset(
@@ -228,6 +232,11 @@ def _manages_app(app: HostedApplication) -> bool:
     return isinstance(app.etag, str) and bool(app.etag)
 
 
+def _can_write(app: HostedApplication) -> bool:
+    """True when the caller's abilities on the application include ``write``."""
+    return "write" in (app.user_abilities or [])
+
+
 class HostedApplicationService:
     """Service for hosted static applications: upload, share and open.
 
@@ -281,7 +290,21 @@ class HostedApplicationService:
 
     @staticmethod
     def _path(*parts: str) -> str:
-        return "/".join([_BASE, *(quote(str(part), safe="") for part in parts)])
+        """Path under the hosted base; every part is quoted, so an id cannot leave its place.
+
+        An empty id, ``.`` or ``..`` raises ``InvalidRequestError`` (code ``INVALID_REQUEST``):
+        quoting leaves dots as they are, and the URL would resolve such a part to another route.
+        """
+        quoted = []
+        for part in parts:
+            text = str(part)
+            if text in ("", ".", ".."):
+                raise InvalidRequestError(
+                    f'hosted application path id must not be empty, "." or "..": got {text!r}',
+                    code="INVALID_REQUEST",
+                )
+            quoted.append(quote(text, safe=""))
+        return "/".join([_BASE, *quoted])
 
     def _app_revision(self, app_id: str) -> Callable[[], str | None]:
         """Reads the application; gives its ``etag``, or ``None`` for a non-manager."""
@@ -417,7 +440,7 @@ class HostedApplicationService:
         created_by: str | None = None,
         project: list[str] | None = None,
         category: list[str] | None = None,
-        shared: bool | None = None,
+        shared: str | None = None,
         status: str | None = None,
         **filters: Any,
     ) -> HostedApplicationList:
@@ -431,13 +454,27 @@ class HostedApplicationService:
             sort: updated_desc, created_desc or name_asc
             artifact_kind: Only applications whose version has this artifact kind
             version_state: Only applications with a version in this validation state
-            created_by: Only applications created by this user id
+            created_by: Only applications whose creator has this display name
             project: Only applications of these projects; sent as repeated keys
             category: Only applications in these categories; sent as repeated keys
-            shared: Only shared (``True``) or private (``False``) applications
-            status: Only applications in this status
+            shared: mine scope only: private, people or project
+            status: mine scope only: draft, published or unpublished
             **filters: Further server filters; unset values are not sent
+
+        Raises:
+            InvalidRequestError: ``shared`` or ``status`` is not one of its values; nothing
+                is sent
         """
+        for name, value, allowed in (
+            ("shared", shared, _SHARING_MODES),
+            ("status", status, _PUBLICATION_STATUSES),
+        ):
+            if value is not None and value not in allowed:
+                raise InvalidRequestError(
+                    f"{name} must be one of {', '.join(allowed)}: got {value!r}",
+                    code="INVALID_REQUEST",
+                    details={"fields": [name]},
+                )
         params: dict[str, Any] = {
             "scope": scope,
             "q": q,
@@ -803,15 +840,18 @@ class HostedApplicationService:
         site_root_hint: str | None = None,
         entrypoint_hint: str | None = None,
         if_match: str | None = None,
-    ) -> HostedApplicationVersionQueued:
+        idempotency_key: str | None = None,
+    ) -> HostedApplicationUploadResult:
         """Start, transfer and complete a version in one call; it is then queued for validation.
 
-        Start and complete each carry a fresh Idempotency-Key; the transfer carries none. A file
-        path is read twice as a stream, once for its sha256 and once for the transfer, so the
-        file is never held in memory. Local refusals and the server's refusals at start are
-        those of ``start_version``. An error after start carries ``upload_handle`` with the step
-        reached and the latest etags, so the caller can complete, reset or cancel the version;
-        nothing is canceled automatically.
+        The start carries ``idempotency_key`` when given, so a retry after a lost start answer
+        replays that start instead of starting a second version; otherwise it gets a fresh key.
+        Complete carries a fresh key and the transfer none. A file path is read twice as a
+        stream, once for its sha256 and once for the transfer, so the file is never held in
+        memory. Local refusals and the server's refusals at start are those of
+        ``start_version``. An error after start carries ``upload_handle`` with the step reached
+        and the latest etags, so the caller can complete, reset or cancel the version; nothing
+        is canceled automatically.
 
         Args:
             app_id: Application id
@@ -822,12 +862,14 @@ class HostedApplicationService:
             site_root_hint: Folder of the site inside a ZIP
             entrypoint_hint: Entry page inside a ZIP
             if_match: ``etag`` of the application; read from the application when left out
+            idempotency_key: Key of the start, to repeat the whole upload safely
 
         Returns:
-            The queued version, as answered by ``complete_version``
+            The answer of ``complete_version`` with the ``version_id`` of the started version
 
         Raises:
-            InvalidRequestError: Bytes were given without a filename; nothing is sent
+            InvalidRequestError: Bytes were given without a filename, or the key is malformed;
+                nothing is sent
             HostedAppError: The matching subclass for a refusal; one raised after start
                 carries ``upload_handle``
         """
@@ -862,6 +904,7 @@ class HostedApplicationService:
             routing_mode=routing_mode,
             site_root_hint=site_root_hint,
             entrypoint_hint=entrypoint_hint,
+            idempotency_key=idempotency_key,
         )
         handle = HostedApplicationUploadHandle(
             step="transfer",
@@ -897,7 +940,7 @@ class HostedApplicationService:
 
         handle.step = "complete"
         try:
-            return self.complete_version(
+            queued = self.complete_version(
                 app_id,
                 started.version_id,
                 started.upload_id,
@@ -907,6 +950,9 @@ class HostedApplicationService:
             )
         except Exception as error:
             raise _with_upload_handle(error, handle)
+        return HostedApplicationUploadResult(
+            **queued.model_dump(), version_id=started.version_id
+        )
 
     def wait_for_validation(
         self,
@@ -1035,7 +1081,7 @@ class HostedApplicationService:
 
         try:
             app = self.get_application(app_id)
-            if not _manages_app(app):
+            if not _can_write(app):
                 return refuse(
                     NotManagerError,
                     "Only a manager of the application can download its original",
