@@ -69,3 +69,31 @@ def test_upsert_history_without_headers_sends_default_headers_only():
         "Content-Type": "application/json",
         "Authorization": "Bearer test-token",
     }
+
+
+def test_upsert_history_sends_item_status():
+    """A history item status reaches the request body; an unset one is left out."""
+    request = UpsertHistoryRequest(
+        history=[
+            HistoryItem(
+                role="Assistant",
+                message="failed",
+                historyIndex=0,
+                date=datetime(2026, 1, 1),
+                fileNames=[],
+                status="error",
+            ),
+            HistoryItem(
+                role="User",
+                message="hello",
+                historyIndex=0,
+                date=datetime(2026, 1, 1),
+                fileNames=[],
+            ),
+        ]
+    )
+
+    body = request.model_dump(mode="json", exclude_none=True)
+
+    assert body["history"][0]["status"] == "error"
+    assert "status" not in body["history"][1]
