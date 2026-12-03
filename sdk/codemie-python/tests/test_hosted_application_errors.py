@@ -299,6 +299,13 @@ def test_share_with_users_raises_feature_disabled(service):
 
 _EVERY_KIND_OF_CALL = {
     "thumbnail": lambda s: s.get_thumbnail(_APP_ID),
+    "conditional_thumbnail": lambda s: s.get_thumbnail(
+        _APP_ID, if_none_match='"cover:1"'
+    ),
+    "upload_cover": lambda s: s.upload_cover(
+        _APP_ID, b"png-bytes", "image/png", _APP_ETAG
+    ),
+    "remove_cover": lambda s: s.remove_cover(_APP_ID, _APP_ETAG),
     "capabilities": lambda s: s.capabilities(),
     "deletion_status": lambda s: s.deletion_status(_APP_ID),
     "launch": lambda s: s.launch(_APP_ID),
@@ -543,6 +550,76 @@ def test_the_artifact_put_sends_octet_stream_and_no_key(marked):
     assert headers["X-CodeMie-Client"] == _MARKER
 
 
+_COVER_WRITES = {
+    "upload_cover": lambda s, **kw: s.upload_cover(
+        _APP_ID, b"png-bytes", "image/png", _APP_ETAG, **kw
+    ),
+    "remove_cover": lambda s, **kw: s.remove_cover(_APP_ID, _APP_ETAG, **kw),
+}
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error_class"),
+    [
+        (412, "REVISION_CONFLICT", RevisionConflictError),
+        (415, "UNSUPPORTED_MEDIA_TYPE", RequestRejectedError),
+    ],
+)
+def test_a_refused_cover_upload_is_typed_and_exposes_the_key_and_if_match(
+    service, status, code, error_class
+):
+    with patch(_REQUEST, return_value=_failure(status, code)) as request:
+        with pytest.raises(error_class) as caught:
+            service.upload_cover(
+                _APP_ID, b"png-bytes", "image/png", _APP_ETAG, idempotency_key=_KEY
+            )
+
+    sent = request.call_args.kwargs["headers"]
+    assert request.call_count == 1
+    assert sent["Content-Type"] == "image/png"
+    assert caught.value.status_code == status
+    assert caught.value.code == code
+    assert caught.value.idempotency_key == _KEY == sent["Idempotency-Key"]
+    assert caught.value.if_match == _APP_ETAG == sent["If-Match"]
+
+
+def test_a_refused_cover_removal_exposes_the_generated_key_and_if_match(service):
+    with patch(_REQUEST, return_value=_failure(412, "REVISION_CONFLICT")) as request:
+        with pytest.raises(RevisionConflictError) as caught:
+            service.remove_cover(_APP_ID, _APP_ETAG)
+
+    sent = request.call_args.kwargs["headers"]
+    assert request.call_count == 1
+    assert request.call_args.kwargs["method"] == "DELETE"
+    assert UUID(sent["Idempotency-Key"]).version == 4
+    assert caught.value.idempotency_key == sent["Idempotency-Key"]
+    assert caught.value.if_match == _APP_ETAG == sent["If-Match"]
+
+
+@pytest.mark.parametrize("name", sorted(_COVER_WRITES))
+def test_a_cover_write_with_a_malformed_key_sends_nothing(service, name):
+    with patch(_REQUEST) as request:
+        with pytest.raises(InvalidRequestError) as caught:
+            _COVER_WRITES[name](service, idempotency_key="short")
+
+    assert request.call_count == 0
+    assert caught.value.code == "INVALID_IDEMPOTENCY_KEY"
+    assert caught.value.response is None
+
+
+def test_a_busy_conditional_thumbnail_read_is_typed_and_sent_if_none_match(service):
+    busy = _failure(503, "STORAGE_UNAVAILABLE", headers={"Retry-After": "7"})
+    with patch(_REQUEST, return_value=busy) as request:
+        with pytest.raises(ServiceBusyError) as caught:
+            service.get_thumbnail(_APP_ID, if_none_match='"cover:1"')
+
+    headers = request.call_args.kwargs["headers"]
+    assert headers["If-None-Match"] == '"cover:1"'
+    assert caught.value.retry_after == 7
+    assert caught.value.idempotency_key is None
+    assert caught.value.if_match is None
+
+
 def test_request_passes_stream_and_timeout_through(service):
     with patch(_REQUEST, return_value=_answer(None, 204)) as request:
         service._api.request(
@@ -570,6 +647,8 @@ def test_the_marker_is_sent_exactly_once_on_every_write(marked):
             _answer({"app_id": _APP_ID}),
             _answer(_LAUNCH),
             _answer(_APP),
+            _answer(_APP),
+            _answer(_APP),
         ]
         marked.create_application("demo", "demo app", "demo-project")
         marked.update_application(_APP_ID, _APP_ETAG, name="renamed")
@@ -579,13 +658,18 @@ def test_the_marker_is_sent_exactly_once_on_every_write(marked):
         marked.open_share_link("share-token")
         marked.launch(_APP_ID)
         marked.suspend_application(_APP_ID, "policy")
+        marked.upload_cover(_APP_ID, b"png-bytes", "image/png", _APP_ETAG)
+        marked.remove_cover(_APP_ID, _APP_ETAG)
 
-    assert request.call_count == 8
-    for call in request.call_args_list:
+    # The cover upload sends its raw image under its own type; every other write is JSON.
+    content_types = ["application/json"] * 8 + ["image/png", "application/json"]
+    assert request.call_count == len(content_types)
+    for call, content_type in zip(request.call_args_list, content_types, strict=True):
         headers = call.kwargs["headers"]
         assert _named(headers, "X-CodeMie-Client") == ["X-CodeMie-Client"]
         assert headers["X-CodeMie-Client"] == _MARKER
-        assert headers["Content-Type"] == "application/json"
+        assert _named(headers, "Content-Type") == ["Content-Type"]
+        assert headers["Content-Type"] == content_type
         assert headers["Idempotency-Key"]
 
 
@@ -596,17 +680,23 @@ def test_reads_carry_no_marker_and_no_key(marked):
             _answer(capabilities),
             _answer(_APP),
             _answer(None, 204),
+            _answer(None, 304),
             _answer({"items": [], "next_cursor": None}),
             _answer(_VERSION),
         ]
         marked.capabilities()
         marked.get_application(_APP_ID)
         thumbnail = marked.get_thumbnail(_APP_ID)
+        unchanged = marked.get_thumbnail(_APP_ID, if_none_match='"cover:1"')
         marked.list_applications()
         marked.get_version(_APP_ID, _VERSION_ID)
 
     assert isinstance(thumbnail, requests.Response)
     assert thumbnail.status_code == 204
+    assert unchanged.status_code == 304
+    plain, conditional = request.call_args_list[2:4]
+    assert _named(plain.kwargs["headers"], "If-None-Match") == []
+    assert conditional.kwargs["headers"]["If-None-Match"] == '"cover:1"'
     for call in request.call_args_list:
         headers = call.kwargs["headers"]
         assert call.kwargs["method"] == "GET"
