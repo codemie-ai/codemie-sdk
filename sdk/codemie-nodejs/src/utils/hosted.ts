@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { InvalidRequestError } from "../exceptions/hosted";
-import type { HostedApplication } from "../models/hosted_application";
+import type { HostedApplication, HostedWriteOptions } from "../models/hosted_application";
 import { clientMarkerSchema, idempotencyKeySchema } from "../schemas/hosted_application";
 
 export const HOSTED_BASE = "/v1/hosted-applications";
@@ -100,11 +100,21 @@ export function validateClientMarker(marker?: string): string | undefined {
   return marker;
 }
 
-/** Drops the keys whose value is `undefined`, so the backend only sees the fields given. */
-export function definedOnly<T extends object>(value: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => entry !== undefined),
-  ) as Partial<T>;
+/**
+ * Refuses a caller's Idempotency-Key without an If-Match on a change that reads the revision.
+ *
+ * The platform ties a key to the If-Match it came with: a repeat that reads the revision again sends a newer
+ * one and is refused as `IDEMPOTENCY_CONFLICT`, so such a key would not make a retry safe. Raises
+ * `InvalidRequestError` (code `INVALID_REQUEST`) before anything is sent.
+ */
+export function requireIfMatchWithKey(options: HostedWriteOptions | undefined): void {
+  if (options?.idempotency_key !== undefined && options.if_match === undefined) {
+    throw new InvalidRequestError(
+      "idempotency_key needs if_match: the platform ties a key to its If-Match, so a repeat that " +
+        "reads the revision again would be refused as a different change",
+      { code: "INVALID_REQUEST" },
+    );
+  }
 }
 
 /** Value of one `name=value` parameter of a Content-Disposition header, unquoted; `undefined` when absent. */

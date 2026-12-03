@@ -5,6 +5,7 @@ import { basename, extname } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import { ApiError } from "../exceptions/exceptions";
 import {
+  type AnyHostedError,
   HostedAppError,
   HostedAppNotFoundError,
   InvalidRequestError,
@@ -61,14 +62,15 @@ import {
   RETRYABLE_VALIDATION_CODES,
   UPLOAD_GENERATION_HEADER,
   canWriteApp,
-  definedOnly,
   hostedPath,
   managesApp,
   parseContentDisposition,
   parseHostedInput,
+  requireIfMatchWithKey,
   resolveIdempotencyKey,
   validateClientMarker,
 } from "../utils/hosted";
+import { omitUndefined } from "../utils/helpers";
 import { ApiRequestHandler } from "../utils/http";
 
 /** Options of the hosted service that the shared transport does not carry. */
@@ -151,8 +153,10 @@ const sleep = (ms: number): Promise<void> =>
  *
  * Every write carries an Idempotency-Key: pass `idempotency_key` to repeat a request safely, or a fresh
  * key is generated per call. Changes to an existing application or version carry its `etag` as If-Match:
- * pass `if_match`, or the service reads the current one first. A failed write exposes the key and the
- * If-Match it sent, so it can be retried with the same values.
+ * pass `if_match`, or the service reads the current one first, which gives no lost-update protection. The
+ * platform ties a key to the If-Match it came with, so on those changes `idempotency_key` needs `if_match`
+ * (otherwise `InvalidRequestError`, nothing sent). A failed write exposes the key and the If-Match it sent,
+ * so it can be retried with the same values.
  */
 export class HostedApplicationService {
   private api: ApiRequestHandler;
@@ -178,7 +182,7 @@ export class HostedApplicationService {
     const filters = parseHostedInput(hostedApplicationListParamsSchema, params, "list parameters");
     return this.send("get", {
       path: HOSTED_BASE,
-      params: definedOnly(filters),
+      params: omitUndefined(filters),
       // `project` and `category` repeat as `project=a&project=b`.
       config: { paramsSerializer: { indexes: null } },
     });
@@ -196,7 +200,7 @@ export class HostedApplicationService {
     const body = parseHostedInput(hostedApplicationCreateRequestSchema, request, "application");
     return this.send(
       "post",
-      { path: HOSTED_BASE, data: definedOnly(body) },
+      { path: HOSTED_BASE, data: omitUndefined(body) },
       { kind: "json", options: { idempotency_key: options.idempotency_key } },
     );
   }
@@ -210,7 +214,7 @@ export class HostedApplicationService {
     const body = parseHostedInput(hostedApplicationUpdateRequestSchema, changes, "application changes");
     return this.send(
       "patch",
-      { path: hostedPath(appId), data: definedOnly(body) },
+      { path: hostedPath(appId), data: omitUndefined(body) },
       { kind: "json", options, revision: this.appRevision(appId) },
     );
   }
@@ -248,57 +252,63 @@ export class HostedApplicationService {
     request: HostedApplicationVersionStartRequest,
     options: HostedWriteOptions = {},
   ): Promise<HostedApplicationVersionStart> {
-    // The key and the body are checked first, so malformed ones send nothing, not even the capabilities read.
-    const idempotencyKey = resolveIdempotencyKey(options.idempotency_key);
+    // The key, its If-Match and the body are checked first, so malformed ones send nothing, not even the
+    // capabilities read.
+    resolveIdempotencyKey(options.idempotency_key);
+    requireIfMatchWithKey(options);
     const body = parseHostedInput(hostedApplicationVersionStartRequestSchema, request, "version start");
     await this.checkUploadAllowed(body);
     return this.send(
       "post",
-      { path: hostedPath(appId, "versions"), data: definedOnly(body) },
-      {
-        kind: "json",
-        options: { ...options, idempotency_key: idempotencyKey },
-        revision: this.appRevision(appId),
-      },
+      { path: hostedPath(appId, "versions"), data: omitUndefined(body) },
+      { kind: "json", options, revision: this.appRevision(appId) },
     );
   }
 
   /**
    * Start, transfer and complete a version in one call; the version is then queued for validation.
    *
-   * The start carries `options.idempotency_key` when given, so a retry after a lost start answer replays
-   * that start instead of starting a second version; otherwise it gets a fresh key. Complete carries a
-   * fresh key and the transfer none. A file path is read twice as a stream, once for its sha256 and once
-   * for the transfer. Local refusals and the server's refusals at start are those of `startVersion`. An
-   * error after start carries `uploadHandle` with the step reached and the latest ETags so the caller can
-   * retry, reset or cancel; nothing is canceled automatically. The answer is complete's, with the
-   * `version_id` of the started version.
+   * The start carries `options.idempotency_key` when given (with `options.if_match`, which it needs), so a
+   * retry after a lost start answer replays that start instead of starting a second version; otherwise it
+   * gets a fresh key. Complete carries a fresh key and the transfer none. A file path is read twice as a
+   * stream, once for its sha256 and once for the transfer. Local refusals and the server's refusals at
+   * start are those of `startVersion`. The answer is complete's, with the `version_id` of the started
+   * version.
+   *
+   * An error after start carries `uploadHandle`: the step reached, the version's latest etags and
+   * generation (re-read when the step fails, best effort) and the sha256, so the caller can reset, complete
+   * or cancel the version; nothing is canceled automatically. Repeating the whole upload with the same key
+   * does not continue it: the replayed start answers with the start's etags, which the transfer has moved.
    */
   async uploadVersion(
     appId: string,
     request: HostedApplicationUploadRequest,
     options: HostedWriteOptions = {},
   ): Promise<HostedApplicationUploadResult> {
+    requireIfMatchWithKey(options);
     const { source } = request;
     let filename: string;
+    if (typeof source === "string") {
+      filename = request.filename ?? basename(source);
+    } else if (request.filename) {
+      filename = request.filename;
+    } else {
+      throw new InvalidRequestError("filename is required when the source is a Buffer", {
+        code: "INVALID_REQUEST",
+      });
+    }
+    // Checked before the file is read, and sent as the version's artifact kind.
+    const kind = artifactKindOf(filename);
     let byteSize: number;
     let sha256: string;
     let openBody: () => Buffer | Readable;
     if (typeof source === "string") {
-      filename = request.filename ?? basename(source);
-      artifactKindOf(filename);
       byteSize = (await stat(source)).size;
       const hash = createHash("sha256");
       for await (const chunk of createReadStream(source)) hash.update(chunk as Buffer);
       sha256 = hash.digest("hex");
       openBody = () => createReadStream(source);
     } else {
-      if (!request.filename) {
-        throw new InvalidRequestError("filename is required when the source is a Buffer", {
-          code: "INVALID_REQUEST",
-        });
-      }
-      filename = request.filename;
       byteSize = source.length;
       sha256 = createHash("sha256").update(source).digest("hex");
       openBody = () => source;
@@ -308,7 +318,7 @@ export class HostedApplicationService {
       appId,
       {
         filename,
-        artifact_kind: artifactKindOf(filename),
+        artifact_kind: kind,
         byte_size: byteSize,
         sha256,
         routing_mode: request.routing_mode ?? "static",
@@ -324,6 +334,7 @@ export class HostedApplicationService {
       generation: started.generation,
       version_etag: started.version_etag,
       upload_etag: started.upload_etag,
+      sha256,
     };
 
     try {
@@ -334,6 +345,7 @@ export class HostedApplicationService {
       handle.version_etag = receipt.version_etag || handle.version_etag;
       handle.upload_etag = receipt.upload_etag || handle.upload_etag;
     } catch (err) {
+      await this.refreshUploadHandle(appId, handle);
       throw withUploadHandle(err, handle);
     }
 
@@ -347,18 +359,41 @@ export class HostedApplicationService {
         { if_match: handle.version_etag },
       );
     } catch (err) {
+      await this.refreshUploadHandle(appId, handle);
       throw withUploadHandle(err, handle);
     }
     return { ...queued, version_id: started.version_id };
   }
 
   /**
+   * Best effort: put the version's current etags and generation into `handle`. The platform moves them when
+   * it accepts a transfer, before the bytes arrive, so the ones from the start no longer match after a
+   * failed transfer. A failed read leaves the handle as it was.
+   */
+  private async refreshUploadHandle(
+    appId: string,
+    handle: HostedApplicationUploadHandle,
+  ): Promise<void> {
+    try {
+      const version = await this.readVersion(appId, handle.version_id, { timeout: POLL_REQUEST_CAP_MS });
+      if (version.etag) handle.version_etag = version.etag;
+      if (version.upload?.etag) handle.upload_etag = version.upload.etag;
+      if (version.upload?.generation !== undefined) handle.generation = version.upload.generation;
+    } catch {
+      // The caller can read the version itself.
+    }
+  }
+
+  /**
    * Poll a version until validation settles; `timeout` and `interval` are in seconds.
    *
    * Polling continues while the version is queued or validating, or failed with a retryable code and fewer
-   * than 3 retries. A busy service (429/503) on a poll waits `max(interval, retry-after)` and goes on; a
-   * missing version and every other error propagate. The report is attached for `awaiting_configuration`,
-   * `failed` and `rejected`. Past the timeout it raises `ValidationTimeoutError`.
+   * than 3 retries. The report is read for `awaiting_configuration`, `failed` and `rejected`. Each read waits
+   * at most 30 seconds and never past the deadline. Until the deadline, a read that fails in passing is
+   * repeated after `interval`: a busy service (429/503, after `max(interval, retry-after)`), a gateway error
+   * (502/504), or no answer at all (a dropped connection or a timeout). A missing version and every other
+   * error propagate. Past the deadline it raises `ValidationTimeoutError`, with the last such failure as its
+   * `cause`.
    */
   async waitForValidation(
     appId: string,
@@ -368,33 +403,38 @@ export class HostedApplicationService {
     const { timeout = 1200, interval = 5 } = options;
     const deadline = Date.now() + timeout * 1000;
     const pause = (ms: number) => sleep(Math.max(0, Math.min(ms, deadline - Date.now())));
-    const timeoutError = () =>
-      new ValidationTimeoutError(
-        `Validation of version ${versionId} did not settle in ${timeout}s`,
-      );
+    let lastFailure: unknown;
 
     for (;;) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw timeoutError();
-      let version: HostedApplicationVersion;
+      if (remaining <= 0) {
+        throw new ValidationTimeoutError(
+          `Validation of version ${versionId} did not settle in ${timeout}s`,
+          lastFailure === undefined ? {} : { cause: lastFailure },
+        );
+      }
+      const cap = { timeout: Math.min(remaining, POLL_REQUEST_CAP_MS) };
       try {
-        version = await this.readVersion(appId, versionId, {
-          timeout: Math.min(remaining, POLL_REQUEST_CAP_MS),
-        });
+        const version = await this.readVersion(appId, versionId, cap);
+        if (stillValidating(version)) {
+          await pause(interval * 1000);
+          continue;
+        }
+        const state = version.validation_state;
+        if (state === "awaiting_configuration" || state === "failed" || state === "rejected") {
+          const report = await this.send<HostedApplicationValidationReport>("get", {
+            path: hostedPath(appId, "versions", versionId, "validation"),
+            config: cap,
+          });
+          return { version, report };
+        }
+        return { version };
       } catch (err) {
-        if (!(err instanceof ServiceBusyError)) throw err;
-        await pause(Math.max(interval, err.retryAfter ?? 0) * 1000);
-        continue;
+        if (!isPassingReadFailure(err)) throw err;
+        lastFailure = err;
+        const wait = err instanceof ServiceBusyError ? Math.max(interval, err.retryAfter ?? 0) : interval;
+        await pause(wait * 1000);
       }
-      if (stillValidating(version)) {
-        await pause(interval * 1000);
-        continue;
-      }
-      const state = version.validation_state;
-      if (state === "awaiting_configuration" || state === "failed" || state === "rejected") {
-        return { version, report: await this.getVersionValidation(appId, versionId) };
-      }
-      return { version };
     }
   }
 
@@ -565,7 +605,7 @@ export class HostedApplicationService {
     params: HostedApplicationVersionListParams = {},
   ): Promise<HostedApplicationVersionList> {
     const page = parseHostedInput(hostedApplicationVersionListParamsSchema, params, "version list parameters");
-    return this.send("get", { path: hostedPath(appId, "versions"), params: definedOnly(page) });
+    return this.send("get", { path: hostedPath(appId, "versions"), params: omitUndefined(page) });
   }
 
   /** The validation report of a version. */
@@ -576,7 +616,7 @@ export class HostedApplicationService {
   ): Promise<HostedApplicationValidationReport> {
     return this.send("get", {
       path: hostedPath(appId, "versions", versionId, "validation"),
-      params: definedOnly(params),
+      params: omitUndefined({ ...params }),
     });
   }
 
@@ -645,7 +685,8 @@ export class HostedApplicationService {
   /**
    * Restart the upload of a version; send the artifact again with the returned target.
    *
-   * When `generation` or `if_match` is missing, the version is read once and its `upload` supplies them.
+   * When `generation` or `if_match` is missing, the version is read once and its `upload` supplies them;
+   * `idempotency_key` needs `if_match`, as for every change that reads the revision.
    */
   async resetUpload(
     appId: string,
@@ -653,8 +694,9 @@ export class HostedApplicationService {
     request: HostedApplicationUploadResetRequest = {},
     options: HostedWriteOptions = {},
   ): Promise<HostedApplicationVersionStart> {
-    // The key is checked before the read, so a malformed one sends nothing.
+    // The key and its If-Match are checked before the read, so a malformed key sends nothing.
     const key = resolveIdempotencyKey(options.idempotency_key);
+    requireIfMatchWithKey(options);
     let generation = request.generation;
     let ifMatch = options.if_match;
     if (generation === undefined || ifMatch === undefined) {
@@ -682,6 +724,11 @@ export class HostedApplicationService {
     };
   }
 
+  /**
+   * The version's `etag`. Versions are shown to managers only (anyone else gets a 404), and every version
+   * answer carries an `etag`, in every state; so the missing one that `send()` reports as `NotManagerError`
+   * would come only from an answer that breaks that contract.
+   */
   private versionRevision(
     appId: string,
     versionId: string,
@@ -715,6 +762,7 @@ export class HostedApplicationService {
       headers[UPLOAD_GENERATION_HEADER] = String(guard.generation);
     } else {
       idempotencyKey = resolveIdempotencyKey(guard.options?.idempotency_key);
+      if (guard.revision) requireIfMatchWithKey(guard.options);
       ifMatch = guard.options?.if_match;
       if (ifMatch === undefined && guard.revision) {
         ifMatch = (await guard.revision()) ?? undefined;
@@ -788,13 +836,22 @@ function stillValidating(version: HostedApplicationVersion): boolean {
   );
 }
 
+/**
+ * True for a read worth repeating while a wait lasts: a busy service (429/503), a gateway error (502/504),
+ * or no answer at all. The transport reports a dropped connection or a timeout as 500 without headers, so
+ * a real 500 answer is not repeated.
+ */
+function isPassingReadFailure(err: unknown): boolean {
+  if (err instanceof ServiceBusyError) return true;
+  if (!(err instanceof ApiError)) return false;
+  if (err.statusCode === 502 || err.statusCode === 504) return true;
+  return err.statusCode === 500 && err.headers === undefined;
+}
+
 /** Attach the position of a partial upload to the error and return it; foreign errors are wrapped. */
-function withUploadHandle(
-  err: unknown,
-  handle: HostedApplicationUploadHandle,
-): HostedAppError | HostedAppNotFoundError {
+function withUploadHandle(err: unknown, handle: HostedApplicationUploadHandle): AnyHostedError {
   const position = { ...handle };
-  if (err instanceof HostedAppError || err instanceof HostedAppNotFoundError) {
+  if (err instanceof HostedAppError) {
     err.uploadHandle = position;
     return err;
   }

@@ -21,12 +21,12 @@ import {
   VersionStateError,
   toHostedError,
 } from "../../../src/exceptions/hosted";
-import { clientMarkerSchema, idempotencyKeySchema } from "../../../src/schemas/hosted_application";
-
-function envelope(code: string, status: number, extra: Record<string, unknown> = {}): ApiError {
-  const response = { error: { message: `msg ${code}`, details: { code, ...extra } } };
-  return new ApiError("raw", status, response);
-}
+import {
+  clientMarkerSchema,
+  hostedApplicationListParamsSchema,
+  idempotencyKeySchema,
+} from "../../../src/schemas/hosted_application";
+import { hostedFailure } from "../hosted_fixtures";
 
 describe("toHostedError", () => {
   const table: Array<[string, number, new (...a: never[]) => HostedAppError]> = [
@@ -50,16 +50,16 @@ describe("toHostedError", () => {
   ];
 
   it.each(table)("maps %s to its class", (code, status, cls) => {
-    const err = toHostedError(envelope(code, status));
+    const err = toHostedError(hostedFailure(code, status));
     expect(err).toBeInstanceOf(cls);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.code).toBe(code);
-    expect(err.message).toBe(`msg ${code}`);
+    expect(err.message).toBe(`backend says ${code}`);
     expect(err.statusCode).toBe(status);
   });
 
   it("exposes fields on INVALID_REQUEST", () => {
-    const err = toHostedError(envelope("INVALID_REQUEST", 422, { fields: [{ name: "x" }] }));
+    const err = toHostedError(hostedFailure("INVALID_REQUEST", 422, { details: { fields: [{ name: "x" }] } }));
     expect(err).toBeInstanceOf(InvalidRequestError);
     expect((err as InvalidRequestError).fields).toEqual([{ name: "x" }]);
   });
@@ -72,7 +72,7 @@ describe("toHostedError", () => {
   });
 
   it("keeps per-creator limit codes as a plain HostedAppError", () => {
-    const err = toHostedError(envelope("UPLOAD_CONCURRENCY_LIMIT", 409));
+    const err = toHostedError(hostedFailure("UPLOAD_CONCURRENCY_LIMIT", 409));
     expect(err.constructor).toBe(HostedAppError);
     expect(err.code).toBe("UPLOAD_CONCURRENCY_LIMIT");
   });
@@ -84,7 +84,7 @@ describe("toHostedError", () => {
   });
 
   it("copies the context onto the error", () => {
-    const err = toHostedError(envelope("REVISION_CONFLICT", 412), {
+    const err = toHostedError(hostedFailure("REVISION_CONFLICT", 412), {
       idempotencyKey: "k".repeat(16),
       ifMatch: '"abc"',
     });
@@ -114,5 +114,39 @@ describe("hosted schemas", () => {
     expect(clientMarkerSchema.safeParse("sdk/1.0").success).toBe(true);
     expect(clientMarkerSchema.safeParse("").success).toBe(false);
     expect(clientMarkerSchema.safeParse("a\r\nb").success).toBe(false);
+  });
+});
+
+describe("instanceof HostedAppError", () => {
+  it("catches the not-found kinds, which keep their NotFoundError ancestry", () => {
+    for (const err of [
+      new HostedAppNotFoundError("gone"),
+      new NotManagerError("not a manager"),
+      new VersionNotDownloadableError("no artifact"),
+      new NoLiveVersionError("no live version"),
+      toHostedError(hostedFailure("NOT_FOUND", 404)),
+    ]) {
+      expect(err).toBeInstanceOf(HostedAppError);
+      expect(err).toBeInstanceOf(NotFoundError);
+      expect(err).toBeInstanceOf(ApiError);
+    }
+  });
+
+  it("leaves the subclass checks as they were", () => {
+    expect(new NotManagerError("x")).not.toBeInstanceOf(RevisionConflictError);
+    expect(new RevisionConflictError("x")).not.toBeInstanceOf(HostedAppNotFoundError);
+    expect(new HostedAppError("x")).not.toBeInstanceOf(RevisionConflictError);
+    expect(new RevisionConflictError("x")).toBeInstanceOf(HostedAppError);
+    expect(new NotFoundError("Resource", "/x")).not.toBeInstanceOf(HostedAppError);
+    expect(new Error("x")).not.toBeInstanceOf(HostedAppError);
+  });
+});
+
+describe("hosted input schemas", () => {
+  it("refuse a key they do not know instead of dropping it", () => {
+    const result = hostedApplicationListParamsSchema.safeParse({ statuss: "draft" });
+
+    expect(result.success).toBe(false);
+    expect(hostedApplicationListParamsSchema.safeParse({ status: "draft" }).success).toBe(true);
   });
 });

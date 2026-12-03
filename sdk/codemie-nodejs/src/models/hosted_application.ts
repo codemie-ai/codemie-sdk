@@ -149,9 +149,15 @@ export interface HostedApplicationValidationReport {
 
 /** Options of a hosted write. */
 export interface HostedWriteOptions {
-  /** Revision (the body `etag`) the change is based on. */
+  /**
+   * Revision (the body `etag`) the change is based on. Read from the platform when left out, which gives
+   * no lost-update protection.
+   */
   if_match?: string;
-  /** Caller-chosen Idempotency-Key; generated when absent. */
+  /**
+   * Caller-chosen Idempotency-Key, to repeat a change safely; generated when absent. The platform ties a
+   * key to the If-Match it came with, so a change that reads the revision needs `if_match` with it.
+   */
   idempotency_key?: string;
 }
 
@@ -160,7 +166,12 @@ export interface HostedApplicationUploadResult extends HostedApplicationVersionQ
   version_id: string;
 }
 
-/** Where a multi-step upload stopped after start, so the caller can continue it. */
+/**
+ * Where a multi-step upload stopped after start, so the caller can reset, complete or cancel it.
+ *
+ * The etags and generation are re-read from the version when the step fails (best effort), as the platform
+ * moves them when it accepts the transfer, before the bytes arrive.
+ */
 export interface HostedApplicationUploadHandle {
   /** The step that failed; an error at start carries no handle, as no version exists yet. */
   step: "transfer" | "complete";
@@ -169,6 +180,8 @@ export interface HostedApplicationUploadHandle {
   generation: number;
   version_etag: string;
   upload_etag: string;
+  /** Digest of the artifact, which `completeVersion` needs. */
+  sha256: string;
 }
 
 /** Outcome of waiting for validation. */

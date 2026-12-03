@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { Readable } from "node:stream";
-import { ApiError, NotFoundError } from "../../../src/exceptions/exceptions";
+import { NotFoundError } from "../../../src/exceptions/exceptions";
 import {
   HostedAppError,
   HostedAppNotFoundError,
@@ -10,11 +10,13 @@ import {
 } from "../../../src/exceptions/hosted";
 import type {
   HostedApplication,
+  HostedApplicationListParams,
   HostedApplicationVersion,
 } from "../../../src/models/hosted_application";
 import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { managesApp } from "../../../src/utils/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
+import { hostedFailure, hostedNotFound } from "../hosted_fixtures";
 
 jest.mock("../../../src/utils/http", () => ({
   ApiRequestHandler: jest.fn(),
@@ -64,19 +66,6 @@ const version: HostedApplicationVersion = {
   etag: "version-etag-5",
   upload: { etag: "upload-etag-7", generation: 2 },
 };
-
-function hostedFailure(code: string, status: number): ApiError {
-  return new ApiError(`raw ${code}`, status, {
-    error: { message: `backend says ${code}`, details: { code } },
-  });
-}
-
-function notFound(): NotFoundError {
-  return new NotFoundError("Resource", `${BASE}/app-1`, {
-    message: "Application not found",
-    response: { error: { message: "Application not found", details: { code: "NOT_FOUND" } } },
-  });
-}
 
 type Verb = "get" | "post" | "put" | "patch" | "delete";
 
@@ -482,7 +471,7 @@ describe("HostedApplicationService", () => {
     });
 
     it("maps a 404 on the self-read to HostedAppNotFoundError and sends no write", async () => {
-      api.get.mockRejectedValueOnce(notFound() as never);
+      api.get.mockRejectedValueOnce(hostedNotFound(`${BASE}/app-1`, "Application not found") as never);
 
       const error = await service.deleteApplication("app-1").catch((e: unknown) => e);
 
@@ -568,6 +557,16 @@ describe("HostedApplicationService", () => {
         { project: ["a", "b"], category: ["c"] },
         { paramsSerializer: { indexes: null } },
       );
+    });
+
+    it("listApplications refuses a filter it does not know and sends nothing", async () => {
+      const filters = { statuss: "draft" } as unknown as HostedApplicationListParams;
+
+      const error = await service.listApplications(filters).catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(InvalidRequestError);
+      expect((error as InvalidRequestError).message).toMatch(/statuss/);
+      expect(api.get).not.toHaveBeenCalled();
     });
 
     it("listApplications sends only the filters given, as snake_case keys", async () => {

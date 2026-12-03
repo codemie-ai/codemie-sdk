@@ -50,13 +50,28 @@ function applyHostedFields(target: HostedFields & { cause?: unknown }, options: 
   }
 }
 
-/** Base error of the hosted-application operations. */
+/**
+ * Base error of the hosted-application operations.
+ *
+ * `instanceof HostedAppError` matches every hosted error, the not-found kinds included: those extend
+ * `NotFoundError` (see `HostedAppNotFoundError`), so a handler for either base catches them.
+ */
 export class HostedAppError extends ApiError implements HostedFields {
   code?: string;
   details?: AnyJson;
   idempotencyKey?: string;
   ifMatch?: string;
   uploadHandle?: HostedApplicationUploadHandle;
+
+  /** Widens only `instanceof HostedAppError` itself; its subclasses keep the plain prototype check. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    // `this` is the class on the right of `instanceof`; the class name here would make every subclass check
+    // test HostedAppError's prototype instead of its own.
+    // biome-ignore lint/complexity/noThisInStatic: see above
+    if (this === HostedAppError && value instanceof HostedAppNotFoundError) return true;
+    // biome-ignore lint/complexity/noThisInStatic: see above
+    return Function.prototype[Symbol.hasInstance].call(this, value);
+  }
 
   constructor(message: string, options: HostedErrorOptions = {}) {
     super(
@@ -73,7 +88,11 @@ export class HostedAppError extends ApiError implements HostedFields {
   }
 }
 
-/** The application (or a part of it) does not exist or is not visible to the caller. */
+/**
+ * The application (or a part of it) does not exist or is not visible to the caller.
+ *
+ * Extends `NotFoundError`, and `instanceof HostedAppError` matches it too.
+ */
 export class HostedAppNotFoundError extends NotFoundError implements HostedFields {
   code?: string;
   details?: AnyJson;
@@ -220,7 +239,10 @@ export class NoLiveVersionError extends HostedAppNotFoundError {
   }
 }
 
-type HostedErrorFactory = (message: string, options: HostedErrorOptions) => HostedAppError;
+/** Any hosted error: `HostedAppError` or a not-found kind, which extends `NotFoundError` instead. */
+export type AnyHostedError = HostedAppError | HostedAppNotFoundError;
+
+type HostedErrorFactory = (message: string, options: HostedErrorOptions) => AnyHostedError;
 
 const CODE_TABLE: Record<string, HostedErrorFactory> = {
   REVISION_CONFLICT: (m, o) => new RevisionConflictError(m, o),
@@ -248,7 +270,7 @@ function isRecord(value: unknown): value is AnyJson {
  *
  * Order: the backend code, then the status (404 to not-found, 429/503 to busy), then `HostedAppError`.
  */
-export function toHostedError(err: ApiError, ctx: HostedErrorContext = {}): HostedAppError {
+export function toHostedError(err: ApiError, ctx: HostedErrorContext = {}): AnyHostedError {
   const envelope = isRecord(err.response?.error) ? err.response?.error : undefined;
   const details = isRecord(envelope?.details) ? envelope.details : undefined;
   const code = typeof details?.code === "string" ? details.code : undefined;

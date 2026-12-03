@@ -3,13 +3,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ApiError, NotFoundError } from "../../../src/exceptions/exceptions";
 import {
   AccountNotSupportedError,
   AuthenticationRequiredError,
   FeatureDisabledError,
   HostedAppError,
   HostedAppNotFoundError,
+  IdempotencyConflictError,
   InvalidRequestError,
   ServiceBusyError,
   UnsupportedArtifactError,
@@ -23,6 +23,7 @@ import type {
 import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { RETRYABLE_VALIDATION_CODES } from "../../../src/utils/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
+import { hostedFailure, hostedNotFound, noAnswer } from "../hosted_fixtures";
 
 jest.mock("../../../src/utils/http", () => ({
   ApiRequestHandler: jest.fn(),
@@ -74,18 +75,6 @@ const receipt = {
   version_etag: "version-etag-2",
 };
 const queued = { job_id: "job-1", state: "queued", version_etag: "version-etag-3" };
-
-function failure(code: string, status: number, headers?: Record<string, string>): ApiError {
-  return new ApiError(
-    `raw ${code}`,
-    status,
-    { error: { message: `backend says ${code}`, details: { code } } },
-    undefined,
-    undefined,
-    headers,
-    headers?.["retry-after"] ? Number(headers["retry-after"]) : undefined,
-  );
-}
 
 function versionOf(
   state: string,
@@ -223,7 +212,7 @@ describe("HostedApplicationService uploads and waits", () => {
       "with create:false skips the local check and maps the start's %s",
       async (code, status, kind) => {
         api.get.mockResolvedValueOnce(UNAVAILABLE as never).mockResolvedValueOnce(app as never);
-        api.post.mockRejectedValueOnce(failure(code, status));
+        api.post.mockRejectedValueOnce(hostedFailure(code, status));
 
         await expect(service.startVersion("app-1", zip(900 * MIB))).rejects.toBeInstanceOf(kind);
 
@@ -320,18 +309,34 @@ describe("HostedApplicationService uploads and waits", () => {
       body.resume();
     });
 
-    it("sends the caller's idempotency key on the start, so a retry replays it", async () => {
+    it("sends the caller's idempotency key and if_match on the start, so a retry replays it", async () => {
       const key = "upload-key-0000000000001";
-      const options: HostedWriteOptions = { idempotency_key: key };
-      api.get.mockResolvedValueOnce(AVAILABLE as never).mockResolvedValueOnce(app as never);
+      const options: HostedWriteOptions = { idempotency_key: key, if_match: "app-etag-3" };
+      api.get.mockResolvedValueOnce(AVAILABLE as never);
       api.post.mockResolvedValueOnce(started as never).mockResolvedValueOnce(queued as never);
       api.put.mockResolvedValueOnce(receipt as never);
 
       await service.uploadVersion("app-1", { source: Buffer.from("x"), filename: "a.html" }, options);
 
       const [startCall, completeCall] = requested("post");
-      expect((startCall[3] as Record<string, string>)["Idempotency-Key"]).toBe(key);
+      expect(startCall[3]).toMatchObject({ "Idempotency-Key": key, "If-Match": "app-etag-3" });
       expect((completeCall[3] as Record<string, string>)["Idempotency-Key"]).not.toBe(key);
+      // With the caller's If-Match the app is not read: only the capabilities were.
+      expect(requested("get")).toHaveLength(1);
+    });
+
+    it("refuses a caller's key without if_match before reading the file", async () => {
+      const error = await service
+        .uploadVersion(
+          "app-1",
+          { source: join(dir, "missing.html") },
+          { idempotency_key: "upload-key-0000000000001" },
+        )
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(InvalidRequestError);
+      expect(error.message).toMatch(/idempotency_key needs if_match/);
+      expect(api.get).not.toHaveBeenCalled();
     });
 
     it("requires a filename for a Buffer and sends nothing", async () => {
@@ -342,32 +347,65 @@ describe("HostedApplicationService uploads and waits", () => {
       expect(api.get).not.toHaveBeenCalled();
     });
 
-    it("gives a PUT failure uploadHandle step transfer and never cancels", async () => {
-      api.get.mockResolvedValueOnce(AVAILABLE as never).mockResolvedValueOnce(app as never);
+    it("gives a PUT failure uploadHandle step transfer with the version re-read, and never cancels", async () => {
+      // The platform moved the etags when it accepted the transfer, before the bytes failed.
+      const moved = {
+        ...versionOf("uploading"),
+        etag: "version-etag-5",
+        upload: { etag: "upload-etag-5", generation: 2 },
+      };
+      api.get
+        .mockResolvedValueOnce(AVAILABLE as never)
+        .mockResolvedValueOnce(app as never)
+        .mockResolvedValueOnce(moved as never);
       api.post.mockResolvedValueOnce(started as never);
-      api.put.mockRejectedValueOnce(failure("STORAGE_UNAVAILABLE", 503, { "retry-after": "5" }));
+      api.put.mockRejectedValueOnce(noAnswer());
+
+      const error = await service
+        .uploadVersion("app-1", { source: Buffer.from("x"), filename: "a.html" })
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(HostedAppError);
+      expect(error.uploadHandle).toEqual({
+        step: "transfer",
+        version_id: "ver-1",
+        upload_id: "up-1",
+        generation: 2,
+        version_etag: "version-etag-5",
+        upload_etag: "upload-etag-5",
+        sha256: sha(Buffer.from("x")),
+      });
+      expect(requested("get")[2][0]).toBe(`${BASE}/app-1/versions/ver-1`);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the start's etags in the handle when the re-read fails too", async () => {
+      api.get
+        .mockResolvedValueOnce(AVAILABLE as never)
+        .mockResolvedValueOnce(app as never)
+        .mockRejectedValueOnce(noAnswer());
+      api.post.mockResolvedValueOnce(started as never);
+      api.put.mockRejectedValueOnce(
+        hostedFailure("STORAGE_UNAVAILABLE", 503, { headers: { "retry-after": "5" } }),
+      );
 
       const error = await service
         .uploadVersion("app-1", { source: Buffer.from("x"), filename: "a.html" })
         .catch((err) => err);
 
       expect(error).toBeInstanceOf(ServiceBusyError);
-      expect(error.uploadHandle).toEqual({
-        step: "transfer",
-        version_id: "ver-1",
-        upload_id: "up-1",
-        generation: 2,
+      expect(error.uploadHandle).toMatchObject({
         version_etag: "version-etag-1",
         upload_etag: "upload-etag-1",
+        generation: 2,
       });
-      expect(api.post).toHaveBeenCalledTimes(1);
     });
 
     it("gives a complete failure uploadHandle step complete with the receipt etags", async () => {
       api.get.mockResolvedValueOnce(AVAILABLE as never).mockResolvedValueOnce(app as never);
       api.post
         .mockResolvedValueOnce(started as never)
-        .mockRejectedValueOnce(failure("REVISION_CONFLICT", 409));
+        .mockRejectedValueOnce(hostedFailure("REVISION_CONFLICT", 409));
       api.put.mockResolvedValueOnce(receipt as never);
 
       const error = await service
@@ -399,7 +437,7 @@ describe("HostedApplicationService uploads and waits", () => {
 
     it("leaves an error at start without an uploadHandle", async () => {
       api.get.mockResolvedValueOnce(AVAILABLE as never).mockResolvedValueOnce(app as never);
-      api.post.mockRejectedValueOnce(failure("QUOTA_EXCEEDED", 409));
+      api.post.mockRejectedValueOnce(hostedFailure("QUOTA_EXCEEDED", 409));
 
       const error = await service
         .uploadVersion("app-1", { source: Buffer.from("x"), filename: "a.html" })
@@ -407,6 +445,99 @@ describe("HostedApplicationService uploads and waits", () => {
 
       expect(error.code).toBe("QUOTA_EXCEEDED");
       expect(error.uploadHandle).toBeUndefined();
+    });
+  });
+
+  describe("a retry with the caller's key", () => {
+    const KEY = "retry-key-000000000000001";
+    const zip = { filename: "site.zip", artifact_kind: "zip" as const, byte_size: 5 };
+
+    // The platform's replay rule: a key replays the first answer only when it comes with the same If-Match.
+    // The first answer is lost on the way back, although the platform kept the start.
+    function platform() {
+      const seen = new Map<string, string | undefined>();
+      return (_path: string, _body: unknown, _config: unknown, headers: Record<string, string>) => {
+        const key = headers["Idempotency-Key"];
+        if (seen.has(key) && seen.get(key) !== headers["If-Match"]) {
+          return Promise.reject(hostedFailure("IDEMPOTENCY_CONFLICT", 409));
+        }
+        const first = !seen.has(key);
+        seen.set(key, headers["If-Match"]);
+        return first ? Promise.reject(noAnswer()) : Promise.resolve(started);
+      };
+    }
+
+    it("replays a lost start when the key comes with the same if_match", async () => {
+      api.get.mockResolvedValue(AVAILABLE as never);
+      api.post.mockImplementation(platform() as never);
+      const options = { idempotency_key: KEY, if_match: "app-etag-3" };
+
+      const lost = await service.startVersion("app-1", zip, options).catch((err) => err);
+      const replayed = await service.startVersion("app-1", zip, options);
+
+      expect(lost).toBeInstanceOf(HostedAppError);
+      expect(lost).toMatchObject({ idempotencyKey: KEY, ifMatch: "app-etag-3" });
+      expect(replayed).toEqual(started);
+    });
+
+    it("gets a conflict when the repeat carries a newer revision, as a key-only retry would", async () => {
+      api.get.mockResolvedValue(AVAILABLE as never);
+      api.post.mockImplementation(platform() as never);
+
+      await service.startVersion("app-1", zip, { idempotency_key: KEY, if_match: "app-etag-3" }).catch(() => undefined);
+      const error = await service
+        .startVersion("app-1", zip, { idempotency_key: KEY, if_match: "app-etag-4" })
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(IdempotencyConflictError);
+    });
+
+    it.each<[string, (s: HostedApplicationService, o: HostedWriteOptions) => Promise<unknown>]>([
+      ["startVersion", (s, o) => s.startVersion("app-1", zip, o)],
+      ["updateApplication", (s, o) => s.updateApplication("app-1", { name: "x" }, o)],
+      ["deleteApplication", (s, o) => s.deleteApplication("app-1", o)],
+      ["activate", (s, o) => s.activate("app-1", { version_id: "ver-1" }, o)],
+      [
+        "completeVersion",
+        (s, o) => s.completeVersion("app-1", "ver-1", { upload_id: "up-1", sha256: "x", generation: 2 }, o),
+      ],
+      [
+        "configureVersion",
+        (s, o) =>
+          s.configureVersion(
+            "app-1",
+            "ver-1",
+            {
+              site_root: "dist",
+              entrypoint_path: "index.html",
+              routing_mode: "static",
+              candidate_manifest_digest: "d",
+              configuration_revision: 1,
+            },
+            o,
+          ),
+      ],
+      ["cancelVersion", (s, o) => s.cancelVersion("app-1", "ver-1", o)],
+      ["retryVersion", (s, o) => s.retryVersion("app-1", "ver-1", o)],
+      ["resetUpload", (s, o) => s.resetUpload("app-1", "ver-1", {}, o)],
+    ])("%s refuses a key without if_match and sends nothing", async (_name, call) => {
+      const error = await call(service, { idempotency_key: KEY }).catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(InvalidRequestError);
+      expect((error as InvalidRequestError).code).toBe("INVALID_REQUEST");
+      expect(api.get).not.toHaveBeenCalled();
+      expect(api.post).not.toHaveBeenCalled();
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(api.put).not.toHaveBeenCalled();
+      expect(api.delete).not.toHaveBeenCalled();
+    });
+
+    it("lets createApplication take a key alone, as it reads no revision", async () => {
+      api.post.mockResolvedValueOnce(app as never);
+
+      await service.createApplication({ name: "a", description: "b", project: "p" }, { idempotency_key: KEY });
+
+      expect((requested("post")[0][3] as Record<string, string>)["Idempotency-Key"]).toBe(KEY);
     });
   });
 
@@ -529,7 +660,7 @@ describe("HostedApplicationService uploads and waits", () => {
 
     it("continues after a 503 on one poll, waiting at least its retry-after", async () => {
       api.get
-        .mockRejectedValueOnce(failure("STORAGE_UNAVAILABLE", 503, { "retry-after": "12" }))
+        .mockRejectedValueOnce(hostedFailure("STORAGE_UNAVAILABLE", 503, { headers: { "retry-after": "12" } }))
         .mockResolvedValueOnce(versionOf("accepted") as never);
 
       const waiting = service.waitForValidation("app-1", "ver-1", { interval: 5 });
@@ -541,13 +672,64 @@ describe("HostedApplicationService uploads and waits", () => {
       expect(api.get).toHaveBeenCalledTimes(2);
     });
 
-    it("propagates a 404", async () => {
-      api.get.mockRejectedValueOnce(
-        new NotFoundError("Resource", `${BASE}/app-1/versions/ver-1`, {
-          message: "not found",
-          response: { error: { message: "not found", details: { code: "NOT_FOUND" } } },
-        }),
+    it("repeats a poll that got no answer, a 502 or a 504, then returns", async () => {
+      api.get
+        .mockRejectedValueOnce(noAnswer("ETIMEDOUT"))
+        .mockRejectedValueOnce(hostedFailure("BAD_GATEWAY", 502))
+        .mockRejectedValueOnce(hostedFailure("GATEWAY_TIMEOUT", 504))
+        .mockResolvedValueOnce(versionOf("accepted") as never);
+
+      const outcome = await settle(
+        service.waitForValidation("app-1", "ver-1", { interval: 5 }),
+        20_000,
       );
+
+      expect(outcome.version.validation_state).toBe("accepted");
+      expect(api.get).toHaveBeenCalledTimes(4);
+    });
+
+    it("reads the report inside the wait: capped, and repeated when it fails in passing", async () => {
+      api.get
+        .mockResolvedValueOnce(versionOf("awaiting_configuration") as never)
+        .mockRejectedValueOnce(noAnswer())
+        .mockResolvedValueOnce(versionOf("awaiting_configuration") as never)
+        .mockResolvedValueOnce(report as never);
+
+      const outcome = await settle(
+        service.waitForValidation("app-1", "ver-1", { timeout: 600, interval: 5 }),
+        10_000,
+      );
+
+      expect(outcome.report).toMatchObject({ configuration_revision: 4 });
+      const reportCall = requested("get")[3];
+      expect(reportCall[0]).toBe(`${BASE}/app-1/versions/ver-1/validation`);
+      expect((reportCall[2] as { timeout: number }).timeout).toBe(30_000);
+    });
+
+    it("does not repeat a 500 the server answered", async () => {
+      api.get.mockRejectedValueOnce(hostedFailure("INTERNAL_ERROR", 500));
+
+      await expect(service.waitForValidation("app-1", "ver-1")).rejects.toMatchObject({
+        statusCode: 500,
+      });
+      expect(api.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("raises ValidationTimeoutError with the last failure as cause when the reads keep failing", async () => {
+      const last = noAnswer("ECONNRESET");
+      api.get.mockRejectedValueOnce(noAnswer("ETIMEDOUT")).mockRejectedValue(last);
+
+      const error = await settle(
+        service.waitForValidation("app-1", "ver-1", { timeout: 12, interval: 5 }),
+        30_000,
+      ).catch((err) => err);
+
+      expect(error).toBeInstanceOf(ValidationTimeoutError);
+      expect((error.cause as HostedAppError).cause).toBe(last);
+    });
+
+    it("propagates a 404", async () => {
+      api.get.mockRejectedValueOnce(hostedNotFound(`${BASE}/app-1/versions/ver-1`, "not found"));
 
       await expect(service.waitForValidation("app-1", "ver-1")).rejects.toBeInstanceOf(
         HostedAppNotFoundError,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { Readable } from "node:stream";
-import { ApiError, NotFoundError } from "../../../src/exceptions/exceptions";
+import { NotFoundError } from "../../../src/exceptions/exceptions";
 import {
   AccountNotSupportedError,
   HostedAppNotFoundError,
@@ -16,6 +16,7 @@ import type {
 import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { parseContentDisposition } from "../../../src/utils/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
+import { hostedFailure, hostedNotFound } from "../hosted_fixtures";
 
 jest.mock("../../../src/utils/http", () => ({
   ApiRequestHandler: jest.fn(),
@@ -50,26 +51,6 @@ const goodVersion: HostedApplicationVersion = {
   etag: "version-etag",
   can_download: true,
 };
-
-function notFound(): NotFoundError {
-  return new NotFoundError("Resource", `${BASE}/app-1/original`, {
-    message: "Not found",
-    response: { error: { message: "Not found", details: { code: "NOT_FOUND" } } },
-  });
-}
-
-function coded(code: string, status: number, headers: Record<string, string> = {}): ApiError {
-  const retry = headers["retry-after"] ? Number(headers["retry-after"]) : undefined;
-  return new ApiError(
-    `raw ${code}`,
-    status,
-    { error: { message: `backend says ${code}`, details: { code } } },
-    undefined,
-    undefined,
-    headers,
-    retry,
-  );
-}
 
 function reply(headers: Record<string, string>, stream: Readable = Readable.from(["x"])) {
   return { stream, status: 200, headers };
@@ -256,14 +237,14 @@ describe("HostedApplicationService.downloadOriginal", () => {
 
   describe("coded refusals", () => {
     it("maps a busy download to ServiceBusyError with the retry delay", async () => {
-      streamMock().mockRejectedValue(coded("DOWNLOADS_BUSY", 503, { "retry-after": "5" }));
+      streamMock().mockRejectedValue(hostedFailure("DOWNLOADS_BUSY", 503, { headers: { "retry-after": "5" } }));
       const err = await service.downloadOriginal("app-1").catch((e) => e);
       expect(err).toBeInstanceOf(ServiceBusyError);
       expect(err.retryAfter).toBe(5);
     });
 
     it("maps a refused account to AccountNotSupportedError", async () => {
-      streamMock().mockRejectedValue(coded("ACCOUNT_NOT_SUPPORTED", 403));
+      streamMock().mockRejectedValue(hostedFailure("ACCOUNT_NOT_SUPPORTED", 403));
       await expect(service.downloadOriginal("app-1")).rejects.toBeInstanceOf(
         AccountNotSupportedError,
       );
@@ -272,13 +253,13 @@ describe("HostedApplicationService.downloadOriginal", () => {
   });
 
   describe("404 classifier", () => {
-    const original = notFound();
+    const original = hostedNotFound(`${BASE}/app-1/original`);
     beforeEach(() => {
       streamMock().mockRejectedValue(original);
     });
 
     it("names an application that cannot be read", async () => {
-      getMock().mockRejectedValue(notFound());
+      getMock().mockRejectedValue(hostedNotFound(`${BASE}/app-1/original`));
       const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
       expect(err).toBeInstanceOf(HostedAppNotFoundError);
       expect(err).not.toBeInstanceOf(NotManagerError);
@@ -317,7 +298,7 @@ describe("HostedApplicationService.downloadOriginal", () => {
           retryAfter: 7,
         }),
       );
-      getMock().mockRejectedValue(notFound());
+      getMock().mockRejectedValue(hostedNotFound(`${BASE}/app-1/original`));
       const err = await service.downloadOriginal("app-1").catch((e) => e);
       expect(err).toBeInstanceOf(HostedAppNotFoundError);
       expect(err.retryAfter).toBe(7);
@@ -368,7 +349,7 @@ describe("HostedApplicationService.downloadOriginal", () => {
     });
 
     it("keeps the download 404 as cause when a lookup fails", async () => {
-      getMock().mockResolvedValueOnce(managed).mockRejectedValueOnce(coded("STORAGE_UNAVAILABLE", 503));
+      getMock().mockResolvedValueOnce(managed).mockRejectedValueOnce(hostedFailure("STORAGE_UNAVAILABLE", 503));
       const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
       expect(err).toBeInstanceOf(HostedAppNotFoundError);
       expect(err.cause).toBe(original);

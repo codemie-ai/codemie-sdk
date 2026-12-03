@@ -12,7 +12,12 @@ export const clientMarkerSchema = z
 /** At most 3 category ids, as the backend allows. */
 const categoryIdsSchema = z.array(z.string()).max(3);
 
-/** Filters of the application catalog; `shared` and `status` apply to the `mine` scope only. */
+/**
+ * Filters of the application catalog; `shared` and `status` apply to the `mine` scope only.
+ *
+ * The hosted input schemas are strict: an unknown key (a typo, or a filter this SDK version does not know)
+ * raises `InvalidRequestError` instead of being dropped.
+ */
 export const hostedApplicationListParamsSchema = z.object({
   scope: z.string().optional(),
   q: z.string().optional(),
@@ -26,7 +31,7 @@ export const hostedApplicationListParamsSchema = z.object({
   category: z.array(z.string()).optional(),
   shared: z.enum(["private", "people", "project"]).optional(),
   status: z.enum(["draft", "published", "unpublished"]).optional(),
-});
+}).strict();
 
 /** Body of a new application. */
 export const hostedApplicationCreateRequestSchema = z.object({
@@ -35,7 +40,7 @@ export const hostedApplicationCreateRequestSchema = z.object({
   project: z.string().min(1),
   shared: z.boolean().optional(),
   categories: categoryIdsSchema.optional(),
-});
+}).strict();
 
 /** Metadata changes of an application; only the values given are sent. */
 export const hostedApplicationUpdateRequestSchema = z.object({
@@ -44,7 +49,7 @@ export const hostedApplicationUpdateRequestSchema = z.object({
   project: z.string().min(1).optional(),
   shared: z.boolean().optional(),
   categories: categoryIdsSchema.optional(),
-});
+}).strict();
 
 /** Body of a new version whose artifact is uploaded next. */
 export const hostedApplicationVersionStartRequestSchema = z.object({
@@ -55,10 +60,10 @@ export const hostedApplicationVersionStartRequestSchema = z.object({
   routing_mode: z.enum(["static", "spa_history"]).optional(),
   site_root_hint: z.string().optional(),
   entrypoint_hint: z.string().optional(),
-});
+}).strict();
 
 /** Page of the versions of an application. */
 export const hostedApplicationVersionListParamsSchema = z.object({
   limit: z.number().int().min(1).optional(),
   cursor: z.string().optional(),
-});
+}).strict();

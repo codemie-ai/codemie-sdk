@@ -14,7 +14,6 @@ import { TaskService } from "../services/task";
 import { UserService } from "../services/user";
 import { CategoryService } from "../services/category";
 import { WorkflowService } from "../services/workflow";
-import { validateClientMarker } from "../utils/hosted";
 
 export interface CodeMieClientConfig {
   auth_server_url?: string;
@@ -80,7 +79,8 @@ export class CodeMieClient {
       clientMarker,
     } = config;
 
-    this.clientMarker = validateClientMarker(clientMarker);
+    // HostedApplicationService checks the marker when the services are built below.
+    this.clientMarker = clientMarker;
 
     this.apiDomain = codemie_api_domain.replace(/\/$/, "");
     this.verifySSL = verify_ssl;
