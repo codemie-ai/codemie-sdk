@@ -104,6 +104,11 @@ from .models.analytics import (
     CliAnalyticsSessionDetailResponse,
     CliAnalyticsRepositoriesResponse,
     CliInsightsUserDetailQueryParams,
+    HostedUsageQueryParams,
+    HostedUsageListResponse,
+    HostedUsageListData,
+    HostedUsageBucket,
+    HostedUsageAppResponse,
 )
 from .models.headroom import (
     HeadroomConfig,
@@ -429,6 +434,11 @@ __all__ = [
     "CliAnalyticsSessionDetailResponse",
     "CliAnalyticsRepositoriesResponse",
     "CliInsightsUserDetailQueryParams",
+    "HostedUsageQueryParams",
+    "HostedUsageListResponse",
+    "HostedUsageListData",
+    "HostedUsageBucket",
+    "HostedUsageAppResponse",
     "AnalyticsService",
     "CustomerConfigService",
     "MermaidDiagramRequest",

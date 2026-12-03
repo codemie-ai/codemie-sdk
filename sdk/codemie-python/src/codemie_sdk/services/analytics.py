@@ -1,6 +1,8 @@
 """Analytics service implementation."""
 
 import json
+from typing import Literal
+from urllib.parse import quote
 
 from ..models.analytics import (
     AnalyticsDetailResponse,
@@ -13,6 +15,9 @@ from ..models.analytics import (
     CliAnalyticsSessionsResponse,
     CliAnalyticsUsersResponse,
     CliInsightsUserDetailQueryParams,
+    HostedUsageAppResponse,
+    HostedUsageListResponse,
+    HostedUsageQueryParams,
     PaginatedAnalyticsQueryParams,
     RunAttributesQueryParams,
     SummariesResponse,
@@ -151,6 +156,53 @@ class AnalyticsService:
         return self._api.get(
             "/v1/analytics/routing/summary",
             SummariesResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_hosted_application_usage(
+        self, app_id: str, view: Literal["daily_30d", "weekly_6m"] = "daily_30d"
+    ) -> HostedUsageAppResponse:
+        """Get the usage of one hosted application.
+
+        Only the people who manage the application, platform admins and auditors may
+        read it; any other caller gets the same 404 as for an unknown id.
+
+        Args:
+            app_id: Hosted application id
+            view: ``daily_30d`` (last 30 days, by day) or ``weekly_6m`` (last 6
+                months, by week)
+
+        Returns:
+            HostedUsageAppResponse with opens and unique users for the window, the
+            zero-filled buckets, and the all-time unique users and last open
+        """
+        return self._api.get(
+            f"/v1/analytics/hosted-applications/{quote(app_id, safe='')}/usage",
+            HostedUsageAppResponse,
+            params={"view": view},
+            wrap_response=False,
+        )
+
+    def get_hosted_applications_usage(
+        self, params: HostedUsageQueryParams | None = None
+    ) -> HostedUsageListResponse:
+        """Get opens and unique users per hosted application.
+
+        What is listed follows the caller's analytics role. Applications without
+        opens in the period are not listed.
+
+        Args:
+            params: Query parameters (time filters, user/project filters, ``sort``
+                by ``opens`` or ``unique_users``, zero-indexed pagination)
+
+        Returns:
+            HostedUsageListResponse with one row per application
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/hosted-applications/usage",
+            HostedUsageListResponse,
             params=query_params,
             wrap_response=False,
         )

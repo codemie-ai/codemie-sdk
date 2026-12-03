@@ -5,10 +5,10 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Type, Optional, List, Union, Dict
 
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import AliasChoices, BaseModel, Field, ConfigDict, model_validator
 
 from .categories import Category
-from .common import User
+from .common import ListPagination, User
 from .integration import Integration
 from .errors import AgentErrorDetails, ToolErrorDetails
 from .headroom import HeadroomConfig
@@ -679,6 +679,18 @@ class AssistantChatRequest(BaseModel):
         description="Whether to persist the conversation history. \
             If not specified, the server default (true) applies; false skips saving this interaction.",
     )
+    context_override: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("context_override", "contextOverride"),
+        serialization_alias="contextOverride",
+        description=(
+            "Datasource IDs that replace the assistant's own datasources for this "
+            "request. The server rejects an unknown or unreadable ID with 422. "
+            "An empty list is sent as given; the server treats it like an absent "
+            "field, so the assistant's own datasources are used. It applies to the "
+            "assistant chat endpoints only; the conversations endpoint ignores it."
+        ),
+    )
 
 
 class AgentMode(str, Enum):
@@ -971,3 +983,18 @@ class SharableUsersResponse(BaseModel):
         default_factory=list,
         description="Internal users matching the search query that can be granted access",
     )
+
+
+class AssistantListPage(BaseModel):
+    """One page of the assistants list with its pagination block."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[AssistantBase] = Field(default_factory=list)
+    pagination: ListPagination
+
+
+class FullAssistantListPage(AssistantListPage):
+    """One page of the assistants list with full ``Assistant`` entries."""
+
+    data: list[Assistant] = Field(default_factory=list)

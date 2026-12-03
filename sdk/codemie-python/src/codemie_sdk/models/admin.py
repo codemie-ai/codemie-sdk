@@ -194,3 +194,32 @@ class GlobalDefaultLLMModel(BaseModel):
         default=False,
         description="True when the saved model is not usable and another one is used",
     )
+
+
+class WorkflowMcpAuditMismatch(BaseModel):
+    """One MCP config whose workflow count differs between stored workflows and the table."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    config_id: str
+    json_count: int
+    table_count: int
+
+
+class WorkflowMcpRowsResyncResponse(BaseModel):
+    """Report of a workflow MCP rows re-sync (POST /v1/admin/workflows/resync-mcp-rows)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    dry_run: bool
+    rewritten: int = Field(
+        description="Workflows rewritten (on a dry run: workflows a real run would rewrite)"
+    )
+    unchanged: int
+    skipped: int
+    audit_pairs: int
+    audit_workflows: int
+    audit_mismatches: list[WorkflowMcpAuditMismatch] = Field(default_factory=list)
+    ok: bool = Field(
+        description="True when no workflow was skipped and the audit finds no mismatch"
+    )

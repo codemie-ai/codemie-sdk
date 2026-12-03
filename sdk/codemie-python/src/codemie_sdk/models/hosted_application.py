@@ -96,6 +96,10 @@ class HostedApplication(BaseModel):
     suspension_refuses: Any = None
     has_active_version: bool = False
     has_cover: bool = False
+    unique_users_count: int | None = Field(
+        default=None,
+        description="Distinct users who opened the application; null until it is published",
+    )
     selected_version_id: str | None = None
     active_version_id: str | None = None
     lifecycle_state: str | None = None
