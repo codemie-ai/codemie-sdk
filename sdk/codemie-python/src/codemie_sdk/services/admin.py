@@ -15,6 +15,7 @@ from ..models.admin import (
     LLMModelStatusUpdate,
     LocalUserCreateRequest,
     LocalUserDetail,
+    WorkflowMcpRowsResyncResponse,
 )
 from ..models.llm import ModelStatus
 from ..utils import ApiRequestHandler, TokenSource
@@ -229,3 +230,33 @@ class AdminService:
             # The platform may answer 204 No Content; read the state back instead.
             return self.get_global_default_llm_model()
         return result
+
+    def resync_workflow_mcp_rows(
+        self, dry_run: bool = True
+    ) -> WorkflowMcpRowsResyncResponse:
+        """Rebuild the MCP server rows of every stored workflow and audit them.
+
+        Admins and maintainers only. Only workflows whose rows differ from the stored
+        workflow are rewritten, so a repeated call is harmless. With ``dry_run=True``
+        nothing is written and ``rewritten`` is the number a real run would rewrite.
+        The platform refuses the call with 409 while another re-sync is running.
+
+        Note: the SDK defaults to ``dry_run=True`` while the endpoint defaults to
+        ``False``, so a call without arguments only reports. Pass ``dry_run=False``
+        to write the rows::
+
+            report = client.admin.resync_workflow_mcp_rows(dry_run=True)
+            result = client.admin.resync_workflow_mcp_rows(dry_run=False)
+
+        Args:
+            dry_run: Report only, write nothing (default True; pass False to write)
+
+        Returns:
+            The re-sync counters and the audit result
+        """
+        return self._api.post(
+            "/v1/admin/workflows/resync-mcp-rows",
+            WorkflowMcpRowsResyncResponse,
+            params={"dry_run": str(dry_run).lower()},
+            wrap_response=False,
+        )

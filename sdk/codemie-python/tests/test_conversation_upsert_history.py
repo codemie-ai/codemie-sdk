@@ -69,3 +69,28 @@ def test_upsert_history_without_headers_sends_default_headers_only():
         "Content-Type": "application/json",
         "Authorization": "Bearer test-token",
     }
+
+
+def test_upsert_history_sends_item_status():
+    """A history item status reaches the request body; an unset one is left out."""
+    request = _request()
+    request.history.insert(
+        0,
+        HistoryItem(
+            role="Assistant",
+            message="failed",
+            historyIndex=0,
+            date=datetime(2026, 1, 1),
+            fileNames=[],
+            status="error",
+        ),
+    )
+
+    with patch(
+        "codemie_sdk.utils.http.requests.put", return_value=_raw_response()
+    ) as put:
+        _service().upsert_history(_CONVERSATION_ID, request)
+
+    history = put.call_args.kwargs["json"]["history"]
+    assert history[0]["status"] == "error"
+    assert "status" not in history[1]
