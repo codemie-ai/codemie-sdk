@@ -155,6 +155,40 @@ class WorkflowService:
             self._save("post", "/v1/workflows/validate", body, True) or {}
         )
 
+    def dry_run_saved_workflow(
+        self, workflow_id: str, request: WorkflowUpdateRequest
+    ) -> WorkflowDryRunResult:
+        """Validate an update of a saved workflow without saving it.
+
+        Calls ``POST /v1/workflows/{workflow_id}/validate`` with
+        ``error_format=json``. The request is the one ``update`` takes, and the
+        backend runs the same validation an update would. Nothing is persisted.
+
+        Args:
+            workflow_id: ID of the saved workflow
+            request: The proposed update; only specified fields are sent
+
+        Returns:
+            WorkflowDryRunResult with ``message``, ``warnings``, ``coverage``
+            and ``warnings_truncated``. It is always truthy.
+
+        Raises:
+            ContractValidationError: The configuration failed contract
+                validation.
+            requests.HTTPError: Any other failure. A 404 may mean the workflow
+                does not exist, or the backend is older and has no validate
+                endpoint.
+        """
+        return WorkflowDryRunResult.model_validate(
+            self._save(
+                "post",
+                f"/v1/workflows/{workflow_id}/validate",
+                request.model_dump(exclude_none=True),
+                True,
+            )
+            or {}
+        )
+
     def create_workflow(
         self, request: WorkflowCreateRequest, typed_errors: bool = False
     ) -> WorkflowSaveResult:
