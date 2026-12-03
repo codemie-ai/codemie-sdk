@@ -437,6 +437,8 @@ class ApiRequestHandler:
         data: str | bytes | None = None,
         extra_headers: dict[str, str] | None = None,
         wrap_response: bool = True,
+        stream: bool = False,
+        timeout: float | tuple[float, float] | None = None,
     ) -> T:
         """Makes a request with any method and extra headers, and parses the response.
 
@@ -454,6 +456,9 @@ class ApiRequestHandler:
             data: Raw request body for non-JSON payloads; set its Content-Type via extra_headers
             extra_headers: Additional HTTP headers; they replace the defaults of the same name
             wrap_response: Whether response is wrapped in 'data' field
+            stream: Whether to leave the body unread, for a caller that reads it in chunks;
+                use it with requests.Response as response_model
+            timeout: Seconds to wait for the server, as for ``requests``; None waits without limit
 
         Returns:
             Parsed response object or list of objects, or the raw Response
@@ -473,6 +478,8 @@ class ApiRequestHandler:
                 params=params,
                 data=data,
                 verify=self._verify_ssl,
+                stream=stream,
+                timeout=timeout,
             )
             response.raise_for_status()
 

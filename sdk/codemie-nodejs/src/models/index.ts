@@ -6,6 +6,7 @@ export * from "./datasource";
 export * from "./errors";
 export * from "./file";
 export * from "./headroom";
+export * from "./hosted_application";
 export * from "./integration";
 export * from "./llm";
 export * from "./skill";
