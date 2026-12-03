@@ -111,3 +111,29 @@ def test_budget_category_is_omitted_when_empty(service, empty):
     params = _list(service, budget_category=empty)
 
     assert "budget_category" not in params
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_cli_analytics_enabled_is_sent_when_set(service, flag):
+    params = _list(service, cli_analytics_enabled=flag)
+
+    assert params["cli_analytics_enabled"] is flag
+
+
+def test_cli_analytics_enabled_is_omitted_by_default(service):
+    params = _list(service)
+
+    assert "cli_analytics_enabled" not in params
+
+
+def test_cli_analytics_enabled_is_kept_next_to_search_and_cost_centers(service):
+    params = _list(
+        service,
+        search="x",
+        cost_center_ids=[_FIRST],
+        cli_analytics_enabled=False,
+    )
+
+    assert params["cli_analytics_enabled"] is False
+    assert params["search"] == "x"
+    assert params["cost_center_ids"] == [str(_FIRST)]
