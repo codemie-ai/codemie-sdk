@@ -470,6 +470,28 @@ class AnalyticsService:
             wrap_response=False,
         )
 
+    def get_llms_expenses(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get LLM expenses broken down by model.
+
+        Args:
+            params: Query parameters (filters + pagination). With
+                ``client_source`` set the endpoint keeps the model rows but
+                reports no cost: every ``total_cost_usd`` is ``None``.
+
+        Returns:
+            TabularResponse with one row per model (``model_name``,
+            ``total_cost_usd``) ordered by cost
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/llms-expenses",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
     def get_users_spending(
         self, params: PaginatedAnalyticsQueryParams | None = None
     ) -> TabularResponse:

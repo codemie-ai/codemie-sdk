@@ -5,6 +5,7 @@ import { AssistantService } from "../services/assistant";
 import { ConversationService } from "../services/conversation";
 import { DatasourceService } from "../services/datasource";
 import { FileService } from "../services/files";
+import { HostedApplicationService } from "../services/hosted_application";
 import { IntegrationService } from "../services/integration";
 import { LLMService } from "../services/llm";
 import { ProjectService } from "../services/project";
@@ -27,6 +28,11 @@ export interface CodeMieClientConfig {
   cookies?: Record<string, string>;
   verify_ssl?: boolean;
   jwt_token?: string;
+  /**
+   * Sent as `X-CodeMie-Client` on hosted application writes only; one non-empty line.
+   * Other services never carry it.
+   */
+  clientMarker?: string;
 }
 
 export class CodeMieClient {
@@ -38,6 +44,7 @@ export class CodeMieClient {
   private useCookieAuth: boolean;
   private _isJwtAuth = false;
   private _jwtToken: string | null = null;
+  private clientMarker?: string;
 
   // Service instances
   private _analytics: AnalyticsService;
@@ -45,6 +52,7 @@ export class CodeMieClient {
   private _conversations: ConversationService;
   private _datasources: DatasourceService;
   private _files: FileService;
+  private _hostedApplications: HostedApplicationService;
   private _integrations: IntegrationService;
   private _llms: LLMService;
   private _skills: SkillService;
@@ -68,7 +76,11 @@ export class CodeMieClient {
       cookies,
       verify_ssl = true,
       jwt_token,
+      clientMarker,
     } = config;
+
+    // HostedApplicationService checks the marker when the services are built below.
+    this.clientMarker = clientMarker;
 
     this.apiDomain = codemie_api_domain.replace(/\/$/, "");
     this.verifySSL = verify_ssl;
@@ -123,6 +135,9 @@ export class CodeMieClient {
     this._conversations = new ConversationService(authConfig);
     this._datasources = new DatasourceService(authConfig);
     this._files = new FileService(authConfig);
+    this._hostedApplications = new HostedApplicationService(authConfig, {
+      clientMarker: this.clientMarker,
+    });
     this._integrations = new IntegrationService(authConfig);
     this._llms = new LLMService(authConfig);
     this._tasks = new TaskService(authConfig);
@@ -194,6 +209,13 @@ export class CodeMieClient {
    */
   get files(): FileService {
     return this._files;
+  }
+
+  /**
+   * Get the HostedApplicationService instance.
+   */
+  get hostedApplications(): HostedApplicationService {
+    return this._hostedApplications;
   }
 
   /**
@@ -317,6 +339,9 @@ export class CodeMieClient {
     this._conversations = new ConversationService(authConfig);
     this._datasources = new DatasourceService(authConfig);
     this._files = new FileService(authConfig);
+    this._hostedApplications = new HostedApplicationService(authConfig, {
+      clientMarker: this.clientMarker,
+    });
     this._integrations = new IntegrationService(authConfig);
     this._llms = new LLMService(authConfig);
     this._skills = new SkillService(authConfig);
