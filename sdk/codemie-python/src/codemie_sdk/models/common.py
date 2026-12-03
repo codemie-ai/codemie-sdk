@@ -43,3 +43,14 @@ class PaginationParams(BaseModel):
     def to_dict(self) -> dict[str, Any]:
         """Convert pagination parameters to dictionary."""
         return self.model_dump(exclude_none=True)
+
+
+class ListPagination(BaseModel):
+    """Pagination block of a list response (``pagination`` next to ``data``)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    page: int
+    per_page: int
+    total: int
+    pages: int
