@@ -214,7 +214,10 @@ class HostedApplicationUploadHandle(BaseModel):
 
     Set as ``upload_handle`` on an error raised after the version was started; use it to
     complete, reset or cancel the version. ``step`` is the step that failed; an error at
-    start carries no handle, as no version exists yet.
+    start carries no handle, as no version exists yet. The etags and generation are re-read
+    from the version when the step fails (best effort), as the platform moves them when it
+    accepts the transfer, before the bytes arrive. ``sha256`` is the digest of the artifact,
+    which ``complete_version`` needs.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -225,6 +228,7 @@ class HostedApplicationUploadHandle(BaseModel):
     generation: int
     version_etag: str | None = None
     upload_etag: str | None = None
+    sha256: str | None = None
 
 
 class HostedApplicationValidationReport(BaseModel):

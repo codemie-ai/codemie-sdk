@@ -264,10 +264,14 @@ def test_a_malformed_key_sends_nothing_not_even_the_capabilities_read(service):
 class _Backend:
     """Routes the mocked transport by method and path, and records what was sent."""
 
-    def __init__(self, put=None, complete=None, start=None):
+    def __init__(self, put=None, complete=None, start=None, version=None):
         self.put = put if put is not None else _answer(_RECEIPT)
         self.complete = complete if complete is not None else _answer(_QUEUED, 202)
         self.start = start if start is not None else _answer(_STARTED, 201)
+        # The version read after a failed step; by default it gets no answer either.
+        self.version = (
+            version if version is not None else requests.ConnectionError("no answer")
+        )
         self.calls: list[dict] = []
         self.put_body: bytes | None = None
 
@@ -278,15 +282,23 @@ class _Backend:
             return _answer(_AVAILABLE)
         if method == "GET" and path == f"/{_APP_ID}":
             return _answer(_APP)
+        if method == "GET" and path == f"/{_APP_ID}/versions/ver-1":
+            return self._reply(self.version)
         if path == f"/{_APP_ID}/versions":
-            return self.start
+            return self._reply(self.start)
         if method == "PUT":
             data = kwargs["data"]
             self.put_body = data if isinstance(data, bytes) else data.read()
-            return self.put
+            return self._reply(self.put)
         if path.endswith("/complete"):
-            return self.complete
+            return self._reply(self.complete)
         raise AssertionError(f"unexpected {method} {path}")
+
+    @staticmethod
+    def _reply(value):
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
     def sent(self, method: str) -> list[dict]:
         return [c for c in self.calls if c["method"] == method]
@@ -386,11 +398,31 @@ def test_upload_version_sends_the_callers_key_on_the_start_so_a_retry_replays_it
     key = "upload-key-0000000000001"
     backend = _Backend()
     with patch(_REQUEST, side_effect=backend):
-        service.upload_version(_APP_ID, b"x", filename="a.html", idempotency_key=key)
+        service.upload_version(
+            _APP_ID, b"x", filename="a.html", if_match="app-etag-3", idempotency_key=key
+        )
 
     start, complete = backend.sent("POST")
     assert start["headers"]["Idempotency-Key"] == key
+    assert start["headers"]["If-Match"] == "app-etag-3"
     assert complete["headers"]["Idempotency-Key"] != key
+    # With the caller's If-Match the application is not read: only the capabilities are.
+    assert len(backend.sent("GET")) == 1
+
+
+def test_upload_version_refuses_a_key_without_if_match_before_reading_the_file(
+    service, tmp_path
+):
+    with patch(_REQUEST) as request:
+        with pytest.raises(InvalidRequestError) as caught:
+            service.upload_version(
+                _APP_ID,
+                tmp_path / "missing.html",
+                idempotency_key="upload-key-0000000000001",
+            )
+
+    request.assert_not_called()
+    assert "idempotency_key needs if_match" in str(caught.value)
 
 
 def test_an_upload_handle_names_only_the_steps_after_start():
@@ -416,6 +448,7 @@ def test_a_put_failure_carries_the_transfer_handle_and_never_cancels(service):
 
     handle = caught.value.upload_handle
     assert isinstance(handle, HostedApplicationUploadHandle)
+    # The version re-read got no answer, so the handle keeps the start's etags.
     assert handle.model_dump() == {
         "step": "transfer",
         "version_id": "ver-1",
@@ -423,8 +456,46 @@ def test_a_put_failure_carries_the_transfer_handle_and_never_cancels(service):
         "generation": 2,
         "version_etag": "version-etag-1",
         "upload_etag": "upload-etag-1",
+        "sha256": _sha(b"x"),
     }
     assert len(backend.sent("POST")) == 1
+
+
+def test_a_put_failure_re_reads_the_version_into_the_handle(service):
+    # The platform moved the etags when it accepted the transfer, before the bytes failed.
+    moved = {
+        **_version("uploading"),
+        "etag": "version-etag-5",
+        "upload": {"etag": "upload-etag-5", "generation": 2},
+    }
+    backend = _Backend(put=requests.ConnectionError("reset"), version=_answer(moved))
+    with patch(_REQUEST, side_effect=backend):
+        with pytest.raises(HostedAppError) as caught:
+            service.upload_version(_APP_ID, b"x", filename="a.html")
+
+    handle = caught.value.upload_handle
+    assert (handle.version_etag, handle.upload_etag, handle.generation) == (
+        "version-etag-5",
+        "upload-etag-5",
+        2,
+    )
+    assert handle.sha256 == _sha(b"x")
+    # The wrapper keeps the If-Match the transfer sent; it carries no key.
+    assert caught.value.if_match == "upload-etag-1"
+    assert caught.value.idempotency_key is None
+    assert isinstance(caught.value.__cause__, requests.ConnectionError)
+
+
+def test_a_complete_without_an_answer_keeps_its_key_on_the_wrapper(service):
+    backend = _Backend(complete=requests.ConnectionError("reset"))
+    with patch(_REQUEST, side_effect=backend):
+        with pytest.raises(HostedAppError) as caught:
+            service.upload_version(_APP_ID, b"x", filename="a.html")
+
+    complete = backend.sent("POST")[1]
+    assert caught.value.upload_handle.step == "complete"
+    assert caught.value.idempotency_key == complete["headers"]["Idempotency-Key"]
+    assert caught.value.if_match == "version-etag-2"
 
 
 def test_a_complete_failure_carries_the_complete_handle_with_receipt_etags(service):
@@ -573,6 +644,61 @@ def test_a_503_on_one_poll_waits_at_least_its_retry_after_and_goes_on(service, c
     assert outcome.version.validation_state == "accepted"
     assert clock["sleeps"] == [12]
     assert len(request.call_args_list) == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.ConnectionError("reset"),
+        requests.ReadTimeout("read timed out"),
+        "502",
+        "504",
+    ],
+)
+def test_a_poll_that_fails_in_passing_is_repeated(service, clock, failure):
+    if isinstance(failure, str):
+        failure = _failure("GATEWAY", int(failure))
+    answers = [failure, _answer(_version("accepted"))]
+    with patch(_REQUEST, side_effect=answers) as request:
+        outcome = service.wait_for_validation(_APP_ID, "ver-1", interval=5)
+
+    assert outcome.version.validation_state == "accepted"
+    assert len(request.call_args_list) == 2
+    assert clock["sleeps"] == [5]
+
+
+def test_the_report_is_read_inside_the_wait_and_repeated_when_it_fails(service, clock):
+    answers = [
+        _answer(_version("awaiting_configuration")),
+        requests.ConnectionError("reset"),
+        _answer(_version("awaiting_configuration")),
+        _answer(_REPORT),
+    ]
+    with patch(_REQUEST, side_effect=answers) as request:
+        outcome = service.wait_for_validation(_APP_ID, "ver-1", timeout=600, interval=5)
+
+    assert outcome.report.configuration_revision == 4
+    report_call = request.call_args_list[3]
+    assert report_call.kwargs["url"].endswith("/versions/ver-1/validation")
+    assert report_call.kwargs["timeout"] == 30
+
+
+def test_a_500_the_server_answered_is_not_repeated(service, clock):
+    with patch(_REQUEST, side_effect=[_failure("INTERNAL_ERROR", 500)]) as request:
+        with pytest.raises(HostedAppError) as caught:
+            service.wait_for_validation(_APP_ID, "ver-1")
+
+    assert caught.value.status_code == 500
+    assert len(request.call_args_list) == 1
+
+
+def test_the_timeout_keeps_the_last_passing_failure_as_its_cause(service, clock):
+    last = requests.ConnectionError("still down")
+    with patch(_REQUEST, side_effect=[requests.ReadTimeout("slow"), last, last]):
+        with pytest.raises(ValidationTimeoutError) as caught:
+            service.wait_for_validation(_APP_ID, "ver-1", timeout=12, interval=5)
+
+    assert caught.value.__cause__ is last
 
 
 def test_a_404_on_a_poll_propagates(service, clock):

@@ -447,13 +447,13 @@ def test_an_app_without_etag_raises_not_manager_after_one_request(service, name)
     reads = [*_capabilities_first(name), _answer(_READER_APP)]
     with patch(_REQUEST, side_effect=reads) as request:
         with pytest.raises(NotManagerError) as caught:
-            write(service, idempotency_key=_KEY)
+            write(service)
 
     # Only reads: any capabilities read first, then the one application read.
     assert request.call_count == len(reads)
     assert request.call_args.kwargs["method"] == "GET"
     assert request.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}"
-    assert caught.value.idempotency_key == _KEY
+    assert UUID(caught.value.idempotency_key).version == 4
 
 
 def test_a_version_without_etag_raises_not_manager_after_one_request(service):
@@ -498,13 +498,26 @@ def test_a_well_formed_key_is_sent_as_given(service, key):
 
 
 def test_a_failed_write_exposes_the_key_and_the_if_match_it_sent(service):
+    with patch(_REQUEST, return_value=_failure(412, "REVISION_CONFLICT")) as request:
+        with pytest.raises(RevisionConflictError) as caught:
+            service.update_application(
+                _APP_ID, _APP_ETAG, name="renamed", idempotency_key=_KEY
+            )
+
+    sent = request.call_args.kwargs["headers"]
+    assert request.call_count == 1
+    assert caught.value.idempotency_key == _KEY == sent["Idempotency-Key"]
+    assert caught.value.if_match == _APP_ETAG == sent["If-Match"]
+
+
+def test_a_failed_write_exposes_the_if_match_it_read(service):
     with patch(_REQUEST) as request:
         request.side_effect = [_answer(_APP), _failure(412, "REVISION_CONFLICT")]
         with pytest.raises(RevisionConflictError) as caught:
-            service.update_application(_APP_ID, name="renamed", idempotency_key=_KEY)
+            service.update_application(_APP_ID, name="renamed")
 
     sent = request.call_args.kwargs["headers"]
-    assert caught.value.idempotency_key == _KEY == sent["Idempotency-Key"]
+    assert caught.value.idempotency_key == sent["Idempotency-Key"]
     assert caught.value.if_match == _APP_ETAG == sent["If-Match"]
 
 
@@ -756,3 +769,125 @@ def test_the_client_gives_the_marker_to_the_hosted_service_only():
 def test_the_client_refuses_a_marker_with_a_line_break():
     with pytest.raises(ValueError):
         _client(client_marker="a\r\nb")
+
+
+_VERSION_CHANGES = {
+    "complete_version": lambda s, **kw: s.complete_version(
+        _APP_ID, _VERSION_ID, "up-1", "b" * 64, 1, **kw
+    ),
+    "configure_version": lambda s, **kw: s.configure_version(
+        _APP_ID, _VERSION_ID, "dist", "index.html", "static", "digest", 1, **kw
+    ),
+    "cancel_version": lambda s, **kw: s.cancel_version(_APP_ID, _VERSION_ID, **kw),
+    "retry_version": lambda s, **kw: s.retry_version(_APP_ID, _VERSION_ID, **kw),
+    "reset_upload": lambda s, **kw: s.reset_upload(_APP_ID, _VERSION_ID, **kw),
+}
+_REVISION_WRITES = {
+    **{name: entry[0] for name, entry in _APP_WRITES.items()},
+    **_VERSION_CHANGES,
+}
+
+
+@pytest.mark.parametrize("name", sorted(_REVISION_WRITES))
+def test_a_key_without_if_match_is_refused_and_nothing_is_sent(service, name):
+    with patch(_REQUEST) as request:
+        with pytest.raises(InvalidRequestError) as caught:
+            _REVISION_WRITES[name](service, idempotency_key=_KEY)
+
+    request.assert_not_called()
+    assert caught.value.code == "INVALID_REQUEST"
+    assert "idempotency_key needs if_match" in str(caught.value)
+
+
+def test_create_takes_a_key_alone_as_it_reads_no_revision(service):
+    with patch(_REQUEST, return_value=_answer(_APP, 201)) as request:
+        service.create_application(
+            "demo", "demo app", "demo-project", idempotency_key=_KEY
+        )
+
+    assert request.call_args.kwargs["headers"]["Idempotency-Key"] == _KEY
+
+
+class _Platform:
+    """The platform's replay rule: a key replays its answer only with the same If-Match.
+
+    The first answer is lost on the way back (a dropped connection), though the change was kept.
+    """
+
+    def __init__(self):
+        self.seen: dict[str, str | None] = {}
+
+    def __call__(self, **kwargs):
+        headers = kwargs["headers"]
+        key, if_match = headers["Idempotency-Key"], headers.get("If-Match")
+        if key in self.seen and self.seen[key] != if_match:
+            return _failure(409, "IDEMPOTENCY_CONFLICT")
+        first = key not in self.seen
+        self.seen[key] = if_match
+        if first:
+            raise requests.ConnectionError("connection reset")
+        return _answer(_APP)
+
+
+def test_a_lost_answer_is_replayed_with_the_key_and_if_match_of_the_error(service):
+    with patch(_REQUEST, side_effect=_Platform()):
+        with pytest.raises(requests.ConnectionError) as lost:
+            service.update_application(
+                _APP_ID, _APP_ETAG, name="renamed", idempotency_key=_KEY
+            )
+        replayed = service.update_application(
+            _APP_ID,
+            lost.value.if_match,
+            name="renamed",
+            idempotency_key=lost.value.idempotency_key,
+        )
+
+    assert (lost.value.idempotency_key, lost.value.if_match) == (_KEY, _APP_ETAG)
+    assert replayed.id == _APP_ID
+
+
+def test_a_repeat_with_a_newer_revision_is_a_conflict_as_a_key_only_retry_would_be(
+    service,
+):
+    with patch(_REQUEST, side_effect=_Platform()):
+        with pytest.raises(requests.ConnectionError):
+            service.update_application(
+                _APP_ID, _APP_ETAG, name="renamed", idempotency_key=_KEY
+            )
+        with pytest.raises(IdempotencyConflictError):
+            service.update_application(
+                _APP_ID, f'"app:{_APP_ID}:4"', name="renamed", idempotency_key=_KEY
+            )
+
+
+def test_a_change_without_an_answer_keeps_its_key_and_if_match_on_the_requests_error(
+    service,
+):
+    with patch(_REQUEST, side_effect=requests.Timeout("read timed out")) as request:
+        with pytest.raises(requests.Timeout) as caught:
+            service.delete_application(_APP_ID, _APP_ETAG)
+
+    sent = request.call_args.kwargs["headers"]
+    assert caught.value.idempotency_key == sent["Idempotency-Key"]
+    assert caught.value.if_match == _APP_ETAG == sent["If-Match"]
+
+
+def test_a_create_without_an_answer_keeps_the_callers_key(service):
+    with patch(_REQUEST, side_effect=requests.ConnectionError("reset")):
+        with pytest.raises(requests.ConnectionError) as caught:
+            service.create_application(
+                "demo", "demo app", "demo-project", idempotency_key=_KEY
+            )
+
+    assert caught.value.idempotency_key == _KEY
+    assert caught.value.if_match is None
+
+
+def test_a_read_without_an_answer_is_raised_as_it_came(service):
+    error = requests.ConnectionError("reset")
+    with patch(_REQUEST, side_effect=error):
+        with pytest.raises(requests.ConnectionError) as caught:
+            service.get_application(_APP_ID)
+
+    assert caught.value is error
+    assert not hasattr(caught.value, "idempotency_key")

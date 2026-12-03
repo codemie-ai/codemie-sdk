@@ -119,6 +119,36 @@ def _resolve_idempotency_key(key: str | None) -> str:
     return key
 
 
+def _require_if_match_with_key(
+    idempotency_key: str | None, if_match: str | None
+) -> None:
+    """Refuse a caller's key without an If-Match on a change that reads the revision.
+
+    The platform ties a key to the If-Match it came with: a repeat that reads the revision again
+    sends a newer one and is refused as ``IDEMPOTENCY_CONFLICT``, so such a key would not make a
+    retry safe. Raises ``InvalidRequestError`` (code ``INVALID_REQUEST``) before anything is sent.
+    """
+    if idempotency_key is not None and if_match is None:
+        raise InvalidRequestError(
+            "idempotency_key needs if_match: the platform ties a key to its If-Match, so a "
+            "repeat that reads the revision again would be refused as a different change",
+            code="INVALID_REQUEST",
+        )
+
+
+def _is_passing_read_failure(error: BaseException) -> bool:
+    """True for a read worth repeating while a wait lasts.
+
+    A busy service (429/503), a gateway error (502/504), or no answer at all (a dropped
+    connection or a timeout, which ``requests`` raises as itself).
+    """
+    if isinstance(error, ServiceBusyError):
+        return True
+    if isinstance(error, HostedAppError):
+        return error.status_code in (502, 504)
+    return isinstance(error, (requests.ConnectionError, requests.Timeout))
+
+
 def _validate_client_marker(marker: str | None) -> str | None:
     """A client marker is sent as a header value, so it must be one non-empty line."""
     if marker is None:
@@ -157,13 +187,19 @@ def _still_validating(version: HostedApplicationVersion) -> bool:
 def _with_upload_handle(
     error: BaseException, handle: HostedApplicationUploadHandle
 ) -> HostedAppError:
-    """Attach the position of a partial upload to the error; a foreign error is wrapped."""
+    """Attach the position of a partial upload to the error; a foreign error is wrapped.
+
+    The wrapper keeps the key and If-Match a change without an answer carries (see ``_send``).
+    """
     position = handle.model_copy()
     if isinstance(error, HostedAppError):
         error.upload_handle = position
         return error
     wrapped = HostedAppError(
-        f"Upload failed at step {handle.step}: {error}", upload_handle=position
+        f"Upload failed at step {handle.step}: {error}",
+        idempotency_key=getattr(error, "idempotency_key", None),
+        if_match=getattr(error, "if_match", None),
+        upload_handle=position,
     )
     wrapped.__cause__ = error  # also set implicitly, as it is raised inside the handler
     return wrapped
@@ -243,8 +279,12 @@ class HostedApplicationService:
     Every change sends an idempotency key. Without an ``idempotency_key`` argument the service
     generates a fresh one per call, so a retry after a timeout is not protected from running twice
     (for example, a second application is created). A caller that retries must generate one key
-    and pass the same value on every attempt; a failed change exposes the key and If-Match it sent
-    as ``idempotency_key`` and ``if_match`` on the error.
+    and pass the same value on every attempt. Changes to an existing application or version read
+    its ``etag`` when ``if_match`` is left out, which gives no lost-update protection; as the
+    platform ties a key to the If-Match it came with, those changes need ``if_match`` with
+    ``idempotency_key`` (otherwise ``InvalidRequestError``, nothing sent). A failed change exposes
+    the key and If-Match it sent as ``idempotency_key`` and ``if_match``: on the hosted error, or,
+    when no answer came, on the ``requests`` exception itself.
     """
 
     def __init__(
@@ -318,7 +358,12 @@ class HostedApplicationService:
     def _version_revision(
         self, app_id: str, version_id: str
     ) -> Callable[[], str | None]:
-        """Reads the version; gives its ``etag``, or ``None`` when the answer has none."""
+        """Reads the version; gives its ``etag``.
+
+        Versions are shown to managers only (anyone else gets a 404), and every version answer
+        carries an ``etag``, in every state; so the missing one that ``_send`` reports as
+        ``NotManagerError`` would come only from an answer that breaks that contract.
+        """
         return lambda: self.get_version(app_id, version_id).etag
 
     def _send(
@@ -371,7 +416,11 @@ class HostedApplicationService:
 
         Raises:
             HostedAppError: The matching subclass for a failed answer, with the key and If-Match
-                the change sent, or one raised before sending (a malformed key, no ``etag``)
+                the change sent, or one raised before sending (a malformed key, a key without
+                If-Match on a change that reads the revision, no ``etag``)
+            requests.RequestException: No answer (a dropped connection, a timeout). The change
+                may have reached the platform, so a change carries the ``idempotency_key`` and
+                ``if_match`` it sent on the exception, to repeat it with the same values
         """
         http_method = method.upper()
         headers: dict[str, str] = {}
@@ -385,6 +434,8 @@ class HostedApplicationService:
                 headers[_UPLOAD_GENERATION] = str(upload_generation)
             else:
                 key = _resolve_idempotency_key(idempotency_key)
+                if revision is not None:
+                    _require_if_match_with_key(idempotency_key, if_match)
                 if if_match is None and revision is not None:
                     if_match = revision()
                     if not if_match:
@@ -411,14 +462,18 @@ class HostedApplicationService:
                 stream=stream,
                 timeout=timeout,
             )
-        except requests.HTTPError as error:
-            if error.response is None:
-                raise
-            if stream:
-                _settle_streamed_error(error.response)
-            raise hosted_error_from(
-                error.response, idempotency_key=key, if_match=if_match
-            ) from error
+        except requests.RequestException as error:
+            response = getattr(error, "response", None)
+            if isinstance(error, requests.HTTPError) and response is not None:
+                if stream:
+                    _settle_streamed_error(response)
+                raise hosted_error_from(
+                    response, idempotency_key=key, if_match=if_match
+                ) from error
+            if http_method != "GET":
+                error.idempotency_key = key
+                error.if_match = if_match
+            raise
 
     def capabilities(self) -> HostedApplicationCapabilities:
         """What the caller may do. Accounts that cannot use the feature get ``view=False``."""
@@ -712,10 +767,12 @@ class HostedApplicationService:
             routing_mode: static or spa_history
             site_root_hint: Folder of the site inside a ZIP
             entrypoint_hint: Entry page inside a ZIP
-            idempotency_key: Key to repeat the request safely
+            idempotency_key: Key to repeat the request safely; needs ``if_match``
         """
-        # The key is checked first, so a malformed one sends nothing, not even the capabilities.
-        resolved_key = _resolve_idempotency_key(idempotency_key)
+        # The key and its If-Match are checked first, so a malformed key sends nothing, not even
+        # the capabilities.
+        _resolve_idempotency_key(idempotency_key)
+        _require_if_match_with_key(idempotency_key, if_match)
         self._check_upload_allowed(filename, artifact_kind, byte_size)
         body: dict[str, Any] = {
             "filename": filename,
@@ -736,7 +793,7 @@ class HostedApplicationService:
             HostedApplicationVersionStart,
             json_data=body,
             if_match=if_match,
-            idempotency_key=resolved_key,
+            idempotency_key=idempotency_key,
             revision=self._app_revision(app_id),
         )
 
@@ -844,14 +901,18 @@ class HostedApplicationService:
     ) -> HostedApplicationUploadResult:
         """Start, transfer and complete a version in one call; it is then queued for validation.
 
-        The start carries ``idempotency_key`` when given, so a retry after a lost start answer
-        replays that start instead of starting a second version; otherwise it gets a fresh key.
-        Complete carries a fresh key and the transfer none. A file path is read twice as a
-        stream, once for its sha256 and once for the transfer, so the file is never held in
-        memory. Local refusals and the server's refusals at start are those of
-        ``start_version``. An error after start carries ``upload_handle`` with the step reached
-        and the latest etags, so the caller can complete, reset or cancel the version; nothing
-        is canceled automatically.
+        The start carries ``idempotency_key`` when given (with ``if_match``, which it needs), so
+        a retry after a lost start answer replays that start instead of starting a second
+        version; otherwise it gets a fresh key. Complete carries a fresh key and the transfer
+        none. A file path is read twice as a stream, once for its sha256 and once for the
+        transfer, so the file is never held in memory. Local refusals and the server's refusals
+        at start are those of ``start_version``.
+
+        An error after start carries ``upload_handle``: the step reached, the version's latest
+        etags and generation (re-read when the step fails, best effort) and the sha256, so the
+        caller can reset, complete or cancel the version; nothing is canceled automatically.
+        Repeating the whole upload with the same key does not continue it: the replayed start
+        answers with the start's etags, which the transfer has moved.
 
         Args:
             app_id: Application id
@@ -862,18 +923,21 @@ class HostedApplicationService:
             site_root_hint: Folder of the site inside a ZIP
             entrypoint_hint: Entry page inside a ZIP
             if_match: ``etag`` of the application; read from the application when left out
-            idempotency_key: Key of the start, to repeat the whole upload safely
+            idempotency_key: Key of the start, to repeat a start whose answer was lost; needs
+                ``if_match``
 
         Returns:
             The answer of ``complete_version`` with the ``version_id`` of the started version
 
         Raises:
-            InvalidRequestError: Bytes were given without a filename, or the key is malformed;
-                nothing is sent
+            InvalidRequestError: Bytes were given without a filename, or the key is malformed
+                or comes without ``if_match``; nothing is sent
             HostedAppError: The matching subclass for a refusal; one raised after start
                 carries ``upload_handle``
         """
+        _require_if_match_with_key(idempotency_key, if_match)
         path: str | None = None
+        content = b""
         if isinstance(source, (bytes, bytearray)):
             if not filename:
                 raise InvalidRequestError(
@@ -881,12 +945,15 @@ class HostedApplicationService:
                     code="INVALID_REQUEST",
                 )
             content = bytes(source)
-            byte_size = len(content)
-            sha256 = hashlib.sha256(content).hexdigest()
         else:
             path = os.fspath(source)
             filename = filename or os.path.basename(path)
-            _artifact_kind_of(filename)
+        # Checked before the file is read, and sent as the version's artifact kind.
+        kind = _artifact_kind_of(filename)
+        if path is None:
+            byte_size = len(content)
+            sha256 = hashlib.sha256(content).hexdigest()
+        else:
             byte_size = os.stat(path).st_size
             digest = hashlib.sha256()
             with open(path, "rb") as stream:
@@ -897,7 +964,7 @@ class HostedApplicationService:
         started = self.start_version(
             app_id,
             filename,
-            _artifact_kind_of(filename),
+            kind,
             byte_size,
             if_match=if_match,
             sha256=sha256,
@@ -913,6 +980,7 @@ class HostedApplicationService:
             generation=started.generation,
             version_etag=started.version_etag,
             upload_etag=started.upload_etag,
+            sha256=sha256,
         )
 
         try:
@@ -936,6 +1004,7 @@ class HostedApplicationService:
             handle.version_etag = receipt.version_etag or handle.version_etag
             handle.upload_etag = receipt.upload_etag or handle.upload_etag
         except Exception as error:
+            self._refresh_upload_handle(app_id, handle)
             raise _with_upload_handle(error, handle)
 
         handle.step = "complete"
@@ -949,6 +1018,7 @@ class HostedApplicationService:
                 if_match=handle.version_etag,
             )
         except Exception as error:
+            self._refresh_upload_handle(app_id, handle)
             raise _with_upload_handle(error, handle)
         return HostedApplicationUploadResult(
             **queued.model_dump(), version_id=started.version_id
@@ -964,16 +1034,19 @@ class HostedApplicationService:
         """Poll a version until validation settles; ``timeout`` and ``interval`` are seconds.
 
         Polling continues while the version is queued or validating, or failed with a retryable
-        code and fewer than 3 retries. A busy service (429/503) on a poll waits the larger of
-        ``interval`` and its ``Retry-After`` and goes on; a missing version and every other
-        error propagate. The validation report is attached for ``awaiting_configuration``,
-        ``failed`` and ``rejected``. Each poll waits for the server at most 30 seconds, and the
-        wait never sleeps past its deadline.
+        code and fewer than 3 retries. The validation report is read for
+        ``awaiting_configuration``, ``failed`` and ``rejected``. Each read waits for the server
+        at most 30 seconds and never past the deadline. Until the deadline, a read that fails in
+        passing is repeated after ``interval``: a busy service (429/503, after the larger of
+        ``interval`` and its ``Retry-After``), a gateway error (502/504), or no answer at all (a
+        dropped connection or a timeout). A missing version and every other error propagate.
 
         Raises:
-            ValidationTimeoutError: Validation did not settle within ``timeout``
+            ValidationTimeoutError: Validation did not settle within ``timeout``; its cause is
+                the last read that failed in passing, if any
         """
         deadline = time.monotonic() + timeout
+        last_failure: BaseException | None = None
 
         def pause(seconds: float) -> None:
             time.sleep(max(0.0, min(seconds, deadline - time.monotonic())))
@@ -983,27 +1056,60 @@ class HostedApplicationService:
             if remaining <= 0:
                 raise ValidationTimeoutError(
                     f"Validation of version {version_id} did not settle in {timeout}s"
-                )
+                ) from last_failure
+            cap = min(remaining, _POLL_REQUEST_CAP)
             try:
-                version = self._read_version(
-                    app_id, version_id, timeout=min(remaining, _POLL_REQUEST_CAP)
-                )
-            except ServiceBusyError as busy:
-                pause(max(interval, busy.retry_after or 0))
-                continue
-            if _still_validating(version):
-                pause(interval)
-                continue
-            if version.validation_state in (
-                "awaiting_configuration",
-                "failed",
-                "rejected",
-            ):
-                return HostedApplicationValidationOutcome(
-                    version=version,
-                    report=self.get_version_validation(app_id, version_id),
-                )
-            return HostedApplicationValidationOutcome(version=version)
+                version = self._read_version(app_id, version_id, timeout=cap)
+                if _still_validating(version):
+                    pause(interval)
+                    continue
+                if version.validation_state in (
+                    "awaiting_configuration",
+                    "failed",
+                    "rejected",
+                ):
+                    report = self._send(
+                        "GET",
+                        self._path(app_id, "versions", version_id, "validation"),
+                        HostedApplicationValidationReport,
+                        params={"offset": 0, "limit": 100},
+                        timeout=cap,
+                    )
+                    return HostedApplicationValidationOutcome(
+                        version=version, report=report
+                    )
+                return HostedApplicationValidationOutcome(version=version)
+            except Exception as error:
+                if not _is_passing_read_failure(error):
+                    raise
+                last_failure = error
+                wait = interval
+                if isinstance(error, ServiceBusyError):
+                    wait = max(interval, error.retry_after or 0)
+                pause(wait)
+
+    def _refresh_upload_handle(
+        self, app_id: str, handle: HostedApplicationUploadHandle
+    ) -> None:
+        """Best effort: put the version's current etags and generation into ``handle``.
+
+        The platform moves them when it accepts a transfer, before the bytes arrive, so the
+        ones from the start no longer match after a failed transfer. A failed read leaves the
+        handle as it was.
+        """
+        try:
+            version = self._read_version(
+                app_id, handle.version_id, timeout=_POLL_REQUEST_CAP
+            )
+        except Exception:  # the caller can read the version itself
+            return
+        upload = version.upload or {}
+        if version.etag:
+            handle.version_etag = version.etag
+        if upload.get("etag"):
+            handle.upload_etag = upload["etag"]
+        if upload.get("generation") is not None:
+            handle.generation = upload["generation"]
 
     def get_version(self, app_id: str, version_id: str) -> HostedApplicationVersion:
         """Get one version with its validation state."""
@@ -1227,7 +1333,8 @@ class HostedApplicationService:
         """Restart the upload of a version: a new generation with fresh upload etags.
 
         Without ``generation`` or ``if_match`` the version is read once and its upload
-        ``generation`` and ``etag`` are used. A version without an upload raises
+        ``generation`` and ``etag`` are used; ``idempotency_key`` needs ``if_match``, as for
+        every change that reads the revision. A version without an upload raises
         ``HostedAppError`` and nothing is sent. Nothing is reset automatically.
 
         Args:
@@ -1238,6 +1345,7 @@ class HostedApplicationService:
             idempotency_key: Key to repeat the request safely
         """
         key = _resolve_idempotency_key(idempotency_key)
+        _require_if_match_with_key(idempotency_key, if_match)
         if generation is None or if_match is None:
             upload = self.get_version(app_id, version_id).upload or {}
             upload_etag = upload.get("etag")
