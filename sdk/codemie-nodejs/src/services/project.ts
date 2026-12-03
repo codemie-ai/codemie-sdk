@@ -66,6 +66,9 @@ export class ProjectService {
     };
     if (options.search !== undefined) params.search = options.search;
     if (options.sort_by !== undefined) params.sort_by = options.sort_by;
+    if (options.cli_analytics_enabled !== undefined) {
+      params.cli_analytics_enabled = flag(options.cli_analytics_enabled);
+    }
 
     const ids = options.cost_center_ids;
     if (ids?.length) {
