@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import requests
 
@@ -22,6 +22,7 @@ from ..models.workflow import (
     WorkflowRollbackResponse,
     WorkflowVersionHistoryResponse,
     Workflow,
+    WorkflowListPage,
 )
 from ..models.workflow_validation import (
     ContractCoverage,
@@ -152,6 +153,40 @@ class WorkflowService:
                 body[key] = value
         return WorkflowDryRunResult.model_validate(
             self._save("post", "/v1/workflows/validate", body, True) or {}
+        )
+
+    def dry_run_saved_workflow(
+        self, workflow_id: str, request: WorkflowUpdateRequest
+    ) -> WorkflowDryRunResult:
+        """Validate an update of a saved workflow without saving it.
+
+        Calls ``POST /v1/workflows/{workflow_id}/validate`` with
+        ``error_format=json``. The request is the one ``update`` takes, and the
+        backend runs the same validation an update would. Nothing is persisted.
+
+        Args:
+            workflow_id: ID of the saved workflow
+            request: The proposed update; only specified fields are sent
+
+        Returns:
+            WorkflowDryRunResult with ``message``, ``warnings``, ``coverage``
+            and ``warnings_truncated``. It is always truthy.
+
+        Raises:
+            ContractValidationError: The configuration failed contract
+                validation.
+            requests.HTTPError: Any other failure. A 404 may mean the workflow
+                does not exist, or the backend is older and has no validate
+                endpoint.
+        """
+        return WorkflowDryRunResult.model_validate(
+            self._save(
+                "post",
+                f"/v1/workflows/{workflow_id}/validate",
+                request.model_dump(exclude_none=True),
+                True,
+            )
+            or {}
         )
 
     def create_workflow(
@@ -322,6 +357,40 @@ class WorkflowService:
         params["filter_by_user"] = filter_by_user
 
         return self._api.get("/v1/workflows", list[Workflow], params=params)
+
+    def list_page(
+        self,
+        page: int = 0,
+        per_page: int = 10,
+        filters: dict[str, Any] | None = None,
+        scope: Literal["marketplace"] | None = None,
+        filter_by_user: bool = False,
+    ) -> WorkflowListPage:
+        """Get one page of the workflows list with its pagination.
+
+        Args:
+            page: Page number (0-based)
+            per_page: Number of items per page
+            filters: Optional filters to apply (sent as a JSON object). To filter by
+                project pass ``{"project": [...]}`` here; the endpoint has no separate
+                project parameter.
+            scope: ``"marketplace"`` for the marketplace list; omitted means the
+                workflows visible to the user
+            filter_by_user: Only workflows created by the current user
+
+        Returns:
+            WorkflowListPage with ``data`` and ``pagination`` (``total``, ``pages``)
+        """
+        params = PaginationParams(page=page, per_page=per_page).to_dict()
+        if filters:
+            params["filters"] = json.dumps(filters)
+        if scope is not None:
+            params["scope"] = scope
+        params["filter_by_user"] = filter_by_user
+
+        return self._api.get(
+            "/v1/workflows", WorkflowListPage, params=params, wrap_response=False
+        )
 
     def get(self, workflow_id: str) -> Workflow:
         """Get workflow by ID.

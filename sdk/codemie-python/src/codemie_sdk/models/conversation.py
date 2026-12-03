@@ -118,6 +118,8 @@ class HistoryItem(BaseModel):
     # WorkflowExecutionStatusEnum value, e.g. "In Progress"
     executionStatus: str | None = None
     headroom: HeadroomSavings | None = None
+    # Message outcome, e.g. "error" for an assistant message that failed
+    status: str | None = None
 
 
 class ContextItem(BaseModel):

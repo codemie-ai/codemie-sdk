@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unit tests for the global MCP configs service (list, clone, update)."""
+"""Unit tests for the global MCP configs service (list, clone, update, delete)."""
 
 from unittest.mock import MagicMock, patch
 
@@ -118,3 +118,78 @@ class TestUpdate:
             service.update("cfg-1", MCPConfigUpdateRequest(is_public=False))
 
         assert put.call_args.kwargs["json"] == {"is_public": False}
+
+
+class TestDelete:
+    def test_returns_response_body(self, service):
+        with patch("codemie_sdk.utils.http.requests.delete") as delete:
+            delete.return_value = _ok({"status": "deleted", "id": "cfg-1"})
+            result = service.delete("cfg-1")
+
+        assert delete.call_args.kwargs["url"].endswith("/v1/mcp-configs/cfg-1")
+        assert result == {"status": "deleted", "id": "cfg-1"}
+
+
+class TestLinkedCounts:
+    def test_counts_are_read_from_the_response(self):
+        parsed = MCPConfigResponse(
+            **_CONFIG,
+            linked_assistants_count=2,
+            linked_skills_count=0,
+            linked_workflows_count=1,
+        )
+        assert (
+            parsed.linked_assistants_count,
+            parsed.linked_skills_count,
+            parsed.linked_workflows_count,
+        ) == (2, 0, 1)
+
+    def test_counts_default_to_none(self):
+        parsed = MCPConfigResponse(**_CONFIG)
+        assert parsed.linked_assistants_count is None
+        assert parsed.linked_skills_count is None
+        assert parsed.linked_workflows_count is None
+
+
+class TestListPage:
+    def test_returns_page_with_total_and_sends_sort(self, service):
+        body = {"configs": [_CONFIG], "total": 4, "page": 1, "per_page": 1}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            result = service.list_page(
+                page=1, per_page=1, search="server", sort_by_usage="desc"
+            )
+
+        assert isinstance(result, MCPConfigListResponse)
+        assert result.total == 4
+        assert [c.id for c in result.configs] == ["cfg-1"]
+        assert get.call_args.kwargs["params"] == {
+            "page": 1,
+            "per_page": 1,
+            "search": "server",
+            "sort_by_usage": "desc",
+        }
+
+    def test_unset_options_are_not_sent(self, service):
+        body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            service.list_page()
+
+        assert get.call_args.kwargs["params"] == {"page": 0, "per_page": 20}
+
+    def test_category_is_sent(self, service):
+        body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            service.list_page(category="dev-tools")
+
+        assert get.call_args.kwargs["params"]["category"] == "dev-tools"
+
+    def test_list_returns_configs_of_list_page(self, service):
+        page = MCPConfigListResponse(configs=[_CONFIG], total=1, page=0, per_page=5)
+        with patch.object(service, "list_page", return_value=page) as list_page:
+            result = service.list(page=0, per_page=5, search="server")
+
+        list_page.assert_called_once_with(page=0, per_page=5, search="server")
+        assert [c.id for c in result] == ["cfg-1"]

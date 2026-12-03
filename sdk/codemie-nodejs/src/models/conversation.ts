@@ -78,6 +78,7 @@ export interface HistoryItem {
   assistantId?: string;
   thoughts?: Thought[];
   headroom?: HeadroomSavings;
+  status?: string;
 }
 
 export interface ContextItem {
