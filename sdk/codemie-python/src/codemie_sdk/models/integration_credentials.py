@@ -40,8 +40,8 @@ though the platform stores them in clear text.
 UI-only keys in the snapshot: the UI defines them, the backend does not.
 
 ``RESOURCE_KEYS`` lists the keys that hold a reference to a platform resource.
-MS Teams ``assistant_ids`` accepts at most one named assistant through
-``ResourceRef`` (accepted limit). The SDK does not cross-check ``kind`` against
+MS Teams ``assistant_ids`` can name several assistants: ``CredentialValues.resource``
+takes one ``ResourceRef`` or a list of them. The SDK does not cross-check ``kind`` against
 ``resource_type`` or a reference against ``RESOURCE_KEYS``; tools such as the
 CDK do, using ``RESOURCE_KEYS`` as data.
 

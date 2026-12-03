@@ -173,6 +173,18 @@ def test_resource_excluded_from_dumps_but_kept_in_memory():
     assert "resource" not in integration.model_dump()["credential_values"][0]
 
 
+def test_resource_accepts_a_list_and_stays_out_of_dumps():
+    from codemie_sdk.models.integration import ResourceRef
+
+    refs = [
+        ResourceRef(kind="assistant", name="first"),
+        ResourceRef(kind="assistant", name="second"),
+    ]
+    cv = CredentialValues(key="assistant_ids", value=[], resource=refs)
+    assert cv.resource == refs
+    assert cv.model_dump() == {"key": "assistant_ids", "value": []}
+
+
 def test_plain_value_dump_unchanged():
     assert CredentialValues(key="url", value="u").model_dump() == {
         "key": "url",

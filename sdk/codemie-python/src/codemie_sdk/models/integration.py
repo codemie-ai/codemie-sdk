@@ -64,14 +64,16 @@ class CredentialValues(BaseModel):
     """Model for credential values.
 
     ``resource`` is in memory only: ``exclude=True`` applies to every dump, so it
-    is never sent or round-tripped. The SDK does not resolve the name.
+    is never sent or round-tripped. The SDK does not resolve the name. A list
+    names several resources, for keys that hold more than one id such as MS Teams
+    ``assistant_ids``.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     key: str
     value: Any
-    resource: ResourceRef | None = Field(default=None, exclude=True)
+    resource: ResourceRef | list[ResourceRef] | None = Field(default=None, exclude=True)
 
 
 class Integration(BaseModel):
