@@ -15,6 +15,7 @@ See the [parity guide](../../docs/PARITY.md) for how this SDK relates to the Nod
     - [Core Methods](#core-methods)
     - [Advanced Features](#advanced-features)
     - [Prompt Variables Support](#prompt-variables-support)
+    - [Headroom (token compression)](#headroom-token-compression)
     - [Assistant Versioning](#assistant-versioning)
   - [Datasource Service](#datasource-service)
     - [Supported Datasource Types](#supported-datasource-types)
@@ -307,6 +308,54 @@ update_req = AssistantUpdateRequest(
 client.assistants.update("assistant-id", update_req)
 ```
 
+#### Headroom (token compression)
+
+Headroom compresses user messages and tool outputs before they reach the model. It takes effect on LangGraphAgent runs only. For AIToolsAgent runs the config is stored but has no effect. The backend feature must be enabled.
+
+Set it on an assistant. Leaving `headroom_config` out of an update keeps the stored value:
+```python
+from codemie_sdk.models.assistant import AssistantCreateRequest
+from codemie_sdk.models.headroom import HeadroomConfig
+
+create_req = AssistantCreateRequest(
+    name="My Assistant",
+    description="Assistant description",
+    system_prompt="Instructions.",
+    project="my_project",
+    llm_model_type="gpt-4o",
+    headroom_config=HeadroomConfig(enabled=True, strategy="balanced"),  # lossless | balanced | aggressive
+)
+client.assistants.create(create_req)
+
+assistant = client.assistants.get("assistant-id")
+print(assistant.headroom_config)
+```
+
+For a workflow, add a top-level `headroom:` key to `yaml_config`. A per-assistant override inside `assistants[]` is also set in the YAML only. Read the result back with `client.workflows.get(...)`, which exposes `headroom_config` (every field optional).
+```yaml
+headroom:
+  enabled: true
+  strategy: aggressive
+assistants:
+  - id: reviewer
+    model: gpt-4.1-mini
+    system_prompt: You review pull requests.
+```
+
+Message history items (`HistoryItem.headroom`) and `TokensUsage.headroom` carry the savings (`HeadroomSavings`: `tokens_original`, `tokens_compacted`, `tokens_saved`, `mode`, `strategy`, `calls`).
+
+Analytics methods return a 404 when the backend feature is disabled:
+```python
+from codemie_sdk.models.analytics import AnalyticsQueryParams, PaginatedAnalyticsQueryParams
+
+params = AnalyticsQueryParams(time_period="last_7_days")
+summary = client.analytics.get_headroom_summary(params)
+timeseries = client.analytics.get_headroom_timeseries(params)
+by_strategy = client.analytics.get_headroom_by_strategy(
+    PaginatedAnalyticsQueryParams(time_period="last_7_days", page=0, per_page=20)
+)
+```
+
 #### Assistant Versioning
 
 The SDK provides full assistant versioning capabilities.
@@ -410,7 +459,10 @@ jira_request = JiraDataSourceRequest(
     name="jira_kb",
     project_name="my_project",
     description="Jira project",
-    jql="project = 'MYPROJECT'"
+    jql="project = 'MYPROJECT'",
+    # Optional, off by default. Changing either on update triggers a full reindex.
+    include_attachments=True,
+    include_comments=True
 )
 result = client.datasources.create(jira_request)
 
@@ -758,6 +810,39 @@ prebuilt_workflows = client.workflows.get_prebuilt()
 ```python
 result = client.workflows.delete("workflow-id")
 ```
+
+**Typed save result, contract errors and dry-run**
+
+`create_workflow` and `update` return a `WorkflowSaveResult`. It is a `dict` of the saved workflow, as these calls returned before, so `result["id"]`, `json.dumps(result)`, `isinstance(result, dict)`, `==`, `copy`, `|`, `setdefault` and `update` work. `message`, `warnings`, `coverage` and `warnings_truncated` are attributes, and `result.data` returns the saved workflow as a plain dict. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
+
+`dry_run_workflow` returns a `WorkflowDryRunResult` (`message`, `warnings`, `coverage`, `warnings_truncated`). It has no saved workflow and is always truthy.
+
+```python
+from codemie_sdk.models.workflow_validation import ContractValidationError
+
+# Opt in to a typed error. Without typed_errors the behaviour is unchanged.
+try:
+    result = client.workflows.create_workflow(workflow_request, typed_errors=True)
+except ContractValidationError as exc:
+    for issue in exc.errors:
+        print(issue.message)
+    print(exc.warnings, exc.coverage, exc.warnings_truncated)
+
+# Validate without saving. Always raises ContractValidationError on a contract failure.
+result = client.workflows.dry_run_workflow(
+    yaml_config="your-yaml-configuration",
+    project="project-id",
+)
+print(result.warnings, result.coverage)
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dry_run_workflow` may mean the backend is older and has no validate endpoint.
+
+The workflow builder accepts `input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts`.
+
+**Runtime findings**
+
+`WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
 #### Workflow Execution
 
@@ -1375,6 +1460,27 @@ The Webhook service provides access to trigger available webhooks in CodeMie.
 # Trigger assistant/workflow/datasource by its ID
 # Data - body of the post method
 response = client.webhook.trigger("resource_id", {"key": "value"})
+```
+
+2. **Trigger a webhook with a signed delivery**
+
+Pass `raw_body` to send the exact bytes that were signed (a `str` is encoded as UTF-8), and put the signature in `extra_headers`. `raw_body` cannot be combined with `data`.
+```python
+import hashlib
+import hmac
+
+secret = "your-webhook-secret"
+body = b'{"action": "opened"}'
+signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+response = client.webhook.trigger(
+    "resource_id",
+    raw_body=body,
+    extra_headers={
+        "X-Hub-Signature-256": signature,
+        "X-GitHub-Event": "pull_request",
+    },
+)
 ```
 
 ### Vendor Services

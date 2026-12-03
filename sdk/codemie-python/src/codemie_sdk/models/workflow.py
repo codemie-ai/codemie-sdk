@@ -3,9 +3,11 @@
 from datetime import datetime
 from enum import StrEnum, Enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from codemie_sdk.models.common import User, TokensUsage
+from codemie_sdk.models.common import ListPagination, User, TokensUsage
+from codemie_sdk.models.headroom import HeadroomOverride
+from codemie_sdk.models.workflow_validation import WorkflowFinding
 
 
 class WorkflowMode(StrEnum):
@@ -69,6 +71,7 @@ class Workflow(BaseModel):
     created_by: User | None = None
     display_name: str | None = None
     required_variables: list[str] = Field(default_factory=list)
+    headroom_config: HeadroomOverride | None = None
 
 
 class WorkflowRevision(BaseModel):
@@ -159,6 +162,25 @@ class WorkflowExecution(BaseModel):
     conversation_id: str | None = None
     tokens_usage: TokensUsage | None = None
     attributes: dict[str, str] | None = None
+    # Runtime findings. These three fields depend on an unmerged backend
+    # branch; older backends omit them and the defaults apply.
+    findings: list[WorkflowFinding] = Field(default_factory=list)
+    findings_total: int | None = None
+    dropped_count: int | None = None
+
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _null_findings(cls, value: object) -> object:
+        return [] if value is None else value
+
+    def findings_by_state(self) -> dict[str, list[WorkflowFinding]]:
+        """Group ``findings`` by ``state_id``; findings without one are skipped."""
+        grouped: dict[str, list[WorkflowFinding]] = {}
+        for finding in self.findings:
+            if finding.state_id is None:
+                continue
+            grouped.setdefault(finding.state_id, []).append(finding)
+        return grouped
 
 
 class WorkflowEvaluationRequest(BaseModel):
@@ -241,3 +263,12 @@ class WorkflowGeneratorResponse(BaseModel):
 
     workflow_config: WorkflowGeneratorConfig
     workflow_id: str | None = None
+
+
+class WorkflowListPage(BaseModel):
+    """One page of the workflows list with its pagination block."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[Workflow] = Field(default_factory=list)
+    pagination: ListPagination

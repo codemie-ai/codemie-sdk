@@ -24,6 +24,7 @@ from codemie_sdk.models.admin import (
     LLMModelStatusBulkItem,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
+    WorkflowMcpRowsResyncResponse,
 )
 from codemie_sdk.models.assistant import Assistant
 from codemie_sdk.models.llm import LLMModel, ModelStatus
@@ -287,3 +288,37 @@ class TestModelStatusFields:
     def test_bulk_item_request_still_rejects_an_unknown_status(self):
         with pytest.raises(ValueError):
             LLMModelStatusBulkItem(base_name="model-a", status="preview")
+
+
+class TestResyncWorkflowMcpRows:
+    _REPORT = {
+        "dry_run": True,
+        "rewritten": 3,
+        "unchanged": 10,
+        "skipped": 0,
+        "audit_pairs": 7,
+        "audit_workflows": 5,
+        "audit_mismatches": [{"config_id": "cfg-1", "json_count": 2, "table_count": 1}],
+        "ok": False,
+    }
+
+    def test_posts_dry_run_and_reads_the_unwrapped_report(self, service):
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = _ok(self._REPORT)
+            result = service.resync_workflow_mcp_rows(dry_run=True)
+
+        assert post.call_args.kwargs["url"].endswith(
+            "/v1/admin/workflows/resync-mcp-rows"
+        )
+        assert post.call_args.kwargs["params"] == {"dry_run": "true"}
+        assert isinstance(result, WorkflowMcpRowsResyncResponse)
+        assert (result.dry_run, result.rewritten, result.ok) == (True, 3, False)
+        assert result.audit_mismatches[0].config_id == "cfg-1"
+        assert result.audit_mismatches[0].table_count == 1
+
+    def test_real_run_sends_false(self, service):
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = _ok(dict(self._REPORT, dry_run=False))
+            service.resync_workflow_mcp_rows(dry_run=False)
+
+        assert post.call_args.kwargs["params"] == {"dry_run": "false"}

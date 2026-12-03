@@ -19,6 +19,7 @@ import yaml
 from pydantic import ValidationError
 
 from codemie_sdk.models.assistant import MCPServerConfig
+from codemie_sdk.models.llm import EffortLevel
 from codemie_sdk.models.workflow import WorkflowMode
 from codemie_sdk.builders.workflow.definition import (
     WorkflowAssistant,
@@ -94,6 +95,17 @@ class TestWorkflowAssistant:
     def test_temperature_below_range_raises(self):
         with pytest.raises(ValidationError):
             WorkflowAssistant(system_prompt="p", temperature=-0.1)
+
+    def test_effort_accepts_a_level(self):
+        assistant = WorkflowAssistant(system_prompt="p", effort="low")
+        assert assistant.effort == EffortLevel.LOW
+
+    def test_effort_defaults_to_none(self):
+        assert WorkflowAssistant(system_prompt="p").effort is None
+
+    def test_unknown_effort_raises(self):
+        with pytest.raises(ValidationError):
+            WorkflowAssistant(system_prompt="p", effort="extreme")
 
     def test_missing_all_identity_fields_raises(self):
         """No system_prompt/assistant_id/name: nothing to render or resolve."""
@@ -535,6 +547,19 @@ class TestWorkflowDefinitionRender:
         assert first == second
         assert isinstance(first, str)
 
+    def test_effort_renders_as_a_plain_string(self):
+        definition = WorkflowDefinition(
+            name="demo",
+            mode=WorkflowMode.SEQUENTIAL,
+            assistants={
+                "planner": WorkflowAssistant(system_prompt="Plan.", effort="high"),
+                "coder": WorkflowAssistant(system_prompt="Code."),
+            },
+        )
+        planner, coder = yaml.safe_load(definition.to_yaml_config())["assistants"]
+        assert planner["effort"] == "high"
+        assert "effort" not in coder
+
     def test_round_trips_to_flat_assistants_and_states_lists(self):
         definition = self._build_definition()
         rendered = definition.to_yaml_config()
@@ -904,4 +929,101 @@ class TestEngineSettings:
         assert with_flag.model_dump(exclude_none=True)["override_task"] is True
         assert "override_task" not in WorkflowNextState(state_id="end").model_dump(
             exclude_none=True
+        )
+
+
+class TestContractValidationKeys:
+    def test_definition_level_keys_render_at_top_level(self):
+        definition = WorkflowDefinition(
+            name="wf",
+            mode=WorkflowMode.SEQUENTIAL,
+            save_validation="strict",
+            runtime_validation="warn",
+            require_input_contracts=True,
+        )
+        rendered = yaml.safe_load(definition.to_yaml_config())
+        assert rendered["save_validation"] == "strict"
+        assert rendered["runtime_validation"] == "warn"
+        assert rendered["require_input_contracts"] is True
+
+    def test_state_level_keys_render_under_the_state(self):
+        definition = WorkflowDefinition(
+            name="wf",
+            mode=WorkflowMode.SEQUENTIAL,
+            states=[
+                WorkflowState(
+                    id="s",
+                    assistant_id="a",
+                    next=WorkflowNextState(state_id="end"),
+                    input_schema="in_schema",
+                    save_validation="warn",
+                    runtime_validation="strict",
+                )
+            ],
+        )
+        rendered = yaml.safe_load(definition.to_yaml_config())
+        state = rendered["states"][0]
+        assert state["input_schema"] == "in_schema"
+        assert state["save_validation"] == "warn"
+        assert state["runtime_validation"] == "strict"
+        assert "save_validation" not in rendered
+
+    def test_unset_keys_are_omitted(self):
+        rendered = yaml.safe_load(
+            WorkflowDefinition(name="wf", mode=WorkflowMode.SEQUENTIAL).to_yaml_config()
+        )
+        assert "save_validation" not in rendered
+        assert "require_input_contracts" not in rendered
+
+    def test_unknown_keys_still_rejected(self):
+        with pytest.raises(ValidationError):
+            WorkflowDefinition(
+                name="wf", mode=WorkflowMode.SEQUENTIAL, validation="strict"
+            )
+        with pytest.raises(ValidationError):
+            WorkflowState(
+                id="s",
+                assistant_id="a",
+                next=WorkflowNextState(state_id="end"),
+                validation="strict",
+            )
+
+
+def test_state_input_schema_is_a_string_rendered_in_yaml():
+    import json
+
+    from codemie_sdk.builders.workflow.definition import WorkflowState
+
+    schema = json.dumps({"type": "object"})
+    definition = WorkflowDefinition(
+        name="wf",
+        mode=WorkflowMode.SEQUENTIAL,
+        states=[
+            WorkflowState(
+                id="s",
+                assistant_id="a",
+                task="t",
+                next={"state_id": "end"},
+                input_schema=schema,
+            )
+        ],
+    )
+    rendered = yaml.safe_load(definition.to_yaml_config())
+    assert rendered["states"][0]["input_schema"] == schema
+    assert isinstance(rendered["states"][0]["input_schema"], str)
+
+
+def test_state_input_schema_rejects_mapping():
+    import pytest
+    from pydantic import ValidationError
+
+    from codemie_sdk.builders.workflow.definition import WorkflowState
+
+    with pytest.raises(ValidationError):
+        WorkflowState(
+            id="s",
+            assistant_id="a",
+            task="t",
+            next={"state_id": "end"},
+            input_schema={"type": "object"},
         )

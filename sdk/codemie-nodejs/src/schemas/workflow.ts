@@ -105,3 +105,25 @@ export const WorkflowExecutionStateListParamsSchema = z
 export type WorkflowExecutionStateListParams = Partial<
   z.infer<typeof WorkflowExecutionStateListParamsSchema>
 >;
+
+/**
+ * Options for create and update. With `typedErrors` the request carries
+ * error_format=json and a contract validation failure throws ContractValidationError.
+ */
+export interface WorkflowSaveOptions {
+  typedErrors?: boolean;
+}
+
+/**
+ * Workflow dry-run parameters schema. Nothing is saved.
+ */
+export const WorkflowDryRunParamsSchema = z
+  .object({
+    yaml_config: z.string(),
+    project: z.string(),
+    mode: z.enum([WorkflowMode.SEQUENTIAL, WorkflowMode.AUTONOMOUS]).optional(),
+    name: z.string().nullish(),
+    description: z.string().nullish(),
+  })
+  .readonly();
+export type WorkflowDryRunParams = z.infer<typeof WorkflowDryRunParamsSchema>;

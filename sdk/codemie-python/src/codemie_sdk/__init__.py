@@ -105,6 +105,24 @@ from .models.analytics import (
     CliAnalyticsRepositoriesResponse,
     CliInsightsUserDetailQueryParams,
 )
+from .models.headroom import (
+    HeadroomConfig,
+    HeadroomOverride,
+    HeadroomSavings,
+    HeadroomStrategy,
+)
+from .models.workflow_validation import (
+    OUTCOME_ERROR,
+    OUTCOME_UNVERIFIED,
+    OUTCOME_WARNING,
+    ContractCoverage,
+    ContractIssue,
+    ContractIssueMeta,
+    ContractValidationError,
+    WorkflowFinding,
+    WorkflowDryRunResult,
+    WorkflowSaveResult,
+)
 from .services.customer_config_service import CustomerConfigService
 from .services.toolkit_policy import ToolkitPolicyService
 from .models.toolkit_policy import ApprovedToolkit, ToolkitPolicy
@@ -208,6 +226,17 @@ from .models.marketplace_management import (
     MarketplaceReviewActionResponse,
     MarketplaceForcePublishResponse,
     MarketplaceDecisionRequest,
+    MarketplaceCleanupBucket,
+    MarketplaceCleanupRow,
+    MarketplaceCleanupResponse,
+    MarketplaceAuditStatus,
+    MarketplaceCleanupOrderBy,
+    MarketplaceCleanupReason,
+    MarketplaceUsageTier,
+    MarketplaceVerdictKind,
+    MarketplaceGateRule,
+    MarketplaceAuditRunStatus,
+    MarketplaceSimilarPair,
 )
 from .services.marketplace_management import MarketplaceManagementService
 from .models.provisioning import (
@@ -345,6 +374,10 @@ __all__ = [
     "AnalyticsDetailResponse",
     "AnalyticsQueryParams",
     "PaginatedAnalyticsQueryParams",
+    "HeadroomConfig",
+    "HeadroomOverride",
+    "HeadroomSavings",
+    "HeadroomStrategy",
     "CliAnalyticsQueryParams",
     "CliAnalyticsSessionsQueryParams",
     "CliAnalyticsCostResponse",
@@ -430,6 +463,17 @@ __all__ = [
     "MarketplaceReviewActionResponse",
     "MarketplaceForcePublishResponse",
     "MarketplaceDecisionRequest",
+    "MarketplaceCleanupBucket",
+    "MarketplaceCleanupRow",
+    "MarketplaceCleanupResponse",
+    "MarketplaceAuditStatus",
+    "MarketplaceCleanupOrderBy",
+    "MarketplaceCleanupReason",
+    "MarketplaceUsageTier",
+    "MarketplaceVerdictKind",
+    "MarketplaceGateRule",
+    "MarketplaceAuditRunStatus",
+    "MarketplaceSimilarPair",
     "MarketplaceManagementService",
     "HostedApplication",
     "HostedApplicationCapabilities",
@@ -460,4 +504,14 @@ __all__ = [
     "SchedulerResourceRef",
     "SchedulerSchedule",
     "SchedulerService",
+    "OUTCOME_ERROR",
+    "OUTCOME_UNVERIFIED",
+    "OUTCOME_WARNING",
+    "ContractCoverage",
+    "ContractIssue",
+    "ContractIssueMeta",
+    "WorkflowSaveResult",
+    "WorkflowDryRunResult",
+    "WorkflowFinding",
+    "ContractValidationError",
 ]

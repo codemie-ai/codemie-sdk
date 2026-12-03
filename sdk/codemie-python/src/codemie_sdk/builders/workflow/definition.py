@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from ...models.assistant import MCPServerConfig
+from ...models.llm import EffortLevel
 from ...models.workflow import WorkflowMode
 
 # These models are the builder's own input surface, not API response models
@@ -115,6 +116,7 @@ class WorkflowAssistant(BaseModel):
     name: str | None = None
     model: str | None = None
     temperature: float | None = None
+    effort: EffortLevel | None = None
     system_prompt: str | None = None
     limit_tool_output_tokens: int | None = Field(default=10000)
     tools: list[WorkflowAssistantTool] = Field(default_factory=list)
@@ -130,6 +132,11 @@ class WorkflowAssistant(BaseModel):
         if value is not None and not 0 <= value <= 2:
             raise ValueError(f"Temperature value should be 0..2, but set: '{value}'")
         return value
+
+    @field_serializer("effort")
+    def serialize_effort(self, value: EffortLevel | None) -> str | None:
+        """Dump the plain level string, which ``yaml.safe_dump`` can represent."""
+        return value.value if value is not None else None
 
     @model_validator(mode="after")
     def validate_mcp_servers(self) -> "WorkflowAssistant":
@@ -378,6 +385,10 @@ class WorkflowState(BaseModel):
     resolve_dynamic_values_in_prompt: bool = False
     result_as_human_message: bool = False
     finish_iteration: bool = False
+    input_schema: str | None = None
+    save_validation: Literal["warn", "strict"] | None = None
+    # Depends on an unmerged backend branch; unset keeps the backend default.
+    runtime_validation: Literal["warn", "strict"] | None = None
 
     @model_validator(mode="after")
     def check_state_type(self) -> "WorkflowState":
@@ -425,6 +436,10 @@ class WorkflowDefinition(BaseModel):
     max_nesting_level: int | None = Field(None, ge=1)
     pool_config: WorkflowPoolConfig | None = None
     retry_policy: WorkflowEngineRetryPolicy | None = None
+    save_validation: Literal["warn", "strict"] | None = None
+    # Depends on an unmerged backend branch; unset keeps the backend default.
+    runtime_validation: Literal["warn", "strict"] | None = None
+    require_input_contracts: bool | None = None
 
     def to_yaml_config(
         self, resolve_assistant_name: Callable[[str], str] | None = None
@@ -465,6 +480,9 @@ class WorkflowDefinition(BaseModel):
             "max_nesting_level",
             "pool_config",
             "retry_policy",
+            "save_validation",
+            "runtime_validation",
+            "require_input_contracts",
         )
         values = {name: getattr(self, name) for name in names}
         return {

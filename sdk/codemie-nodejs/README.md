@@ -17,6 +17,7 @@ See the [parity guide](../../docs/PARITY.md) for how this SDK relates to the Pyt
     - [LLM Service](#llm-service)
     - [Assistant Service](#assistant-service)
       - [Core Methods](#core-methods)
+      - [Headroom (token compression)](#headroom-token-compression)
       - [Advanced Features](#advanced-features)
     - [Datasource Service](#datasource-service)
       - [Supported Datasource Types](#supported-datasource-types)
@@ -228,19 +229,54 @@ const params: AssistantUpdateParams = {
   description: "Updated description",
   system_prompt: "Updated instructions",
   project: "my_project",
-  llm_model_type: "gpt-4",
-  context: [],
-  conversation_starters: [],
-  mcp_servers: [],
-  assistant_ids: [],
-  toolkits: []
+  llm_model_type: "gpt-4"
 };
 await client.assistants.update("assistant-id", params);
 ```
-
 5. **Delete Assistant**
 ```typescript
 await client.assistants.delete("assistant-id");
+```
+
+#### Headroom (token compression)
+
+Headroom compresses user messages and tool outputs before they reach the model. It takes effect on LangGraphAgent runs only. For AIToolsAgent runs the config is stored but has no effect. The backend feature must be enabled.
+
+Set it on an assistant. Leaving `headroom_config` out of an update keeps the stored value:
+```typescript
+const params: AssistantCreateParams = {
+  name: "My Assistant",
+  description: "Assistant description",
+  system_prompt: "Instructions.",
+  project: "my_project",
+  llm_model_type: "gpt-4o",
+  toolkits: [],
+  conversation_starters: [],
+  context: [],
+  mcp_servers: [],
+  assistant_ids: [],
+  headroom_config: { enabled: true, strategy: "balanced" }, // lossless | balanced | aggressive
+};
+await client.assistants.create(params);
+
+const assistant = await client.assistants.get("assistant-id");
+console.log(assistant.headroom_config);
+```
+
+For a workflow, add a top-level `headroom:` key to `yaml_config`. A per-assistant override inside `assistants[]` is also set in the YAML only. Read the result back with `client.workflows.get(...)`, which exposes `headroom_config` (every field optional).
+```yaml
+headroom:
+  enabled: true
+  strategy: aggressive
+```
+
+Message history items (`HistoryItem.headroom`) and `TokensUsage.headroom` carry the savings (`HeadroomSavings`: `tokens_original`, `tokens_compacted`, `tokens_saved`, `mode`, `strategy`, `calls`).
+
+Analytics methods return a 404 when the backend feature is disabled:
+```typescript
+const summary = await client.analytics.getHeadroomSummary({ time_period: "last_7_days" });
+const timeseries = await client.analytics.getHeadroomTimeseries({ time_period: "last_7_days" });
+const byStrategy = await client.analytics.getHeadroomByStrategy({ time_period: "last_7_days", page: 0, per_page: 20 });
 ```
 
 #### Advanced Features
@@ -446,7 +482,10 @@ const jiraParams: JiraDataSourceCreateParams = {
   description: "Jira project",
   shared_with_project: true,
   setting_id: null,
-  jql: "project = 'MYPROJECT'"
+  jql: "project = 'MYPROJECT'",
+  // Optional, off by default. Changing either on update triggers a full reindex.
+  include_attachments: true,
+  include_comments: true
 };
 await client.datasources.create(jiraParams);
 
@@ -806,6 +845,35 @@ const prebuiltWorkflows = await client.workflows.getPrebuilt();
 ```typescript
 const result = await client.workflows.delete("workflow-id");
 ```
+
+**Typed save result, contract errors and dry-run**
+
+`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came; `data` and `id` are typed, so the saved workflow's ID reads as `result.data?.id` or `result.id`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants).
+
+```typescript
+import { ContractValidationError } from "codemie-sdk";
+
+// Opt in to a typed error. Without typedErrors the behaviour is unchanged.
+try {
+  const result = await client.workflows.create(workflowParams, { typedErrors: true });
+} catch (error) {
+  if (error instanceof ContractValidationError) {
+    console.log(error.errors, error.warnings, error.coverage, error.warnings_truncated);
+  }
+}
+
+// Validate without saving. Always throws ContractValidationError on a contract failure.
+const check = await client.workflows.dryRun({
+  yaml_config: "your-yaml-configuration",
+  project: "project-id",
+});
+```
+
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dryRun` may mean the backend is older and has no validate endpoint.
+
+**Runtime findings**
+
+Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped, and a missing list gives `{}`. `findings_total` and `dropped_count` are `undefined` when the backend left them out (runtime checks off or the read failed) and `0` when a read found nothing. `dryRun` accepts `null` for `name` and `description`. Integration warnings keep `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
 #### Workflow Execution
 

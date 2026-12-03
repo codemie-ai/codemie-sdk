@@ -8,9 +8,10 @@ from typing import Any, Type, Optional, List, Union, Dict
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 from .categories import Category
-from .common import User
+from .common import ListPagination, User
 from .integration import Integration
 from .errors import AgentErrorDetails, ToolErrorDetails
+from .headroom import HeadroomConfig
 from .llm import EffortLevel
 
 
@@ -173,6 +174,42 @@ class SubAssistantPublishSettings(BaseModel):
     toolkits: list[ToolKitDetails] | None = None
     mcp_servers: list[MCPServerDetails] | None = None
     categories: list[str] | None = Field(default_factory=list)
+
+
+class MCPServerCheckRequest(BaseModel):
+    """Request body of ``POST /v1/assistants/mcp/test``.
+
+    ``assistant_id`` names a saved assistant whose stored MCP server supplies the
+    values of masked secrets (``********``); the caller needs write access to it.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    mcp_server: MCPServerDetails
+    assistant_id: str | None = None
+
+
+class MCPServerCheckResponse(BaseModel):
+    """Result of an MCP server test."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    success: bool
+    message: str | None = None
+
+
+class NestedAssistant(BaseModel):
+    """A sub-assistant as the assistant detail returns it in ``nested_assistants``."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    name: str
+    slug: str | None = None
+    description: str | None = None
+    project: str | None = None
+    mcp_servers: list[MCPServerDetails] = Field(default_factory=list)
+    assistant_ids: list[str] = Field(default_factory=list)
 
 
 class SystemPromptHistory(BaseModel):
@@ -371,10 +408,15 @@ class Assistant(AssistantBase):
         description="Reason given by the reviewer who rejected the assistant",
     )
     hedging_config: HedgingConfig | None = None
+    headroom_config: HeadroomConfig | None = None
     interactive_enabled: bool = False
     enable_image_generation: bool | None = False
     file_attachment_enabled: bool | None = None
     disabled_context_tools: list[str] = Field(default_factory=list)
+    nested_assistants: list[NestedAssistant] | None = Field(
+        default=None,
+        description="Sub-assistants of this assistant; returned by the assistant detail only",
+    )
 
 
 class AssistantRequestBase(AssistantBase):
@@ -415,6 +457,7 @@ class AssistantRequestBase(AssistantBase):
     skip_integration_validation: bool | None = Field(default=False)
     tool_permissions: ToolPermissionsConfig | None = None
     hedging_config: HedgingConfig | None = None
+    headroom_config: HeadroomConfig | None = None
     # None (not sent) on requests so an update never resets the stored flag.
     interactive_enabled: bool | None = None
     enable_image_generation: bool | None = None
@@ -928,3 +971,18 @@ class SharableUsersResponse(BaseModel):
         default_factory=list,
         description="Internal users matching the search query that can be granted access",
     )
+
+
+class AssistantListPage(BaseModel):
+    """One page of the assistants list with its pagination block."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[AssistantBase] = Field(default_factory=list)
+    pagination: ListPagination
+
+
+class FullAssistantListPage(AssistantListPage):
+    """One page of the assistants list with full ``Assistant`` entries."""
+
+    data: list[Assistant] = Field(default_factory=list)

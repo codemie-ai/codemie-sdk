@@ -19,11 +19,16 @@ from ..models.assistant import (
     AssistantCreateResponse,
     AssistantUpdateResponse,
     BuiltinSubagent,
+    MCPServerCheckRequest,
+    MCPServerCheckResponse,
+    MCPServerDetails,
     ToolKitDetails,
     AssistantChatRequest,
     VirtualAssistantChatRequest,
     BaseModelResponse,
     AssistantBase,
+    AssistantListPage,
+    FullAssistantListPage,
     Context,
     ExportAssistantPayload,
     AssistantEvaluationRequest,
@@ -35,7 +40,7 @@ from ..models.assistant import (
     SubAssistantPublishSettings,
 )
 from ..models.common import PaginationParams
-from ..models.conversation import BaseResponse
+from ..models.conversation import BaseResponse, ConversationMetrics
 from ..utils import ApiRequestHandler, TokenSource
 from ..utils.payload import without_none
 
@@ -89,6 +94,45 @@ class AssistantService:
         model = AssistantBase if minimal_response else Assistant
         return self._api.get("/v1/assistants", list[model], params=params)
 
+    def list_page(
+        self,
+        scope: Literal["visible_to_user", "marketplace"] = "visible_to_user",
+        page: int = 0,
+        per_page: int = 12,
+        filters: dict[str, Any] | None = None,
+        sort_by: str | None = None,
+        sort_order: str = "desc",
+        minimal_response: bool = True,
+    ) -> AssistantListPage:
+        """Get one page of the assistants list with its pagination.
+
+        Args:
+            scope: Visibility scope of assistants to retrieve
+            page: Page number for pagination
+            per_page: Number of items per page
+            filters: Optional filters to apply (sent as a JSON object)
+            sort_by: Sort field; one of "usage", "likes", "dislikes", "name". None = default ordering.
+            sort_order: Sort direction; "asc" or "desc" (default "desc"). Only used when sort_by is set.
+            minimal_response: Return minimal entries (``AssistantBase``); False returns
+                full ``Assistant`` entries
+
+        Returns:
+            AssistantListPage with ``data`` and ``pagination`` (``total``, ``pages``)
+        """
+        params = PaginationParams(page=page, per_page=per_page).to_dict()
+        params["scope"] = scope
+        params["minimal_response"] = minimal_response
+        if filters:
+            params["filters"] = json.dumps(filters)
+        if sort_by is not None:
+            params["sort_by"] = sort_by
+            params["sort_order"] = sort_order
+
+        model = AssistantListPage if minimal_response else FullAssistantListPage
+        return self._api.get(
+            "/v1/assistants", model, params=params, wrap_response=False
+        )
+
     def get(self, assistant_id: str) -> Assistant:
         """Get assistant by ID.
 
@@ -110,6 +154,22 @@ class AssistantService:
             Assistant details
         """
         return self._api.get(f"/v1/assistants/slug/{slug}", Assistant)
+
+    def get_conversation_metrics(self, conversation_id: str) -> ConversationMetrics:
+        """Get token and cost totals of a conversation with an assistant or a workflow.
+
+        Args:
+            conversation_id: ID of the conversation
+
+        Returns:
+            Conversation totals; the Headroom fields are set only when Headroom saved
+            tokens in the conversation
+        """
+        return self._api.get(
+            f"/v1/assistants/metrics/{conversation_id}",
+            ConversationMetrics,
+            wrap_response=False,
+        )
 
     def create(self, request: AssistantCreateRequest) -> AssistantCreateResponse:
         """Create a new assistant.
@@ -159,6 +219,56 @@ class AssistantService:
         """
         return self._api.get(
             "/v1/assistants/tools", list[ToolKitDetails], wrap_response=False
+        )
+
+    def test_mcp_server(
+        self, mcp_server: MCPServerDetails, assistant_id: str | None = None
+    ) -> MCPServerCheckResponse:
+        """Test whether an MCP server configuration works.
+
+        Calls POST /v1/assistants/mcp/test.
+
+        Args:
+            mcp_server: MCP server configuration to test
+            assistant_id: Saved assistant whose stored MCP server supplies the values of
+                masked secrets; requires write access to that assistant
+
+        Returns:
+            MCPServerCheckResponse with ``success`` and the tester's ``message``
+        """
+        request = MCPServerCheckRequest(
+            mcp_server=mcp_server, assistant_id=assistant_id
+        )
+        return self._api.post(
+            "/v1/assistants/mcp/test",
+            MCPServerCheckResponse,
+            json_data=request.model_dump(exclude_none=True),
+            wrap_response=False,
+        )
+
+    def get_mcp_tools(
+        self, mcp_server: MCPServerDetails, assistant_id: str | None = None
+    ) -> list[ToolKitDetails]:
+        """List the tools an MCP server exposes.
+
+        Calls POST /v1/assistants/mcp_tools, with ``assistant_id`` as a query parameter
+        when given.
+
+        Args:
+            mcp_server: MCP server configuration to read the tools from
+            assistant_id: Saved assistant whose stored MCP server supplies the values of
+                masked secrets; requires write access to that assistant
+
+        Returns:
+            List holding the MCP toolkit with the server's tools
+        """
+        params = {"assistant_id": assistant_id} if assistant_id else None
+        return self._api.post(
+            "/v1/assistants/mcp_tools",
+            list[ToolKitDetails],
+            json_data=mcp_server.model_dump(exclude_none=True),
+            params=params,
+            wrap_response=False,
         )
 
     def get_context(self, project_name: str) -> list[Context]:
