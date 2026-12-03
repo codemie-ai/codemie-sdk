@@ -8,7 +8,7 @@ from typing import Any, Type, Optional, List, Union, Dict
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 from .categories import Category
-from .common import User
+from .common import ListPagination, User
 from .integration import Integration
 from .errors import AgentErrorDetails, ToolErrorDetails
 from .headroom import HeadroomConfig
@@ -971,3 +971,18 @@ class SharableUsersResponse(BaseModel):
         default_factory=list,
         description="Internal users matching the search query that can be granted access",
     )
+
+
+class AssistantListPage(BaseModel):
+    """One page of the assistants list with its pagination block."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[AssistantBase] = Field(default_factory=list)
+    pagination: ListPagination
+
+
+class FullAssistantListPage(AssistantListPage):
+    """One page of the assistants list with full ``Assistant`` entries."""
+
+    data: list[Assistant] = Field(default_factory=list)
