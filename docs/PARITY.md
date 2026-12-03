@@ -19,6 +19,7 @@ The Python SDK (`sdk/codemie-python`) and the Node.js SDK (`sdk/codemie-nodejs`)
 | Path segments | Not URL-encoded by the SDK. | Encoded with `encodeURIComponent`. |
 | Bulk remove / assign limits | No client-side cap on `bulk_remove_users_from_project`. | `bulkRemoveUsersFromProject` accepts 1 to 100 ids and `bulkAssignUsersToProject` 1 to 1000 users; anything else throws a zod error before the request. This cap is the Node contract. Python should adopt the same cap, or the backend should enforce it, to close the divergence. |
 | `project_exists` | Returns `False` only on a 404, re-raises other errors. | `projectExists` does the same with `NotFoundError`. |
+| Chat datasource override | `AssistantChatRequest.context_override` is sent as `contextOverride` on the assistant chat calls. `AssistantService.get_context` takes `completed_only`. | `AssistantChatParams` has no matching field, so the override cannot be set from the Node.js SDK yet. |
 
 ## Services and methods
 
