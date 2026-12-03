@@ -25,6 +25,7 @@ from codemie_sdk.models.integration import (
     Integration,
     IntegrationTestRequest,
     IntegrationTestResponse,
+    ResourceRef,
 )
 from codemie_sdk.models.integration_credentials import (
     ExchangeAuthTypeOptions,
@@ -114,7 +115,6 @@ def test_unknown_string_key_is_accepted():
 def test_resource_ref_kinds_match_option_enums():
     from typing import get_args
 
-    from codemie_sdk.models.integration import ResourceRef
     from codemie_sdk.models.integration_credentials import (
         SchedulerResourceTypeOptions,
         WebhookResourceTypeOptions,
@@ -127,8 +127,6 @@ def test_resource_ref_kinds_match_option_enums():
 
 @pytest.mark.parametrize("method", ["create", "update", "test"])
 def test_resource_is_never_sent(service, method):
-    from codemie_sdk.models.integration import ResourceRef
-
     def build(with_ref: bool) -> list[CredentialValues]:
         extra = (
             {"resource": ResourceRef(kind="assistant", name="bot")} if with_ref else {}
@@ -159,8 +157,6 @@ def test_resource_is_never_sent(service, method):
 
 
 def test_resource_excluded_from_dumps_but_kept_in_memory():
-    from codemie_sdk.models.integration import ResourceRef
-
     ref = ResourceRef(kind="workflow", name="flow")
     cv = CredentialValues(key="resource_id", value="x", resource=ref)
     assert cv.resource is ref
@@ -174,8 +170,6 @@ def test_resource_excluded_from_dumps_but_kept_in_memory():
 
 
 def test_resource_accepts_a_list_and_stays_out_of_dumps():
-    from codemie_sdk.models.integration import ResourceRef
-
     refs = [
         ResourceRef(kind="assistant", name="first"),
         ResourceRef(kind="assistant", name="second"),

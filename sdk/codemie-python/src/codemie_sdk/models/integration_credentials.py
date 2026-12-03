@@ -510,6 +510,11 @@ SECRET_KEYS: frozenset[str] = frozenset(
 )
 
 
+_DEFINED_KEYS: Mapping[CredentialTypes, frozenset[str]] = MappingProxyType(
+    {t: frozenset(m.value for m in enum_cls) for t, enum_cls in KEY_ENUMS.items()}
+)
+
+
 def is_secret_key(credential_type: CredentialTypes, key: str) -> bool:
     """Tell whether a credential key holds a secret.
 
@@ -517,8 +522,7 @@ def is_secret_key(credential_type: CredentialTypes, key: str) -> bool:
     secret. A key is not secret only when the type defines it and it is not in
     ``SECRET_KEYS``.
     """
-    enum_cls = KEY_ENUMS.get(credential_type)
-    if enum_cls is None or key not in {m.value for m in enum_cls}:
+    if key not in _DEFINED_KEYS.get(credential_type, frozenset()):
         return True
     return key in SECRET_KEYS
 

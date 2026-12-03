@@ -19,6 +19,8 @@ import json
 from enum import Enum
 from pathlib import Path
 
+import pytest
+
 from codemie_sdk.models.integration import CredentialTypes
 from codemie_sdk.models.integration_credentials import (
     KEY_ENUMS,
@@ -178,8 +180,6 @@ def test_members_behave_as_plain_strings():
 
 
 def test_registries_are_read_only():
-    import pytest
-
     with pytest.raises(TypeError):
         KEY_ENUMS[CredentialTypes.JIRA] = None
     with pytest.raises(TypeError):
@@ -205,14 +205,18 @@ def test_secret_like_keys_are_in_secret_keys():
         if _is_secret_like(member.value) and member.value not in SECRET_KEYS
     }
     assert missing == set()
-    assert "secure_header_value" in SECRET_KEYS
 
 
 def compare_secret_keys(snapshot: dict) -> list[str]:
-    """Return differences between SECRET_KEYS and the snapshot sensitive list."""
+    """Return differences between SECRET_KEYS and the snapshot.
+
+    ``sensitive`` is the platform's masked list; ``sdk_extra_secret`` holds keys
+    the platform stores in clear text but the SDK treats as secret.
+    """
     sensitive = snapshot["sensitive"]
-    assert sensitive and SECRET_KEYS
-    return _set_diff("secret keys", set(sensitive), set(SECRET_KEYS))
+    extra = snapshot["sdk_extra_secret"]
+    assert sensitive and extra and SECRET_KEYS
+    return _set_diff("secret keys", set(sensitive) | set(extra), set(SECRET_KEYS))
 
 
 def test_secret_keys_match_snapshot():
@@ -226,11 +230,12 @@ def test_secret_keys_drift_is_detected():
     removed = copy.deepcopy(SNAPSHOT)
     removed["sensitive"].remove("password")
     assert any("password" in p for p in compare_secret_keys(removed))
+    extra = copy.deepcopy(SNAPSHOT)
+    extra["sdk_extra_secret"].append("brand_new_extra")
+    assert any("brand_new_extra" in p for p in compare_secret_keys(extra))
 
 
 def test_secret_keys_missing_snapshot_field_raises():
-    import pytest
-
     with pytest.raises(KeyError):
         compare_secret_keys({})
 
@@ -293,15 +298,11 @@ def test_resource_keys_drift_is_detected():
 
 
 def test_resource_keys_missing_snapshot_field_raises():
-    import pytest
-
     with pytest.raises(KeyError):
         compare_resource_keys({})
 
 
 def test_resource_keys_other_types_absent_and_read_only():
-    import pytest
-
     assert CredentialTypes.GIT not in RESOURCE_KEYS
     with pytest.raises(TypeError):
         RESOURCE_KEYS[CredentialTypes.GIT] = frozenset()

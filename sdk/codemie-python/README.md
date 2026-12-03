@@ -26,6 +26,7 @@ See the [parity guide](../../docs/PARITY.md) for how this SDK relates to the Nod
     - [Integration Types](#integration-types)
     - [Core Methods](#core-methods-2)
     - [Credential Key Enums](#credential-key-enums)
+    - [Secret Keys and Resource References](#secret-keys-and-resource-references)
     - [Best Practices for Integrations](#best-practices-for-integrations)
   - [Project Service](#project-service)
   - [Workflow Service](#workflow-service)
@@ -724,6 +725,36 @@ The enums are optional. Enum members work like normal strings, and plain strings
 **Option enums** are available for the select fields of A2A, Confluence, Email, Git, Jira, MSExchange, Scheduler, SQL and Webhook.
 
 To look enums up in code, use `KEY_ENUMS` (integration type to key enum) and `OPTION_ENUMS` (`(integration type, key name)` to option enum).
+
+#### Secret Keys and Resource References
+
+`is_secret_key(integration_type, key)` tells whether a credential key holds a secret, so a tool can decide whether a value is safe to write in a file. Enum members and plain strings give the same answer. A key the SDK does not know for that type is treated as secret.
+
+```python
+from codemie_sdk import CredentialTypes, WebhookKeys, is_secret_key
+
+is_secret_key(CredentialTypes.WEBHOOK, WebhookKeys.GITLAB_WEBHOOK_TOKEN)  # True
+is_secret_key(CredentialTypes.WEBHOOK, "not_a_known_key")  # True
+```
+
+`SECRET_KEYS` is the single list of secret key names. `RESOURCE_KEYS` maps an integration type to the keys that hold the id of another resource: `resource_id` for Webhook and Scheduler, `assistant_ids` for MSTeams.
+
+`CredentialValues.resource` takes a `ResourceRef` (or a list of them) that names an assistant, workflow or datasource instead of its id. Two things to know:
+
+- `resource` is never sent to the platform. It stays in memory only.
+- The SDK does not resolve the name. `value` must still hold the resolved id before you call `create`, `update` or `test`. A `CredentialValues` with `value=None` and a `resource` passes validation and is sent without a usable value, so resolve the name first.
+
+```python
+from codemie_sdk import CredentialValues, ResourceRef, WebhookKeys
+
+# Placeholder until your tool resolves the workflow name to its id.
+values = CredentialValues(
+    key=WebhookKeys.RESOURCE_ID,
+    value=None,
+    resource=ResourceRef(kind="workflow", name="nightly-report"),
+)
+values.value = resolved_workflow_id  # set this before sending
+```
 
 #### Best Practices for Integrations
 
