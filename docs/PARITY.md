@@ -30,6 +30,8 @@ The Python SDK (`sdk/codemie-python`) and the Node.js SDK (`sdk/codemie-nodejs`)
 
 "Both" lists methods present on both sides under the naming rule (shown in Node form). "Python only" lists the Python names missing in Node. "Node only" lists Node methods with no same-named Python method (mostly renamed, for example `createProvider` versus `create_provider_datasource`). A row with `(gap)` has no Node module at all.
 
+Project listing (`list_projects` / `listProjects`) supports the `cli_analytics_enabled` filter in both SDKs.
+
 New in this change: `project_exists` / `projectExists` (both SDKs), the whole Node `ProjectService` (`client.projects`) the admin methods of the Node `UserService`, and the later Python additions `update_allowed_models`, `reset_allowed_models`, `list_projects(cost_center_ids)`, `list_projects(budget_category)` (Python only for now; Node `listProjects` does not take the filter yet), `remap_user` and `get_admin_user_conversation`.
 
 | Python module | Node module | Both | Python only | Node only |
