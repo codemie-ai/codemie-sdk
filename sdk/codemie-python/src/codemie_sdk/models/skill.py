@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .assistant import MCPServerDetails
-from .common import User
+from .common import ListPagination, User
 
 
 class SkillVisibility(str, Enum):
@@ -154,15 +154,8 @@ class SkillReactionResponse(BaseModel):
     resource_type: str | None = Field(None, alias="resourceType")
 
 
-class SkillPagination(BaseModel):
-    """Shared pagination envelope for skills statistics endpoints."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    page: int
-    per_page: int
-    total: int
-    pages: int
+# Kept as a name for backward compatibility; the envelope is the shared ListPagination.
+SkillPagination = ListPagination
 
 
 class SkillEventRequest(BaseModel):

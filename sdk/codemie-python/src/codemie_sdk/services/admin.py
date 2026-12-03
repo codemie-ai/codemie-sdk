@@ -241,8 +241,15 @@ class AdminService:
         nothing is written and ``rewritten`` is the number a real run would rewrite.
         The platform refuses the call with 409 while another re-sync is running.
 
+        Note: the SDK defaults to ``dry_run=True`` while the endpoint defaults to
+        ``False``, so a call without arguments only reports. Pass ``dry_run=False``
+        to write the rows::
+
+            report = client.admin.resync_workflow_mcp_rows(dry_run=True)
+            result = client.admin.resync_workflow_mcp_rows(dry_run=False)
+
         Args:
-            dry_run: Report only, write nothing (default True)
+            dry_run: Report only, write nothing (default True; pass False to write)
 
         Returns:
             The re-sync counters and the audit result

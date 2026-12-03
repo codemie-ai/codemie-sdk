@@ -177,3 +177,19 @@ class TestListPage:
             service.list_page()
 
         assert get.call_args.kwargs["params"] == {"page": 0, "per_page": 20}
+
+    def test_category_is_sent(self, service):
+        body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            service.list_page(category="dev-tools")
+
+        assert get.call_args.kwargs["params"]["category"] == "dev-tools"
+
+    def test_list_returns_configs_of_list_page(self, service):
+        page = MCPConfigListResponse(configs=[_CONFIG], total=1, page=0, per_page=5)
+        with patch.object(service, "list_page", return_value=page) as list_page:
+            result = service.list(page=0, per_page=5, search="server")
+
+        list_page.assert_called_once_with(page=0, per_page=5, search="server")
+        assert [c.id for c in result] == ["cfg-1"]

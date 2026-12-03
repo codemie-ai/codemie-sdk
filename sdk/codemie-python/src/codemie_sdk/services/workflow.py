@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import requests
 
@@ -329,15 +329,20 @@ class WorkflowService:
         page: int = 0,
         per_page: int = 10,
         filters: dict[str, Any] | None = None,
-        scope: str | None = None,
+        scope: Literal["marketplace"] | None = None,
+        filter_by_user: bool = False,
     ) -> WorkflowListPage:
         """Get one page of the workflows list with its pagination.
 
         Args:
             page: Page number (0-based)
             per_page: Number of items per page
-            filters: Optional filters to apply (sent as a JSON object)
-            scope: Optional list scope; omitted means the server default
+            filters: Optional filters to apply (sent as a JSON object). To filter by
+                project pass ``{"project": [...]}`` here; the endpoint has no separate
+                project parameter.
+            scope: ``"marketplace"`` for the marketplace list; omitted means the
+                workflows visible to the user
+            filter_by_user: Only workflows created by the current user
 
         Returns:
             WorkflowListPage with ``data`` and ``pagination`` (``total``, ``pages``)
@@ -347,6 +352,7 @@ class WorkflowService:
             params["filters"] = json.dumps(filters)
         if scope is not None:
             params["scope"] = scope
+        params["filter_by_user"] = filter_by_user
 
         return self._api.get(
             "/v1/workflows", WorkflowListPage, params=params, wrap_response=False

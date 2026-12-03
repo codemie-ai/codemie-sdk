@@ -65,17 +65,7 @@ class MCPConfigsService:
         Returns:
             List of MCPConfigResponse.
         """
-        params: dict = {"page": page, "per_page": per_page}
-        if search:
-            params["search"] = search
-
-        response = self._api.get(
-            "/v1/mcp-configs",
-            MCPConfigListResponse,
-            params=params,
-            wrap_response=False,
-        )
-        return response.configs
+        return self.list_page(page=page, per_page=per_page, search=search).configs
 
     def list_page(
         self,
@@ -85,6 +75,7 @@ class MCPConfigsService:
         sort_by_usage: Literal["asc", "desc"] | None = None,
         is_public: bool | None = None,
         active_only: bool | None = None,
+        category: str | None = None,
     ) -> MCPConfigListResponse:
         """List global MCP configuration entries as one page with its total.
 
@@ -97,6 +88,8 @@ class MCPConfigsService:
                 users get name order.
             is_public: Optional public/private filter.
             active_only: Only active configurations (the server default is True).
+            category: Optional category filter, applied by the server so ``total``
+                counts only that category.
 
         Returns:
             MCPConfigListResponse with ``configs``, ``total``, ``page`` and ``per_page``.
@@ -110,6 +103,8 @@ class MCPConfigsService:
             params["is_public"] = is_public
         if active_only is not None:
             params["active_only"] = active_only
+        if category is not None:
+            params["category"] = category
 
         return self._api.get(
             "/v1/mcp-configs",

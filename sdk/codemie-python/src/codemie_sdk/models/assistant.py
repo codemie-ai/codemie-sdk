@@ -980,3 +980,9 @@ class AssistantListPage(BaseModel):
 
     data: list[AssistantBase] = Field(default_factory=list)
     pagination: ListPagination
+
+
+class FullAssistantListPage(AssistantListPage):
+    """One page of the assistants list with full ``Assistant`` entries."""
+
+    data: list[Assistant] = Field(default_factory=list)

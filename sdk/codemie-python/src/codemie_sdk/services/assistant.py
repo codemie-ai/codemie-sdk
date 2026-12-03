@@ -28,6 +28,7 @@ from ..models.assistant import (
     BaseModelResponse,
     AssistantBase,
     AssistantListPage,
+    FullAssistantListPage,
     Context,
     ExportAssistantPayload,
     AssistantEvaluationRequest,
@@ -99,26 +100,37 @@ class AssistantService:
         page: int = 0,
         per_page: int = 12,
         filters: dict[str, Any] | None = None,
+        sort_by: str | None = None,
+        sort_order: str = "desc",
+        minimal_response: bool = True,
     ) -> AssistantListPage:
-        """Get one page of the assistants list (minimal entries) with its pagination.
+        """Get one page of the assistants list with its pagination.
 
         Args:
             scope: Visibility scope of assistants to retrieve
             page: Page number for pagination
             per_page: Number of items per page
             filters: Optional filters to apply (sent as a JSON object)
+            sort_by: Sort field; one of "usage", "likes", "dislikes", "name". None = default ordering.
+            sort_order: Sort direction; "asc" or "desc" (default "desc"). Only used when sort_by is set.
+            minimal_response: Return minimal entries (``AssistantBase``); False returns
+                full ``Assistant`` entries
 
         Returns:
             AssistantListPage with ``data`` and ``pagination`` (``total``, ``pages``)
         """
         params = PaginationParams(page=page, per_page=per_page).to_dict()
         params["scope"] = scope
-        params["minimal_response"] = True
+        params["minimal_response"] = minimal_response
         if filters:
             params["filters"] = json.dumps(filters)
+        if sort_by is not None:
+            params["sort_by"] = sort_by
+            params["sort_order"] = sort_order
 
+        model = AssistantListPage if minimal_response else FullAssistantListPage
         return self._api.get(
-            "/v1/assistants", AssistantListPage, params=params, wrap_response=False
+            "/v1/assistants", model, params=params, wrap_response=False
         )
 
     def get(self, assistant_id: str) -> Assistant:
