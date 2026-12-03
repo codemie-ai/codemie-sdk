@@ -2,6 +2,7 @@
 
 import json
 from typing import Literal
+from urllib.parse import quote
 
 from ..models.analytics import (
     AnalyticsDetailResponse,
@@ -177,7 +178,7 @@ class AnalyticsService:
             zero-filled buckets, and the all-time unique users and last open
         """
         return self._api.get(
-            f"/v1/analytics/hosted-applications/{app_id}/usage",
+            f"/v1/analytics/hosted-applications/{quote(app_id, safe='')}/usage",
             HostedUsageAppResponse,
             params={"view": view},
             wrap_response=False,

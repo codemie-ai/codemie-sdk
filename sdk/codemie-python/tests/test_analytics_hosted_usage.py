@@ -1,6 +1,6 @@
 from unittest.mock import MagicMock, patch
 
-from codemie_sdk.models.analytics import HostedUsageQueryParams
+from codemie_sdk.models.analytics import HostedUsageAppResponse, HostedUsageQueryParams
 from codemie_sdk.models.hosted_application import HostedApplication
 from codemie_sdk.services.analytics import AnalyticsService
 
@@ -110,3 +110,60 @@ def test_hosted_application_reads_unique_users_count():
         ).unique_users_count
         is None
     )
+
+
+def test_hosted_usage_query_params_expose_only_the_route_filters():
+    assert "assistant_id" not in HostedUsageQueryParams.model_fields
+    assert "client_source" not in HostedUsageQueryParams.model_fields
+    assert set(
+        HostedUsageQueryParams(time_period="last_7_days", users="a@b.c").model_dump(
+            exclude_none=True
+        )
+    ) == {"time_period", "users", "page", "per_page"}
+
+
+def test_get_hosted_application_usage_encodes_the_app_id_in_the_path():
+    service = AnalyticsService("https://api.example.com", "token")
+    body = {
+        "app_id": "a/b?view=weekly_6m",
+        "view": "weekly_6m",
+        "interval": "week",
+        "period_start": "2026-06-01T00:00:00+00:00",
+        "period_end": "2026-12-01T00:00:00+00:00",
+        "buckets": [],
+        "all_time_unique_users": 0,
+    }
+
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        service.get_hosted_application_usage("a/b?view=weekly_6m", "weekly_6m")
+
+    kwargs = get.call_args.kwargs
+    assert kwargs["url"] == (
+        "https://api.example.com/v1/analytics/hosted-applications/"
+        "a%2Fb%3Fview%3Dweekly_6m/usage"
+    )
+    assert kwargs["params"] == {"view": "weekly_6m"}
+
+
+def test_hosted_usage_app_response_accepts_a_view_and_interval_added_later():
+    parsed = HostedUsageAppResponse.model_validate(
+        {
+            "app_id": _APP_ID,
+            "view": "monthly_12m",
+            "interval": "month",
+            "period_start": "2026-01-01T00:00:00+00:00",
+            "period_end": "2026-12-01T00:00:00+00:00",
+            "all_time_unique_users": 0,
+        }
+    )
+
+    assert parsed.view == "monthly_12m"
+    assert parsed.interval == "month"
+
+
+def test_hosted_usage_models_are_exported_from_the_package_root():
+    from codemie_sdk import HostedUsageAppResponse as Root, HostedUsageQueryParams as P
+
+    assert Root is HostedUsageAppResponse
+    assert P is HostedUsageQueryParams

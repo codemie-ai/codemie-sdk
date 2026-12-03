@@ -199,12 +199,14 @@ class RunAttributesQueryParams(PaginatedAnalyticsQueryParams):
         return value
 
 
-class HostedUsageQueryParams(PaginatedAnalyticsQueryParams):
+class HostedUsageQueryParams(AnalyticsQueryParams):
     """Query parameters of the hosted application usage list.
 
     Pages are zero-indexed. Without ``sort`` the platform ranks by opens.
     """
 
+    page: int = Field(0, description="Zero-indexed page number")
+    per_page: int = Field(20, description="Items per page")
     sort: Literal["opens", "unique_users"] | None = Field(
         None, description='Sort key, descending: "opens" or "unique_users"'
     )
@@ -473,8 +475,8 @@ class HostedUsageAppResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     app_id: str = Field(description="Hosted application id")
-    view: Literal["daily_30d", "weekly_6m"] = Field(description="The view asked for")
-    interval: Literal["day", "week"] = Field(description="Bucket size of the histogram")
+    view: str = Field(description="The view asked for")
+    interval: str = Field(description="Bucket size of the histogram")
     period_start: str = Field(description="Start of the window (ISO 8601, UTC)")
     period_end: str = Field(description="End of the window (ISO 8601, UTC)")
     period_available: bool = Field(
