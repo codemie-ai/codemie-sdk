@@ -1,7 +1,7 @@
 """Models for analytics-related data structures."""
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -197,6 +197,19 @@ class RunAttributesQueryParams(PaginatedAnalyticsQueryParams):
         if isinstance(value, dict):
             return json.dumps(value)
         return value
+
+
+class HostedUsageQueryParams(AnalyticsQueryParams):
+    """Query parameters of the hosted application usage list.
+
+    Pages are zero-indexed. Without ``sort`` the platform ranks by opens.
+    """
+
+    page: int = Field(0, description="Zero-indexed page number")
+    per_page: int = Field(20, description="Items per page")
+    sort: Literal["opens", "unique_users"] | None = Field(
+        None, description='Sort key, descending: "opens" or "unique_users"'
+    )
 
 
 class CliInsightsUserDetailQueryParams(AnalyticsQueryParams):
@@ -420,3 +433,63 @@ class CliAnalyticsRepositoriesResponse(BaseModel):
 
     data: CliAnalyticsRepositoriesData
     metadata: CliAnalyticsMetadata
+
+
+# ── Hosted application usage: /v1/analytics/hosted-applications/* ────────────
+
+
+class HostedUsageListData(TabularData):
+    """Tabular data of the hosted usage list; unknown keys are kept."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class HostedUsageListResponse(TabularResponse):
+    """Response of GET /v1/analytics/hosted-applications/usage.
+
+    Rows are plain dicts, so every column the platform sends is kept; unknown
+    keys are kept as well, so a caller can check the raw body.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    data: HostedUsageListData = Field(description="Tabular data")
+
+
+class HostedUsageBucket(BaseModel):
+    """Opens and unique users inside one UTC day or week."""
+
+    model_config = ConfigDict(extra="allow")
+
+    start: str = Field(description="First UTC day of the bucket (YYYY-MM-DD)")
+    opens: int = Field(description="Opens in the bucket")
+    unique_users: int = Field(description="Distinct users who opened it in the bucket")
+
+
+class HostedUsageAppResponse(BaseModel):
+    """Usage of one hosted application, for the chosen view.
+
+    Unknown keys are kept, so a caller can check the raw body.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    app_id: str = Field(description="Hosted application id")
+    view: str = Field(description="The view asked for")
+    interval: str = Field(description="Bucket size of the histogram")
+    period_start: str = Field(description="Start of the window (ISO 8601, UTC)")
+    period_end: str = Field(description="End of the window (ISO 8601, UTC)")
+    period_available: bool = Field(
+        True, description="False when the period figures could not be read"
+    )
+    opens: int | None = Field(None, description="Opens in the window")
+    unique_users: int | None = Field(
+        None, description="Distinct users who opened it in the window"
+    )
+    buckets: list[HostedUsageBucket] = Field(
+        default_factory=list, description="One entry per day or week, zero-filled"
+    )
+    all_time_unique_users: int = Field(description="Distinct users who ever opened it")
+    last_opened_at: str | None = Field(
+        None, description="Last open (ISO 8601), all time"
+    )

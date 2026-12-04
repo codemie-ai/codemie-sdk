@@ -8,15 +8,55 @@ from typing import (
     get_origin,
     get_args,
 )
+import re
 import requests
 import logging
 from functools import wraps
+
+from ..exceptions import ToolkitNotApprovedError
 
 T = TypeVar("T")
 
 TokenSource = str | Callable[[], str]
 
 logger = logging.getLogger(__name__)
+
+
+_NOT_APPROVED_MARKER = "is not approved by platform policy"
+_TOOL_RE = re.compile(r"Tool '([^']+)' (?:in|does not belong to) toolkit '([^']+)'")
+_TOOLKIT_RE = re.compile(r"Toolkit '([^']+)'")
+
+
+def _raise_for_status(response: requests.Response) -> None:
+    """Like ``response.raise_for_status()`` but raises ToolkitNotApprovedError
+    for the 400 refusals produced by the toolkit-management policy."""
+    if response.status_code == 400:
+        message = None
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                error = body.get("error")
+                if isinstance(error, dict):
+                    message = error.get("message")
+                if message is None:
+                    message = body.get("message")
+        except Exception:
+            message = None
+        if isinstance(message, str) and _NOT_APPROVED_MARKER in message:
+            tool_match = _TOOL_RE.search(message)
+            if tool_match:
+                raise ToolkitNotApprovedError(
+                    message,
+                    toolkit=tool_match.group(2),
+                    tool=tool_match.group(1),
+                    response=response,
+                )
+            toolkit_match = _TOOLKIT_RE.search(message)
+            if toolkit_match:
+                raise ToolkitNotApprovedError(
+                    message, toolkit=toolkit_match.group(1), response=response
+                )
+    response.raise_for_status()
 
 
 def _describe_body(json_data: Any) -> str:
@@ -191,7 +231,7 @@ class ApiRequestHandler:
             params=params,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
 
         if response_model is None or response_model is requests.Response:
             return response
@@ -243,7 +283,7 @@ class ApiRequestHandler:
             stream=stream,
         )
         if raise_on_error:
-            response.raise_for_status()
+            _raise_for_status(response)
 
         if stream:
             return response
@@ -287,7 +327,7 @@ class ApiRequestHandler:
             files=files,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
 
         return self._parse_response(response, response_model, wrap_response)
 
@@ -321,7 +361,7 @@ class ApiRequestHandler:
             files=files,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
 
         return self._parse_response(response, response_model, wrap_response)
 
@@ -359,7 +399,7 @@ class ApiRequestHandler:
             params=params,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return self._parse_response(response, response_model, wrap_response)
 
     @log_request
@@ -391,7 +431,7 @@ class ApiRequestHandler:
             params=params,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
         return self._parse_response(response, response_model, wrap_response)
 
     @log_request
@@ -423,7 +463,7 @@ class ApiRequestHandler:
             json=json_data,
             verify=self._verify_ssl,
         )
-        response.raise_for_status()
+        _raise_for_status(response)
 
         return self._parse_response(response, response_model, wrap_response)
 
@@ -437,6 +477,8 @@ class ApiRequestHandler:
         data: str | bytes | None = None,
         extra_headers: dict[str, str] | None = None,
         wrap_response: bool = True,
+        stream: bool = False,
+        timeout: float | tuple[float, float] | None = None,
     ) -> T:
         """Makes a request with any method and extra headers, and parses the response.
 
@@ -454,6 +496,9 @@ class ApiRequestHandler:
             data: Raw request body for non-JSON payloads; set its Content-Type via extra_headers
             extra_headers: Additional HTTP headers; they replace the defaults of the same name
             wrap_response: Whether response is wrapped in 'data' field
+            stream: Whether to leave the body unread, for a caller that reads it in chunks;
+                use it with requests.Response as response_model
+            timeout: Seconds to wait for the server, as for ``requests``; None waits without limit
 
         Returns:
             Parsed response object or list of objects, or the raw Response
@@ -473,6 +518,8 @@ class ApiRequestHandler:
                 params=params,
                 data=data,
                 verify=self._verify_ssl,
+                stream=stream,
+                timeout=timeout,
             )
             response.raise_for_status()
 

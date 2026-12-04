@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import axios from "axios";
 import { KeycloakCredentials } from "../../../src/auth/credentials";
 import { CodeMieClient, type CodeMieClientConfig } from "../../../src/client/client";
+import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { ProjectService } from "../../../src/services/project";
+
+type SentRequest = { method?: string; url?: string; headers?: Record<string, unknown> };
+const mockAxiosRequest = jest.fn<(config: SentRequest) => Promise<unknown>>();
 
 jest.mock("axios", () => ({
   create: jest.fn().mockImplementation(() => ({
@@ -9,6 +14,7 @@ jest.mock("axios", () => ({
       response: { use: jest.fn() },
       request: { use: jest.fn() },
     },
+    request: (config: SentRequest) => mockAxiosRequest(config),
   })),
   post: jest.fn(),
   get: jest.fn(),
@@ -189,6 +195,72 @@ describe("CodeMieClient", () => {
       await client.refreshToken();
 
       expect((ProjectService as unknown as jest.Mock).mock.calls.length).toBeGreaterThan(before);
+    });
+  });
+
+  describe("hostedApplications", () => {
+    const marker = "codemie-cli/1.2.3";
+    const markerNames = (headers: Record<string, unknown> | undefined) =>
+      Object.keys(headers ?? {}).filter((name) => name.toLowerCase() === "x-codemie-client");
+    const defaultHeaders = () =>
+      (axios.create as unknown as jest.Mock).mock.calls.map(
+        ([config]) => (config as { headers?: Record<string, unknown> }).headers,
+      );
+    const sent = () => mockAxiosRequest.mock.calls.map(([config]) => config);
+
+    beforeEach(() => {
+      mockAxiosRequest.mockReset();
+      mockAxiosRequest.mockResolvedValue({ status: 200, headers: {}, data: {} });
+    });
+
+    it("should expose a HostedApplicationService and rebuild it on refresh", async () => {
+      keycloakCredentialsMock.getToken.mockResolvedValue("token" as never);
+      const before = client.hostedApplications;
+      expect(before).toBeInstanceOf(HostedApplicationService);
+
+      await client.refreshToken();
+
+      expect(client.hostedApplications).toBeInstanceOf(HostedApplicationService);
+      expect(client.hostedApplications).not.toBe(before);
+    });
+
+    it("should expose it with cookie authentication too", () => {
+      const cookieClient = new CodeMieClient({
+        codemie_api_domain: "https://api.example.com",
+        cookies: { SESSION: "test" },
+      });
+
+      expect(cookieClient.hostedApplications).toBeInstanceOf(HostedApplicationService);
+    });
+
+    it("should send the marker once on hosted writes only, also after refreshServices", async () => {
+      keycloakCredentialsMock.getToken.mockResolvedValue("token" as never);
+      const marked = new CodeMieClient({ ...mockConfig, clientMarker: marker });
+      await marked.refreshToken();
+
+      await marked.hostedApplications.createApplication({
+        name: "Demo",
+        description: "An app",
+        project: "demo",
+      });
+      await marked.hostedApplications.capabilities();
+      await marked.skills.get("skill-1");
+      await marked.skills.delete("skill-1");
+
+      const [hostedWrite, hostedRead, otherRead, otherWrite] = sent();
+      expect(hostedWrite.method).toBe("post");
+      expect(markerNames(hostedWrite.headers)).toEqual(["X-CodeMie-Client"]);
+      expect(hostedWrite.headers?.["X-CodeMie-Client"]).toBe(marker);
+      expect(markerNames(hostedRead.headers)).toEqual([]);
+      expect(markerNames(otherRead.headers)).toEqual([]);
+      expect(markerNames(otherWrite.headers)).toEqual([]);
+      for (const headers of defaultHeaders()) {
+        expect(markerNames(headers)).toEqual([]);
+      }
+    });
+
+    it("should refuse a marker with a line break", () => {
+      expect(() => new CodeMieClient({ ...mockConfig, clientMarker: "a\nb" })).toThrow();
     });
   });
 

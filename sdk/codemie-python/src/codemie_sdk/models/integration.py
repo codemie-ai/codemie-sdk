@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ConfigDict, field_serializer
 
+from .common import ListPagination
+
 
 class CredentialTypes(str, Enum):
     """Enum for credential types."""
@@ -85,15 +87,8 @@ class Integration(BaseModel):
         return dt.isoformat() if dt is not None else None
 
 
-class IntegrationListPagination(BaseModel):
-    """Pagination block of a combined integrations list response."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    page: int
-    per_page: int
-    total: int
-    pages: int
+# Kept as a name for backward compatibility; the envelope is the shared ListPagination.
+IntegrationListPagination = ListPagination
 
 
 class PaginatedIntegrationResponse(BaseModel):

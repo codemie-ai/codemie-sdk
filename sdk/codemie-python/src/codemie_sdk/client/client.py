@@ -32,6 +32,7 @@ from ..services.dynamic_config import DynamicConfigService
 from ..services.mcp_configs import MCPConfigsService
 from ..services.cost_center import CostCenterService
 from ..services.customer_config_service import CustomerConfigService
+from ..services.toolkit_policy import ToolkitPolicyService
 from ..services.budgets import BudgetsService
 from ..services.project_budget_groups import ProjectBudgetGroupsService
 from ..services.provisioning import ProvisioningService
@@ -57,6 +58,7 @@ class CodeMieClient:
         external_token: str | Callable[[], str] | None = None,
         external_idp: str | None = None,
         verify_ssl: bool = True,
+        client_marker: str | None = None,
     ):
         """Initialize CodeMie client with authentication credentials.
 
@@ -71,6 +73,12 @@ class CodeMieClient:
             external_token: External token for authentication (optional, replaces username/password)
             external_idp: Identity provider ID to validate extern_token with (optional, required if using external_token)
             verify_ssl: Whether to verify SSL certificates (default: True)
+            client_marker: Sent as ``X-CodeMie-Client`` on every change made through
+                ``hosted_applications``, to name the tool that made it; one non-empty line.
+                Other services do not send it.
+
+        Raises:
+            ValueError: The client marker is empty or contains CR or LF
         """
         self._token: str | None = None
         self._api_domain = codemie_api_domain.rstrip("/")
@@ -184,6 +192,9 @@ class CodeMieClient:
         self.customer_config = CustomerConfigService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
+        self.toolkit_policy = ToolkitPolicyService(
+            self._api_domain, _token_source, verify_ssl=self._verify_ssl
+        )
         self.cost_centers = CostCenterService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
@@ -212,7 +223,10 @@ class CodeMieClient:
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
         self.hosted_applications = HostedApplicationService(
-            self._api_domain, _token_source, verify_ssl=self._verify_ssl
+            self._api_domain,
+            _token_source,
+            verify_ssl=self._verify_ssl,
+            client_marker=client_marker,
         )
         self.schedulers = SchedulerService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl

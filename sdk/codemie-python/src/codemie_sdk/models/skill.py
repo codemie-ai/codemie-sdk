@@ -7,7 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .assistant import MCPServerDetails
-from .common import User
+from .common import ListPagination, User
 
 
 class SkillVisibility(str, Enum):
@@ -43,6 +43,7 @@ class SkillBase(BaseModel):
     created_date: datetime = Field(alias="createdDate")
     enabled_builtin_subagents: list[str] = Field(default_factory=list)
     mcp_servers: list[MCPServerDetails] = Field(default_factory=list)
+    toolkits: list[dict] | None = None
 
 
 class SkillCompanionFileMetadata(BaseModel):
@@ -94,6 +95,7 @@ class SkillCreateRequest(BaseModel):
     enabled_builtin_subagents: list[str] | None = None
     mcp_servers: list[MCPServerDetails] | None = Field(default_factory=list)
     companion_files: list[SkillCompanionFilePayload] | None = None
+    toolkits: list[dict] | None = None
 
 
 class SkillUpdateRequest(BaseModel):
@@ -108,6 +110,7 @@ class SkillUpdateRequest(BaseModel):
     enabled_builtin_subagents: list[str] | None = None
     mcp_servers: list[MCPServerDetails] | None = None
     companion_files: list[SkillCompanionFilePayload] | None = None
+    toolkits: list[dict] | None = None
 
 
 class SkillImportRequest(BaseModel):
@@ -154,15 +157,8 @@ class SkillReactionResponse(BaseModel):
     resource_type: str | None = Field(None, alias="resourceType")
 
 
-class SkillPagination(BaseModel):
-    """Shared pagination envelope for skills statistics endpoints."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    page: int
-    per_page: int
-    total: int
-    pages: int
+# Kept as a name for backward compatibility; the envelope is the shared ListPagination.
+SkillPagination = ListPagination
 
 
 class SkillEventRequest(BaseModel):

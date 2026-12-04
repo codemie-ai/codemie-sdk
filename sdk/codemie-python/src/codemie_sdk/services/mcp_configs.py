@@ -1,5 +1,7 @@
 """MCPConfigs service — Settings > MCPs management (global catalog entries)."""
 
+from typing import Literal
+
 from ..models.mcp_config import (
     MCPConfigCloneRequest,
     MCPConfigCreateRequest,
@@ -63,17 +65,53 @@ class MCPConfigsService:
         Returns:
             List of MCPConfigResponse.
         """
+        return self.list_page(page=page, per_page=per_page, search=search).configs
+
+    def list_page(
+        self,
+        page: int = 0,
+        per_page: int = 20,
+        search: str | None = None,
+        sort_by_usage: Literal["asc", "desc"] | None = None,
+        is_public: bool | None = None,
+        active_only: bool | None = None,
+        category: str | None = None,
+    ) -> MCPConfigListResponse:
+        """List global MCP configuration entries as one page with its total.
+
+        Args:
+            page: 0-indexed page number.
+            per_page: Items per page (max 100).
+            search: Optional search string (name and description).
+            sort_by_usage: ``"desc"`` or ``"asc"`` orders by linked assistants + skills +
+                workflows, ties by name. Honoured for admins and maintainers only; other
+                users get name order.
+            is_public: Optional public/private filter.
+            active_only: Only active configurations (the server default is True).
+            category: Optional category filter, applied by the server so ``total``
+                counts only that category.
+
+        Returns:
+            MCPConfigListResponse with ``configs``, ``total``, ``page`` and ``per_page``.
+        """
         params: dict = {"page": page, "per_page": per_page}
         if search:
             params["search"] = search
+        if sort_by_usage is not None:
+            params["sort_by_usage"] = sort_by_usage
+        if is_public is not None:
+            params["is_public"] = is_public
+        if active_only is not None:
+            params["active_only"] = active_only
+        if category is not None:
+            params["category"] = category
 
-        response = self._api.get(
+        return self._api.get(
             "/v1/mcp-configs",
             MCPConfigListResponse,
             params=params,
             wrap_response=False,
         )
-        return response.configs
 
     def clone(
         self, config_id: str, request: MCPConfigCloneRequest
@@ -118,13 +156,16 @@ class MCPConfigsService:
             wrap_response=False,
         )
 
-    def delete(self, config_id: str) -> None:
+    def delete(self, config_id: str) -> dict:
         """Delete a global MCP configuration entry.
 
         Args:
             config_id: The MCP config entry ID to delete.
+
+        Returns:
+            The response body, e.g. ``{"status": "deleted", "id": config_id}``.
         """
-        self._api.delete(
+        return self._api.delete(
             f"/v1/mcp-configs/{config_id}",
             dict,
             wrap_response=False,
