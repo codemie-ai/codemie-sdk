@@ -314,6 +314,18 @@ class MarketplaceReviewDetail(BaseModel):
     overridden_by: str | None = None
     bypassed_gate_findings: list[MarketplaceGateFinding] | None = None
     bypassed_gate_findings_unavailable: bool = False
+    similarity_verdict: str = Field(
+        "passed",
+        description="Similarity check result: passed, warning or failed, from the "
+        "top match score against the effective optional and critical thresholds",
+    )
+    similarity_failed: bool = Field(
+        False, description="True exactly when similarity_verdict is failed"
+    )
+    similarity_match_flagged: bool = Field(
+        False, description="The matched assistant is itself flagged for cleanup"
+    )
+    top_similar: MarketplaceSimilarPair | None = None
 
 
 class MarketplaceIndexingOutcome(BaseModel):
