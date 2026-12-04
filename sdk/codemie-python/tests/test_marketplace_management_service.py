@@ -205,6 +205,38 @@ def test_get_detail_parses_review_fields(service):
     assert result.overridden_by == "admin@example.com"
 
 
+def test_get_detail_parses_similarity_fields(service):
+    body = {
+        "id": "a-1",
+        "name": "Demo",
+        "similarity_verdict": "warning",
+        "similarity_failed": False,
+        "similarity_match_flagged": True,
+        "top_similar": {"a_id": "a-1", "b_id": "a-2", "combined": 0.62},
+    }
+
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        result = service.get_detail("a-1")
+
+    assert result.similarity_verdict == "warning"
+    assert result.similarity_failed is False
+    assert result.similarity_match_flagged is True
+    assert isinstance(result.top_similar, MarketplaceSimilarPair)
+    assert result.top_similar.combined == 0.62
+
+
+def test_get_detail_without_similarity_fields_defaults_to_passed(service):
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response({"id": "a-1", "name": "Demo"})
+        result = service.get_detail("a-1")
+
+    assert result.similarity_verdict == "passed"
+    assert result.similarity_failed is False
+    assert result.similarity_match_flagged is False
+    assert result.top_similar is None
+
+
 def test_approve_posts_expected_version_and_idempotency_key(service):
     with patch("codemie_sdk.utils.http.requests.post") as post:
         post.return_value = _ok_response(_ACTION)
