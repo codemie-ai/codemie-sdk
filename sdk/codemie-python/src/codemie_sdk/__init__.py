@@ -192,6 +192,7 @@ from .models.assistant import (
 from .models.integration import (
     CredentialTypes,
     CredentialValues,
+    ResourceRef,
     IntegrationListPagination,
     PaginatedIntegrationResponse,
     TransferMode,
@@ -201,6 +202,9 @@ from .models.integration import (
 )
 from .models.integration_credentials import (
     KEY_ENUMS,
+    RESOURCE_KEYS,
+    SECRET_KEYS,
+    is_secret_key,
     OPTION_ENUMS,
     JiraKeys,
     ConfluenceKeys,
@@ -512,6 +516,10 @@ __all__ = [
     "CredentialTypes",
     "CredentialValues",
     "KEY_ENUMS",
+    "RESOURCE_KEYS",
+    "SECRET_KEYS",
+    "is_secret_key",
+    "ResourceRef",
     "OPTION_ENUMS",
     "JiraKeys",
     "ConfluenceKeys",
