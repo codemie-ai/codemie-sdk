@@ -176,9 +176,12 @@ class MCPConfigsService:
         Raises:
             requests.HTTPError: With status 409 when an enabled assistant, skill or
                 workflow still uses the configuration (custom copies count as users).
-                The response body carries per-type counts. This surfaces as
-                ``requests.HTTPError``, not ``ApiError``; read ``e.response.status_code``
-                and ``e.response.json()``.
+                This surfaces as ``requests.HTTPError``, not ``ApiError``; read
+                ``e.response.status_code`` and ``e.response.json()``. The body is
+                ``{"error": {"message": ..., "details": {...}, "help": ...}}``, where
+                ``details`` holds the per-type counts of linked assets:
+                ``linked_assistants_count``, ``linked_skills_count`` and
+                ``linked_workflows_count``.
         """
         return self._api.delete(
             f"/v1/mcp-configs/{config_id}",

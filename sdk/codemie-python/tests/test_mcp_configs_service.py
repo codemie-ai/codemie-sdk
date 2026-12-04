@@ -148,7 +148,17 @@ class TestDelete:
         assert result == {"status": "deleted", "id": "cfg-1"}
 
     def test_conflict_reaches_caller_as_http_error(self, service):
-        body = {"detail": "in use", "assistants": 1}
+        body = {
+            "error": {
+                "message": "Cannot delete MCP configuration in use: Assistants 2, Skills 1, Workflows 0",
+                "details": {
+                    "linked_assistants_count": 2,
+                    "linked_skills_count": 1,
+                    "linked_workflows_count": 0,
+                },
+                "help": "Remove this MCP server from all assistants, skills and workflows before deleting",
+            }
+        }
         response = requests.Response()
         response.status_code = 409
         response._content = json.dumps(body).encode()
@@ -159,6 +169,11 @@ class TestDelete:
 
         assert exc.value.response.status_code == 409
         assert exc.value.response.json() == body
+        assert exc.value.response.json()["error"]["details"] == {
+            "linked_assistants_count": 2,
+            "linked_skills_count": 1,
+            "linked_workflows_count": 0,
+        }
 
 
 class TestLinkedCounts:
