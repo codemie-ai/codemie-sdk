@@ -530,6 +530,9 @@ class UpdateGitFaqDataSourceRequest(BaseUpdateDataSourceRequest):
     branch: str | None = Field(None)
     files_filter: str | None = Field(None)
     setting_id: str | None = Field(None)
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.GIT_FAQ, **data)
@@ -548,6 +551,10 @@ class UpdateConfluenceDataSourceRequest(BaseUpdateDataSourceRequest, Confluence)
 
 
 class UpdateJiraDataSourceRequest(BaseUpdateDataSourceRequest, Jira):
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.JIRA, **data)
 
@@ -556,6 +563,9 @@ class UpdateGoogleDataSourceRequest(BaseUpdateDataSourceRequest):
     """Model for Google docs datasource updates"""
 
     google_doc: str | None = Field(None, alias="googleDoc")
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.GOOGLE, **data)
@@ -573,6 +583,10 @@ class UpdateAzureDevOpsWikiDataSourceRequest(
 ):
     """Model for Azure DevOps Wiki datasource updates"""
 
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.AZURE_DEVOPS_WIKI, **data)
 
@@ -582,12 +596,20 @@ class UpdateAzureDevOpsWorkItemDataSourceRequest(
 ):
     """Model for Azure DevOps Work Item datasource updates"""
 
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.AZURE_DEVOPS_WORK_ITEM, **data)
 
 
 class UpdateXWikiDataSourceRequest(BaseUpdateDataSourceRequest, XWiki):
     """Model for xWiki datasource updates"""
+
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.XWIKI, **data)
