@@ -22,6 +22,10 @@ export class ApiError extends CodeMieError {
   /** Raw response body exactly as received; may be a string, array, null or object. */
   body?: unknown;
   request?: ApiErrorRequestContext;
+  /** Response headers with lower-cased names; absent when no response was received. */
+  headers?: Record<string, string>;
+  /** Seconds to wait before retrying, parsed from `Retry-After`; absent when missing or unparseable. */
+  retryAfter?: number;
 
   constructor(
     message: string,
@@ -29,6 +33,8 @@ export class ApiError extends CodeMieError {
     response?: AnyJson,
     request?: ApiErrorRequestContext,
     body?: unknown,
+    headers?: Record<string, string>,
+    retryAfter?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -36,6 +42,8 @@ export class ApiError extends CodeMieError {
     this.response = response;
     this.body = body === undefined ? response : body;
     this.request = request;
+    this.headers = headers;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -43,7 +51,14 @@ export class NotFoundError extends ApiError {
   constructor(
     resourceType: string,
     resourceId: string,
-    details?: { message?: string; response?: AnyJson; body?: unknown; request?: ApiErrorRequestContext },
+    details?: {
+      message?: string;
+      response?: AnyJson;
+      body?: unknown;
+      request?: ApiErrorRequestContext;
+      headers?: Record<string, string>;
+      retryAfter?: number;
+    },
   ) {
     super(
       details?.message || `${resourceType} with ${resourceId} not found`,
@@ -51,6 +66,8 @@ export class NotFoundError extends ApiError {
       details?.response,
       details?.request,
       details?.body,
+      details?.headers,
+      details?.retryAfter,
     );
     this.name = "NotFoundError";
   }

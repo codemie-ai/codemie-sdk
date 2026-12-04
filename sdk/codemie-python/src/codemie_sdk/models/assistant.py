@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Type, Optional, List, Union, Dict
 
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import AliasChoices, BaseModel, Field, ConfigDict, model_validator
 
 from .categories import Category
 from .common import ListPagination, User
@@ -678,6 +678,18 @@ class AssistantChatRequest(BaseModel):
         default=None,
         description="Whether to persist the conversation history. \
             If not specified, the server default (true) applies; false skips saving this interaction.",
+    )
+    context_override: list[str] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("context_override", "contextOverride"),
+        serialization_alias="contextOverride",
+        description=(
+            "Datasource IDs that replace the assistant's own datasources for this "
+            "request. The server rejects an unknown or unreadable ID with 422. "
+            "An empty list is sent as given; the server treats it like an absent "
+            "field, so the assistant's own datasources are used. It applies to the "
+            "assistant chat endpoints only; the conversations endpoint ignores it."
+        ),
     )
 
 

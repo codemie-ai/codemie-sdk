@@ -15,6 +15,7 @@
 """Unit tests for the hosted application service: routes, headers and body shapes."""
 
 import inspect
+import json
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -38,6 +39,11 @@ from codemie_sdk.models.hosted_application import (
     HostedApplicationVersionQueued,
     HostedApplicationVersionStart,
 )
+from codemie_sdk.exceptions import (
+    HostedAppError,
+    InvalidRequestError,
+    VersionStateError,
+)
 from codemie_sdk.services.hosted_application import HostedApplicationService
 
 _BASE = "https://api.example.com/v1/hosted-applications"
@@ -52,7 +58,7 @@ _APP = {
     "shared": False,
     "is_global": False,
     "created_by": {"id": "u-1", "username": "owner", "name": "Owner"},
-    "user_abilities": ["READ", "WRITE"],
+    "user_abilities": ["read", "write"],
     "etag": _ETAG,
     "revision": 3,
     "unknown_field": "ignored",
@@ -81,7 +87,7 @@ def test_capabilities_parses_unavailable_account(service):
         "limits": {},
     }
 
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response(body)
         result = service.capabilities()
 
@@ -92,7 +98,7 @@ def test_capabilities_parses_unavailable_account(service):
 
 
 def test_list_applications_sends_scope_and_skips_unset_filters(service):
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response({"items": [_APP], "next_cursor": None})
         result = service.list_applications(
             scope="shared", limit=5, created_by=None, status="draft"
@@ -140,7 +146,11 @@ def test_upload_cover_sends_raw_bytes_with_the_image_type(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP)
         result = service.upload_cover(
-            _APP_ID, b"png-bytes", "image/png", _ETAG, idempotency_key="key-1"
+            _APP_ID,
+            b"png-bytes",
+            "image/png",
+            _ETAG,
+            idempotency_key="request-key-0001",
         )
 
     kwargs = request.call_args.kwargs
@@ -150,20 +160,22 @@ def test_upload_cover_sends_raw_bytes_with_the_image_type(service):
     assert kwargs["json"] is None
     assert kwargs["headers"]["Content-Type"] == "image/png"
     assert kwargs["headers"]["If-Match"] == _ETAG
-    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0001"
     assert isinstance(result, HostedApplication)
 
 
 def test_remove_cover_deletes_with_if_match(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP)
-        result = service.remove_cover(_APP_ID, _ETAG, idempotency_key="key-1")
+        result = service.remove_cover(
+            _APP_ID, _ETAG, idempotency_key="request-key-0001"
+        )
 
     kwargs = request.call_args.kwargs
     assert kwargs["method"] == "DELETE"
     assert kwargs["url"] == f"{_BASE}/{_APP_ID}/cover"
     assert kwargs["headers"]["If-Match"] == _ETAG
-    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0001"
     assert isinstance(result, HostedApplication)
 
 
@@ -171,7 +183,11 @@ def test_create_application_sends_body_and_idempotency_key(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP, 201)
         result = service.create_application(
-            "demo", "demo app", "demo-project", shared=True, idempotency_key="key-1"
+            "demo",
+            "demo app",
+            "demo-project",
+            shared=True,
+            idempotency_key="request-key-0001",
         )
 
     kwargs = request.call_args.kwargs
@@ -183,7 +199,7 @@ def test_create_application_sends_body_and_idempotency_key(service):
         "project": "demo-project",
         "shared": True,
     }
-    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0001"
     assert kwargs["headers"]["Content-Type"] == "application/json"
     assert kwargs["headers"]["Authorization"] == "Bearer token"
     assert "If-Match" not in kwargs["headers"]
@@ -210,7 +226,7 @@ def test_update_application_patches_only_the_given_values(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP)
         result = service.update_application(
-            _APP_ID, _ETAG, categories=["cat-1"], idempotency_key="key-1"
+            _APP_ID, _ETAG, categories=["cat-1"], idempotency_key="request-key-0001"
         )
 
     kwargs = request.call_args.kwargs
@@ -218,7 +234,7 @@ def test_update_application_patches_only_the_given_values(service):
     assert kwargs["url"] == f"{_BASE}/{_APP_ID}"
     assert kwargs["json"] == {"categories": ["cat-1"]}
     assert kwargs["headers"]["If-Match"] == _ETAG
-    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0001"
     assert isinstance(result, HostedApplication)
 
 
@@ -254,8 +270,9 @@ def test_start_version_sends_hints_only_when_given(service):
         "limits": {"byte_size": 12},
     }
 
+    capabilities = {"create": True, "view": True, "limits": {}}
     with patch("codemie_sdk.utils.http.requests.request") as request:
-        request.return_value = _ok_response(body, 201)
+        request.side_effect = [_ok_response(capabilities), _ok_response(body, 201)]
         result = service.start_version(
             _APP_ID, "site.zip", "zip", 12, _ETAG, routing_mode="spa_history"
         )
@@ -336,7 +353,7 @@ def test_get_version_and_validation_report_parse(service):
         "candidate_manifest_digest": "c" * 64,
     }
 
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response(version)
         parsed = service.get_version(_APP_ID, _VERSION_ID)
         get.return_value = _ok_response(report)
@@ -400,7 +417,10 @@ def test_marketplace_publish_sends_the_categories(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP)
         service.marketplace_publish(
-            _APP_ID, _ETAG, idempotency_key="key-1", categories=["cat-1", "cat-2"]
+            _APP_ID,
+            _ETAG,
+            idempotency_key="request-key-0001",
+            categories=["cat-1", "cat-2"],
         )
 
     kwargs = request.call_args.kwargs
@@ -408,22 +428,22 @@ def test_marketplace_publish_sends_the_categories(service):
     assert kwargs["url"] == f"{_BASE}/{_APP_ID}/marketplace/publish"
     assert kwargs["json"] == {"categories": ["cat-1", "cat-2"]}
     assert kwargs["headers"]["If-Match"] == _ETAG
-    assert kwargs["headers"]["Idempotency-Key"] == "key-1"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0001"
 
 
 def test_marketplace_publish_keeps_its_positional_arguments(service):
     with patch("codemie_sdk.utils.http.requests.request") as request:
         request.return_value = _ok_response(_APP)
-        service.marketplace_publish(_APP_ID, _ETAG, "key-2")
+        service.marketplace_publish(_APP_ID, _ETAG, "request-key-0002")
 
     kwargs = request.call_args.kwargs
-    assert kwargs["headers"]["Idempotency-Key"] == "key-2"
+    assert kwargs["headers"]["Idempotency-Key"] == "request-key-0002"
     assert kwargs["json"] == {}
 
 
 def test_application_parses_its_categories(service):
     categories = [{"id": "cat-1", "name": "One"}, {"id": "cat-2", "name": "Two"}]
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response({**_APP, "categories": categories})
         result = service.get_application(_APP_ID)
 
@@ -452,45 +472,48 @@ def test_activate_and_select_version_send_the_version(service):
 
 
 def test_share_and_unshare_send_user_ids_with_the_right_verbs(service):
-    with (
-        patch("codemie_sdk.utils.http.requests.post") as post,
-        patch("codemie_sdk.utils.http.requests.delete") as delete,
-    ):
-        post.return_value = _ok_response({"shared_with": [{"id": "u-2"}]})
-        delete.return_value = _ok_response({"shared_with": []})
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [
+            _ok_response({"shared_with": [{"id": "u-2"}]}),
+            _ok_response({"shared_with": []}),
+        ]
         shared = service.share_with_users(_APP_ID, ["u-2"])
         unshared = service.unshare(_APP_ID, ["u-2"])
+    post, delete = request.call_args_list
 
-    assert post.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}/share"
-    assert post.call_args.kwargs["json"] == {"user_ids": ["u-2"]}
-    assert delete.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}/share"
-    assert delete.call_args.kwargs["json"] == {"user_ids": ["u-2"]}
+    assert post.kwargs["method"] == "POST"
+    assert post.kwargs["url"] == f"{_BASE}/{_APP_ID}/share"
+    assert post.kwargs["json"] == {"user_ids": ["u-2"]}
+    assert delete.kwargs["method"] == "DELETE"
+    assert delete.kwargs["url"] == f"{_BASE}/{_APP_ID}/share"
+    assert delete.kwargs["json"] == {"user_ids": ["u-2"]}
     assert shared.shared_with == [{"id": "u-2"}]
     assert unshared.shared_with == []
 
 
 def test_share_link_calls_and_open_by_token(service):
     link = {"link": {"id": "l-1", "token": "tok", "created_at": "2026-01-01T00:00:00"}}
-    with (
-        patch("codemie_sdk.utils.http.requests.post") as post,
-        patch("codemie_sdk.utils.http.requests.request") as request,
-        patch("codemie_sdk.utils.http.requests.delete") as delete,
-    ):
-        post.return_value = _ok_response(link)
-        request.return_value = _ok_response({"app_id": _APP_ID})
-        delete.return_value = _ok_response({"link": None})
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [
+            _ok_response(link),
+            _ok_response({"app_id": _APP_ID}),
+            _ok_response({"link": None}),
+        ]
         created = service.create_share_link(_APP_ID)
         opened = service.open_share_link("tok")
         revoked = service.delete_share_link(_APP_ID)
+    post, open_call, delete = request.call_args_list
 
-    assert post.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}/share-link"
+    assert post.kwargs["method"] == "POST"
+    assert post.kwargs["url"] == f"{_BASE}/{_APP_ID}/share-link"
     assert isinstance(created, HostedApplicationShareLink)
     assert created.link.token == "tok"
-    assert request.call_args.kwargs["method"] == "POST"
-    assert request.call_args.kwargs["url"] == f"{_BASE}/share-links/open"
-    assert request.call_args.kwargs["json"] == {"token": "tok"}
+    assert open_call.kwargs["method"] == "POST"
+    assert open_call.kwargs["url"] == f"{_BASE}/share-links/open"
+    assert open_call.kwargs["json"] == {"token": "tok"}
     assert opened.app_id == _APP_ID
-    assert delete.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}/share-link"
+    assert delete.kwargs["method"] == "DELETE"
+    assert delete.kwargs["url"] == f"{_BASE}/{_APP_ID}/share-link"
     assert revoked.link is None
 
 
@@ -507,7 +530,7 @@ def test_open_share_link_does_not_log_the_token(service, caplog):
 
 
 def test_read_calls_route_and_parse(service):
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response(_APP)
         application = service.get_application(_APP_ID)
         app_call = get.call_args.kwargs
@@ -628,7 +651,7 @@ def test_launch_sends_purpose_and_optional_fields_only_when_given(service):
         "action": "https://v.example.com/_platform/launch",
         "ticket": "t" * 43,
     }
-    with patch("codemie_sdk.utils.http.requests.post") as post:
+    with patch("codemie_sdk.utils.http.requests.request") as post:
         post.return_value = _ok_response(body)
         result = service.launch(_APP_ID)
         plain = post.call_args.kwargs["json"]
@@ -645,24 +668,27 @@ def test_launch_sends_purpose_and_optional_fields_only_when_given(service):
 
 
 def test_delete_application_and_deletion_status(service):
-    with (
-        patch("codemie_sdk.utils.http.requests.request") as request,
-        patch("codemie_sdk.utils.http.requests.get") as get,
-    ):
-        request.return_value = _ok_response(
-            {"state": "purging", "job_id": "j-3", "application": _APP}, 202
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [
+            _ok_response(
+                {"state": "purging", "job_id": "j-3", "application": _APP}, 202
+            ),
+            _ok_response(
+                {"state": "purged", "app_id": _APP_ID, "remaining_prefixes": 0}
+            ),
+        ]
+        deletion = service.delete_application(
+            _APP_ID, _ETAG, idempotency_key="request-key-0003"
         )
-        get.return_value = _ok_response(
-            {"state": "purged", "app_id": _APP_ID, "remaining_prefixes": 0}
-        )
-        deletion = service.delete_application(_APP_ID, _ETAG, idempotency_key="k")
         status = service.deletion_status(_APP_ID)
+    delete, get = request.call_args_list
 
-    assert request.call_args.kwargs["method"] == "DELETE"
-    assert request.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}"
-    assert request.call_args.kwargs["headers"]["If-Match"] == _ETAG
+    assert delete.kwargs["method"] == "DELETE"
+    assert delete.kwargs["url"] == f"{_BASE}/{_APP_ID}"
+    assert delete.kwargs["headers"]["If-Match"] == _ETAG
     assert isinstance(deletion, HostedApplicationDeletion)
-    assert get.call_args.kwargs["url"] == f"{_BASE}/{_APP_ID}/deletion-status"
+    assert get.kwargs["method"] == "GET"
+    assert get.kwargs["url"] == f"{_BASE}/{_APP_ID}/deletion-status"
     assert status.state == "purged"
 
 
@@ -686,7 +712,7 @@ def test_suspend_and_reinstate_use_the_admin_route(service):
 def test_with_token_returns_a_service_for_another_caller(service):
     other = service.with_token("other-token")
 
-    with patch("codemie_sdk.utils.http.requests.get") as get:
+    with patch("codemie_sdk.utils.http.requests.request") as get:
         get.return_value = _ok_response(
             {
                 "byte_limit": 10,
@@ -713,3 +739,233 @@ def test_client_exposes_the_service():
         )
 
     assert isinstance(client.hosted_applications, HostedApplicationService)
+
+
+_VERSION_ETAG = f'"version:{_VERSION_ID}:2"'
+_UPLOAD_ETAG = f'"upload:{_VERSION_ID}:4"'
+_VERSION = {
+    "id": _VERSION_ID,
+    "sequence": 1,
+    "validation_state": "failed",
+    "etag": _VERSION_ETAG,
+    "can_download": True,
+    "upload": {"etag": _UPLOAD_ETAG, "generation": 2},
+}
+_STARTED = {
+    "version_id": _VERSION_ID,
+    "sequence": 1,
+    "upload_id": "33333333-3333-4333-8333-333333333333",
+    "generation": 3,
+    "upload_etag": '"upload:x:5"',
+    "version_etag": '"version:x:3"',
+    "app_etag": _ETAG,
+}
+_KEY = "request-key-0007"
+
+
+def _refusal(status: int, code: str) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(
+        {"error": {"message": "refused", "details": {"code": code}}}
+    ).encode()
+    response.url = _BASE
+    return response
+
+
+@pytest.mark.parametrize("name", ["cancel_version", "retry_version"])
+def test_cancel_and_retry_post_an_empty_body_with_the_version_etag(service, name):
+    route = name.split("_")[0]
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [
+            _ok_response(_VERSION),
+            _ok_response({"state": "queued", "version_etag": '"version:x:3"'}),
+        ]
+        result = getattr(service, name)(_APP_ID, _VERSION_ID)
+    read, write = request.call_args_list
+
+    assert read.kwargs["method"] == "GET"
+    assert write.kwargs["method"] == "POST"
+    assert write.kwargs["url"] == f"{_BASE}/{_APP_ID}/versions/{_VERSION_ID}/{route}"
+    assert write.kwargs["json"] == {}
+    assert write.kwargs["headers"]["If-Match"] == _VERSION_ETAG
+    assert write.kwargs["headers"]["Content-Type"] == "application/json"
+    assert write.kwargs["headers"]["Idempotency-Key"]
+    assert isinstance(result, HostedApplicationVersionQueued)
+    assert result.state == "queued"
+
+
+@pytest.mark.parametrize("name", ["cancel_version", "retry_version"])
+def test_cancel_and_retry_use_the_callers_etag_and_key_without_a_read(service, name):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response({"state": "queued"})
+        getattr(service, name)(
+            _APP_ID, _VERSION_ID, if_match='"v:1"', idempotency_key=_KEY
+        )
+
+    assert request.call_count == 1
+    headers = request.call_args.kwargs["headers"]
+    assert headers["If-Match"] == '"v:1"'
+    assert headers["Idempotency-Key"] == _KEY
+
+
+def test_cancel_maps_an_immutable_version_to_version_state_error(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _refusal(409, "VALIDATION_IMMUTABLE")
+        with pytest.raises(VersionStateError):
+            service.cancel_version(_APP_ID, _VERSION_ID, if_match='"v:1"')
+
+
+def test_reset_upload_reads_the_version_and_sends_generation_and_upload_etag(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [_ok_response(_VERSION), _ok_response(_STARTED)]
+        result = service.reset_upload(_APP_ID, _VERSION_ID)
+    read, write = request.call_args_list
+
+    assert read.kwargs["url"] == f"{_BASE}/{_APP_ID}/versions/{_VERSION_ID}"
+    assert write.kwargs["method"] == "POST"
+    assert (
+        write.kwargs["url"] == f"{_BASE}/{_APP_ID}/versions/{_VERSION_ID}/reset-upload"
+    )
+    assert write.kwargs["json"] == {"generation": 2}
+    assert write.kwargs["headers"]["If-Match"] == _UPLOAD_ETAG
+    assert isinstance(result, HostedApplicationVersionStart)
+    assert result.generation == 3
+
+
+def test_reset_upload_with_both_values_sends_no_read(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_STARTED)
+        service.reset_upload(
+            _APP_ID,
+            _VERSION_ID,
+            generation=7,
+            if_match='"u:1"',
+            idempotency_key=_KEY,
+        )
+
+    assert request.call_count == 1
+    assert request.call_args.kwargs["json"] == {"generation": 7}
+    assert request.call_args.kwargs["headers"]["If-Match"] == '"u:1"'
+    assert request.call_args.kwargs["headers"]["Idempotency-Key"] == _KEY
+
+
+def test_reset_upload_fills_only_the_missing_value(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [_ok_response(_VERSION), _ok_response(_STARTED)]
+        service.reset_upload(_APP_ID, _VERSION_ID, generation=9)
+
+    assert request.call_args.kwargs["json"] == {"generation": 9}
+    assert request.call_args.kwargs["headers"]["If-Match"] == _UPLOAD_ETAG
+
+
+def test_reset_upload_without_an_upload_sends_no_write(service):
+    bare = {**_VERSION, "upload": None}
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(bare)
+        with pytest.raises(HostedAppError, match="no upload to reset"):
+            service.reset_upload(_APP_ID, _VERSION_ID)
+
+    assert request.call_count == 1
+    assert request.call_args.kwargs["method"] == "GET"
+
+
+def test_reset_upload_rejects_a_malformed_key_before_any_request(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(HostedAppError):
+            service.reset_upload(_APP_ID, _VERSION_ID, idempotency_key="short")
+
+    request.assert_not_called()
+
+
+def test_list_applications_sends_the_catalog_filters_and_repeats_lists(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response({"items": []})
+        service.list_applications(
+            artifact_kind="zip",
+            version_state="accepted",
+            created_by="Owner Name",
+            project=["a", "b"],
+            category=["c1", "c2"],
+            shared="project",
+            status="draft",
+        )
+        params = request.call_args.kwargs["params"]
+        url = requests.Request("GET", _BASE, params=params).prepare().url
+
+    assert url.count("project=") == 2
+    assert "project=a&project=b" in url
+    assert "category=c1&category=c2" in url
+    assert params["artifact_kind"] == "zip"
+    assert params["version_state"] == "accepted"
+    assert params["created_by"] == "Owner Name"
+    assert params["shared"] == "project"
+    assert params["status"] == "draft"
+
+
+def test_list_applications_types_shared_as_a_sharing_mode():
+    signature = inspect.signature(HostedApplicationService.list_applications)
+
+    assert signature.parameters["shared"].annotation == (str | None)
+    doc = HostedApplicationService.list_applications.__doc__
+    assert "private, people or project" in doc
+    assert "draft, published or unpublished" in doc
+    assert "display name" in doc
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("shared", True), ("shared", "public"), ("status", "active")],
+)
+def test_list_applications_refuses_a_value_the_catalog_does_not_know(
+    service, name, value
+):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.list_applications(**{name: value})
+
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_id", ["", ".", ".."])
+def test_a_path_id_that_would_leave_its_place_is_refused_before_sending(
+    service, bad_id
+):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.get_application(bad_id)
+        with pytest.raises(InvalidRequestError):
+            service.cancel_version(_APP_ID, bad_id, if_match=_ETAG)
+        with pytest.raises(InvalidRequestError):
+            service.download_original(bad_id)
+
+    request.assert_not_called()
+
+
+def test_a_path_id_with_dots_among_other_characters_is_kept(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_APP)
+        service.get_application("...")
+
+    assert request.call_args.kwargs["url"] == f"{_BASE}/..."
+
+
+def test_list_applications_drops_unset_filters_and_keeps_extra_ones(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response({"items": []})
+        service.list_applications("project", "q", 10, None, "name_asc", other="x")
+        params = request.call_args.kwargs["params"]
+
+    assert params == {
+        "scope": "project",
+        "q": "q",
+        "limit": 10,
+        "sort": "name_asc",
+        "other": "x",
+    }
+
+
+def test_version_model_reads_can_download():
+    assert HostedApplicationVersion.model_validate(_VERSION).can_download is True
+    bare = {k: v for k, v in _VERSION.items() if k != "can_download"}
+    assert HostedApplicationVersion.model_validate(bare).can_download is None

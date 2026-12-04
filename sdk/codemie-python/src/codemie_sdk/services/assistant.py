@@ -271,15 +271,21 @@ class AssistantService:
             wrap_response=False,
         )
 
-    def get_context(self, project_name: str) -> list[Context]:
+    def get_context(
+        self, project_name: str, completed_only: bool = False
+    ) -> list[Context]:
         """Get list of available contexts.
 
-        Args: project_name: Name of the project to retrieve context for
+        Args:
+            project_name: Name of the project to retrieve context for
+            completed_only: When true, return only datasources that finished indexing
 
         Returns:
             All available assistants context
         """
         params = {"project_name": project_name}
+        if completed_only:
+            params["completed_only"] = "true"
         return self._api.get("/v1/assistants/context", list[Context], params=params)
 
     def get_builtin_subagents(self) -> list[BuiltinSubagent]:
