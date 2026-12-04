@@ -102,26 +102,25 @@ class MCPConfigResponse(BaseModel):
     user_id: str | None = None
     is_public: bool = False
     is_system: bool = False
-    usage_count: int = 0
     linked_assistants_count: int | None = Field(
         default=None,
         description=(
             "Assistants with this server enabled, custom copies included. "
-            "Filled for admins and maintainers only; None otherwise."
+            "None for users who are not admins or maintainers, and when the count fails."
         ),
     )
     linked_skills_count: int | None = Field(
         default=None,
         description=(
             "Skills with this server enabled, custom copies included. "
-            "Filled for admins and maintainers only; None otherwise."
+            "None for users who are not admins or maintainers, and when the count fails."
         ),
     )
     linked_workflows_count: int | None = Field(
         default=None,
         description=(
             "Workflows with this server enabled in any node, custom copies included. "
-            "Filled for admins and maintainers only; None otherwise."
+            "None for users who are not admins or maintainers, and when the count fails."
         ),
     )
     is_active: bool = True
