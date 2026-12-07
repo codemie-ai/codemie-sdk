@@ -288,6 +288,7 @@ from .models.marketplace_management import (
     MarketplaceGateRule,
     MarketplaceAuditRunStatus,
     MarketplaceSimilarPair,
+    MarketplaceSimilarityVerdict,
 )
 from .services.marketplace_management import MarketplaceManagementService
 from .models.provisioning import (
@@ -602,6 +603,7 @@ __all__ = [
     "MarketplaceGateRule",
     "MarketplaceAuditRunStatus",
     "MarketplaceSimilarPair",
+    "MarketplaceSimilarityVerdict",
     "MarketplaceManagementService",
     "HostedApplication",
     "HostedApplicationCapabilities",
