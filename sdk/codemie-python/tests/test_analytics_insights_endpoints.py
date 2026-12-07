@@ -5,7 +5,6 @@ import pytest
 from codemie_sdk.models.analytics import (
     AnalyticsQueryParams,
     PaginatedAnalyticsQueryParams,
-    SummariesResponse,
     TabularResponse,
 )
 from codemie_sdk.services.analytics import AnalyticsService
@@ -28,20 +27,6 @@ _TABULAR_BODY = {
     "pagination": {"page": 0, "per_page": 20, "total_count": 1, "has_more": False},
 }
 
-_SUMMARIES_BODY = {
-    "data": {
-        "metrics": [
-            {
-                "id": "request_count",
-                "label": "Total Requests",
-                "type": "number",
-                "value": 2,
-            }
-        ]
-    },
-    "metadata": _METADATA,
-}
-
 PAGINATED_TABLE_ENDPOINTS = [
     pytest.param(
         "get_platform_spending_by_users",
@@ -52,11 +37,6 @@ PAGINATED_TABLE_ENDPOINTS = [
         "get_cli_spending_by_users",
         "/v1/analytics/spending/by-users/cli",
         id="cli_spending_by_users",
-    ),
-    pytest.param(
-        "get_project_member_spending",
-        "/v1/analytics/project-member-spending",
-        id="project_member_spending",
     ),
     pytest.param("get_power_users", "/v1/analytics/power-users", id="power_users"),
     pytest.param(
@@ -167,26 +147,44 @@ def test_unpaginated_table_endpoint_without_params_sends_no_query(method, path):
     assert get.call_args.kwargs["params"] == {}
 
 
-def test_get_routing_summary_passes_filters_and_parses_metrics():
+def test_get_project_member_spending_sends_the_project_with_filters_and_paging():
     service = AnalyticsService(_API, "token")
-    params = AnalyticsQueryParams(time_period="last_hour", users="user-1")
+    params = PaginatedAnalyticsQueryParams(
+        time_period="last_hour", projects="other-project", per_page=5
+    )
 
     with patch("codemie_sdk.utils.http.requests.get") as get:
-        get.return_value = _ok_response(_SUMMARIES_BODY)
-        result = service.get_routing_summary(params)
+        get.return_value = _ok_response(_TABULAR_BODY)
+        result = service.get_project_member_spending("project-1", params)
 
-    assert isinstance(result, SummariesResponse)
-    assert [(m.id, m.value) for m in result.data.metrics] == [("request_count", 2)]
+    assert isinstance(result, TabularResponse)
+    assert result.data.rows == [{"name": "row-1"}]
     kwargs = get.call_args.kwargs
-    assert kwargs["url"] == f"{_API}/v1/analytics/routing/summary"
-    assert kwargs["params"] == {"time_period": "last_hour", "users": "user-1"}
+    assert kwargs["url"] == f"{_API}/v1/analytics/project-member-spending"
+    assert kwargs["params"] == {
+        "time_period": "last_hour",
+        "projects": "project-1",
+        "page": 0,
+        "per_page": 5,
+    }
 
 
-def test_get_routing_summary_without_params_sends_no_query():
+def test_get_project_member_spending_sends_only_the_project_without_params():
     service = AnalyticsService(_API, "token")
 
     with patch("codemie_sdk.utils.http.requests.get") as get:
-        get.return_value = _ok_response(_SUMMARIES_BODY)
-        service.get_routing_summary()
+        get.return_value = _ok_response(_TABULAR_BODY)
+        service.get_project_member_spending(" project-1 ")
 
-    assert get.call_args.kwargs["params"] == {}
+    assert get.call_args.kwargs["params"] == {"projects": "project-1"}
+
+
+@pytest.mark.parametrize("project", ["", "  ", "project-1,project-2", None])
+def test_get_project_member_spending_rejects_a_missing_or_ambiguous_project(project):
+    service = AnalyticsService(_API, "token")
+
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        with pytest.raises(ValueError):
+            service.get_project_member_spending(project)
+
+    get.assert_not_called()

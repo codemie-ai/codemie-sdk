@@ -551,19 +551,27 @@ class AnalyticsService:
         )
 
     def get_project_member_spending(
-        self, params: PaginatedAnalyticsQueryParams | None = None
+        self, project: str, params: PaginatedAnalyticsQueryParams | None = None
     ) -> TabularResponse:
         """Get the spend of each member of one project.
 
         Args:
-            params: Query parameters; ``projects`` names the one project to read
-                (the platform requires it)
+            project: Name of the project to read (the platform requires exactly one)
+            params: Optional time filters and pagination; any ``projects`` value in it
+                is replaced by ``project``
 
         Returns:
             TabularResponse with one row per project member, holding spend and
             configured limit per budget category for the current budget cycle
+
+        Raises:
+            ValueError: ``project`` is empty or names more than one project
         """
+        project = project.strip() if isinstance(project, str) else ""
+        if not project or "," in project:
+            raise ValueError("project must be the name of exactly one project")
         query_params = params.model_dump(exclude_none=True) if params else {}
+        query_params["projects"] = project
         return self._api.get(
             "/v1/analytics/project-member-spending",
             TabularResponse,
