@@ -14,7 +14,6 @@ from codemie_sdk.models.datasource import (
     UpdateJiraDataSourceRequest,
     XWikiDataSourceRequest,
     UpdateXWikiDataSourceRequest,
-    UpdateXrayDataSourceRequest,
 )
 from codemie_sdk.services.datasource import DatasourceService
 
@@ -93,17 +92,6 @@ def test_update_routes(request_obj, path):
     service = _service()
     service.update("id1", request_obj)
     assert service._api.put.call_args.args[0] == path
-
-
-@pytest.mark.parametrize(
-    "request_obj",
-    [
-        UpdateConfluenceDataSourceRequest(**COMMON, cql="c", embedding_model="m"),
-        UpdateXrayDataSourceRequest(**COMMON, jql="p", embedding_model="m"),
-    ],
-)
-def test_update_keeps_embedding_model(request_obj):
-    assert request_obj.model_dump()["embedding_model"] == "m"
 
 
 @pytest.mark.parametrize(

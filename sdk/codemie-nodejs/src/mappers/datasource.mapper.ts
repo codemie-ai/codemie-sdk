@@ -219,6 +219,7 @@ export class DatasourceMapper {
       keep_newlines: params.keep_newlines,
       max_pages: params.max_pages,
       pages_per_request: params.pages_per_request,
+      embedding_model: params.embedding_model,
     };
   }
 
@@ -230,6 +231,7 @@ export class DatasourceMapper {
       jql: params.jql,
       include_attachments: params.include_attachments,
       include_comments: params.include_comments,
+      embedding_model: params.embedding_model,
     };
   }
 
@@ -239,6 +241,7 @@ export class DatasourceMapper {
   >(params: T) {
     return {
       jql: params.jql,
+      embedding_model: params.embedding_model,
     };
   }
 
@@ -268,6 +271,7 @@ export class DatasourceMapper {
   >(params: T) {
     return {
       googleDoc: params.google_doc,
+      embedding_model: params.embedding_model,
     };
   }
 
@@ -319,6 +323,7 @@ export class DatasourceMapper {
       organization: params.organization,
       project: params.project,
       wiki_name: params.wiki_name,
+      embedding_model: params.embedding_model,
     };
   }
 
@@ -332,6 +337,7 @@ export class DatasourceMapper {
       project: params.project,
       include_attachments: params.include_attachments,
       include_comments: params.include_comments,
+      embedding_model: params.embedding_model,
     };
   }
 

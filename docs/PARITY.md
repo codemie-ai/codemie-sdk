@@ -25,6 +25,7 @@ The Python SDK (`sdk/codemie-python`) and the Node.js SDK (`sdk/codemie-nodejs`)
 | Hosted download stream | `download_original` returns an object with `iter_content(chunk_size)`, `close()` and `with` support over a `requests` stream; `timeout` is a `(connect, read)` tuple. | `downloadOriginal` returns a Node `Readable` plus metadata; the idle timeout destroys the stream. |
 | Hosted argument shape | Positional and keyword parameters per method, with optional `if_match` and `idempotency_key`. | Path ids, then one snake_case request object, then `options?: { if_match?, idempotency_key? }`. |
 | Hosted unknown input keys | `list_applications` forwards extra `**filters` to the server as they are, so a misspelled filter returns an unfiltered list. | The hosted input schemas (list, create, update, version start, version list) are strict: an unknown key raises `InvalidRequestError` before the request. |
+| xWiki datasources | `XWikiDataSourceRequest` and `UpdateXWikiDataSourceRequest` create and update xWiki knowledge bases, including `embedding_model`. | No xWiki datasource type, so xWiki knowledge bases cannot be created or updated from the Node.js SDK. Adding the type is a separate change. |
 
 ## Services and methods
 

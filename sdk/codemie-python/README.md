@@ -595,8 +595,10 @@ Datasources can have the following statuses:
 - **Some updates overwrite what they omit.** An SVN update is written in full by the platform, so
   `UpdateSvnDataSourceRequest` requires the visibility flag (`shared_with_project`), `prompt`, `files_filter`
   and `docs_generation`; pass the current values (`None` clears a nullable one). A SharePoint update with
-  `full_reindex=True` on an OAuth datasource (`oauth_codemie` / `oauth_custom`) needs `access_token`. An Xray
-  update does not take `embedding_model`: the platform sets it only on create.
+  `full_reindex=True` on an OAuth datasource (`oauth_codemie` / `oauth_custom`) needs `access_token`.
+- **Changing a knowledge base's embedding model needs a full reindex.** The update requests take
+  `embedding_model`: omitted or empty keeps the stored model, and a different one needs `full_reindex=True`
+  (for Jira, Xray and both Azure DevOps types, without `incremental_reindex`); otherwise the platform answers 422.
 - **SVN datasources are not found by `list(datasource_types=[DataSourceType.SVN])`.** `DataSourceType.SVN` only
   selects the request route. The platform stores an SVN datasource with the index type you picked (`code`,
   `summary` or `chunk-summary`) and `vcs_type="svn"`, so filtering by `SVN` returns an empty list. Filter by the

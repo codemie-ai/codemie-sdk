@@ -92,6 +92,9 @@ class Confluence(BaseModel):
     max_pages: int | None = None
     pages_per_request: int | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -104,6 +107,9 @@ class Jira(BaseModel):
     include_attachments: bool | None = None
     include_comments: bool | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -111,6 +117,9 @@ class Google(BaseModel):
     """Model for Google-specific response fields"""
 
     google_doc: str = Field(None, alias="googleDoc")
+
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
 
     model_config = ConfigDict(extra="ignore")
 
@@ -131,6 +140,9 @@ class AzureDevOpsWiki(BaseModel):
     project: str | None = None
     wiki_name: str | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -144,6 +156,9 @@ class AzureDevOpsWorkItem(BaseModel):
     include_attachments: bool | None = None
     include_comments: bool | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -152,6 +167,9 @@ class XWiki(BaseModel):
 
     space: str | None = None
     wiki: str | None = None
+
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
 
     model_config = ConfigDict(extra="ignore")
 
