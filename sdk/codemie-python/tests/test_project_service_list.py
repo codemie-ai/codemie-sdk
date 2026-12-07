@@ -91,3 +91,23 @@ def test_cost_center_ids_are_omitted_when_empty(service, empty):
     params = _list(service, cost_center_ids=empty)
 
     assert "cost_center_ids" not in params
+
+
+def test_budget_category_is_sent_next_to_the_other_filters(service):
+    params = _list(
+        service,
+        search="alpha",
+        include_budgets=True,
+        budget_category="platform",
+    )
+
+    assert params["budget_category"] == "platform"
+    assert params["search"] == "alpha"
+    assert params["include_budgets"] is True
+
+
+@pytest.mark.parametrize("empty", [None, ""], ids=["none", "empty string"])
+def test_budget_category_is_omitted_when_empty(service, empty):
+    params = _list(service, budget_category=empty)
+
+    assert "budget_category" not in params
