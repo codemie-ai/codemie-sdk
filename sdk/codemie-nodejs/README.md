@@ -936,7 +936,7 @@ const stateOutput = await executionService.states("execution-id").getOutput("sta
 async function verifyWorkflowExecution(executionService, executionId) {
   const execution = await executionService.get(executionId);
   
-  if (execution.status === "SUCCEEDED") {
+  if (execution.status === ExecutionStatus.SUCCEEDED) {
     // Get and verify states
     const states = await executionService.states(executionId).list();
     
@@ -944,11 +944,21 @@ async function verifyWorkflowExecution(executionService, executionId) {
     if (states.length >= 2) {
       console.log("Workflow completed successfully with multiple states");
     }
-  } else if (execution.status === "FAILED") {
+  } else if (execution.status === ExecutionStatus.FAILED) {
     console.log(`Workflow failed: ${execution.errorMessage}`);
   }
 }
 ```
+
+**Execution statuses**
+
+`ExecutionStatus` holds the status of an execution. `SUCCEEDED`, `FAILED` and `ABORTED` are final. These statuses mean that the execution is not finished:
+
+- `RECOVERING`: the pod that ran the execution was lost and another pod is about to continue it from its last checkpoint. Keep polling. This status and `NEEDS_TRIAGE` come from workflow recovery, which the platform turns on with its `workflowRecovery` feature.
+- `AUTHENTICATION_REQUIRED`: a step needs the user to sign in, for example to an MCP server. A recovered execution stops here too when a step needs the user's sign-in token, because that token does not survive the loss of the pod. The user signs in and continues the execution with `resume`.
+- `NEEDS_TRIAGE`: the platform could not recover the execution. It waits for a person to decide what to do.
+
+A step that ran when the pod was lost keeps its state with status `ABORTED`, and the step runs again as a new state.
 
 #### Workflow Configuration
 
