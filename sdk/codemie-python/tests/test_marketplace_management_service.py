@@ -40,6 +40,7 @@ from codemie_sdk.models.marketplace_management import (
     MarketplaceReviewActionResponse,
     MarketplaceReviewDetail,
     MarketplaceSimilarPair,
+    MarketplaceSimilarityVerdict,
     MarketplaceStatusFilter,
     MarketplaceUsageTier,
     MarketplaceVerdictKind,
@@ -219,22 +220,36 @@ def test_get_detail_parses_similarity_fields(service):
         get.return_value = _ok_response(body)
         result = service.get_detail("a-1")
 
-    assert result.similarity_verdict == "warning"
+    assert result.similarity_verdict is MarketplaceSimilarityVerdict.WARNING
     assert result.similarity_failed is False
     assert result.similarity_match_flagged is True
     assert isinstance(result.top_similar, MarketplaceSimilarPair)
     assert result.top_similar.combined == 0.62
 
 
-def test_get_detail_without_similarity_fields_defaults_to_passed(service):
+def test_get_detail_without_similarity_verdict_reports_none(service):
     with patch("codemie_sdk.utils.http.requests.get") as get:
         get.return_value = _ok_response({"id": "a-1", "name": "Demo"})
         result = service.get_detail("a-1")
 
-    assert result.similarity_verdict == "passed"
+    assert result.similarity_verdict is None
     assert result.similarity_failed is False
     assert result.similarity_match_flagged is False
     assert result.top_similar is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, None), ("failed", MarketplaceSimilarityVerdict.FAILED), ("later", "later")],
+)
+def test_get_detail_similarity_verdict_null_known_and_unknown(service, raw, expected):
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(
+            {"id": "a-1", "name": "Demo", "similarity_verdict": raw}
+        )
+        result = service.get_detail("a-1")
+
+    assert result.similarity_verdict == expected
 
 
 def test_approve_posts_expected_version_and_idempotency_key(service):
