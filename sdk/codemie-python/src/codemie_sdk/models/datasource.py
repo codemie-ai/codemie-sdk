@@ -546,13 +546,17 @@ class UpdateCodeDataSourceRequest(BaseUpdateDataSourceRequest, Code):
 
 
 class UpdateConfluenceDataSourceRequest(BaseUpdateDataSourceRequest, Confluence):
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.CONFLUENCE, **data)
 
 
 class UpdateJiraDataSourceRequest(BaseUpdateDataSourceRequest, Jira):
     # Omitted (None) or empty keeps the stored model; a different model needs
-    # full_reindex=True, otherwise the backend rejects the update with 422.
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
     embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
@@ -584,7 +588,7 @@ class UpdateAzureDevOpsWikiDataSourceRequest(
     """Model for Azure DevOps Wiki datasource updates"""
 
     # Omitted (None) or empty keeps the stored model; a different model needs
-    # full_reindex=True, otherwise the backend rejects the update with 422.
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
     embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
@@ -597,7 +601,7 @@ class UpdateAzureDevOpsWorkItemDataSourceRequest(
     """Model for Azure DevOps Work Item datasource updates"""
 
     # Omitted (None) or empty keeps the stored model; a different model needs
-    # full_reindex=True, otherwise the backend rejects the update with 422.
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
     embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
@@ -681,15 +685,14 @@ class UpdateSharePointDataSourceRequest(BaseUpdateDataSourceRequest, SharePoint)
 
 
 class UpdateXrayDataSourceRequest(BaseUpdateDataSourceRequest):
-    """Model for Xray datasource updates.
-
-    Does not extend ``Xray``: the backend update ignores ``embedding_model`` (it is
-    create-only), so it is rejected here instead of being sent and dropped.
-    """
+    """Model for Xray datasource updates."""
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     jql: str = Field(..., min_length=1)
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
     # None keeps the stored value (the backend update treats a missing flag so).
     shared_with_project: bool | None = Field(None, alias="project_space_visible")
 
