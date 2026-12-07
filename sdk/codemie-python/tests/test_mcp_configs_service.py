@@ -177,8 +177,15 @@ class TestDelete:
 
 
 class TestLinkedCounts:
-    def test_usage_count_is_not_a_model_field(self):
-        assert "usage_count" not in MCPConfigResponse.model_fields
+    def test_usage_count_from_old_backend_is_still_parsed(self):
+        with pytest.warns(DeprecationWarning, match="linked_assistants_count"):
+            config = MCPConfigResponse.model_validate(dict(_CONFIG, usage_count=7))
+            assert config.usage_count == 7
+
+    def test_usage_count_defaults_to_zero_on_new_backend(self):
+        config = MCPConfigResponse.model_validate(_CONFIG)
+        with pytest.warns(DeprecationWarning, match="linked_assistants_count"):
+            assert config.usage_count == 0
 
     def test_counts_parse_from_response_body(self, service):
         body = dict(

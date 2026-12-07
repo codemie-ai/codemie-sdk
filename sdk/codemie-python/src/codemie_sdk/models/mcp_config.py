@@ -102,6 +102,13 @@ class MCPConfigResponse(BaseModel):
     user_id: str | None = None
     is_public: bool = False
     is_system: bool = False
+    usage_count: int = Field(
+        default=0,
+        deprecated=(
+            "Newer backends no longer return usage_count; it is 0 there. "
+            "Use linked_assistants_count, linked_skills_count and linked_workflows_count."
+        ),
+    )
     linked_assistants_count: int | None = Field(
         default=None,
         description=(
