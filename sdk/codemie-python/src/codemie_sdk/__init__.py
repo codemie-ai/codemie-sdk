@@ -189,7 +189,6 @@ from .models.assistant import (
 from .models.integration import (
     CredentialTypes,
     CredentialValues,
-    ResourceRef,
     IntegrationListPagination,
     PaginatedIntegrationResponse,
     TransferMode,
@@ -512,7 +511,6 @@ __all__ = [
     "RESOURCE_KEYS",
     "SECRET_KEYS",
     "is_secret_key",
-    "ResourceRef",
     "OPTION_ENUMS",
     "JiraKeys",
     "ConfluenceKeys",

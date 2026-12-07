@@ -39,11 +39,9 @@ though the platform stores them in clear text.
 ``MsTeamsKeys.ASSISTANT_IDS`` and ``WebhookKeys.GITLAB_FILTER_MR_ACTIONS`` are
 UI-only keys in the snapshot: the UI defines them, the backend does not.
 
-``RESOURCE_KEYS`` lists the keys that hold a reference to a platform resource.
-MS Teams ``assistant_ids`` can name several assistants: ``CredentialValues.resource``
-takes one ``ResourceRef`` or a list of them. The SDK does not cross-check ``kind`` against
-``resource_type`` or a reference against ``RESOURCE_KEYS``; tools such as the
-CDK do, using ``RESOURCE_KEYS`` as data.
+``RESOURCE_KEYS`` lists the keys that hold the id of a platform resource (an
+assistant, workflow or datasource). The SDK treats them as data and does not
+resolve or check them; tools such as the CDK do.
 
 Export decision: all enums and both registries are re-exported from
 ``codemie_sdk``. The module stays single-file while it is under ~800 lines.

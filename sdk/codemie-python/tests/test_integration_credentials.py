@@ -150,7 +150,7 @@ def test_enums_exported_at_top_level():
     from codemie_sdk.models import integration_credentials as module
 
     expected = {"KEY_ENUMS", "OPTION_ENUMS", "CredentialTypes", "CredentialValues"}
-    expected |= {"SECRET_KEYS", "RESOURCE_KEYS", "ResourceRef", "is_secret_key"}
+    expected |= {"SECRET_KEYS", "RESOURCE_KEYS", "is_secret_key"}
     expected |= set(enum_cls.__name__ for enum_cls in KEY_ENUMS.values())
     expected |= set(enum_cls.__name__ for enum_cls in OPTION_ENUMS.values())
     defined = {
@@ -347,14 +347,12 @@ def test_keys_match_form_stored_names():
 
 def test_secret_and_resource_names_exported_at_top_level():
     import codemie_sdk
-    from codemie_sdk.models import integration as integration_module
     from codemie_sdk.models import integration_credentials as module
 
     for name, owner in (
         ("SECRET_KEYS", module),
         ("RESOURCE_KEYS", module),
         ("is_secret_key", module),
-        ("ResourceRef", integration_module),
     ):
         assert getattr(codemie_sdk, name) is getattr(owner, name), name
         assert name in codemie_sdk.__all__, name

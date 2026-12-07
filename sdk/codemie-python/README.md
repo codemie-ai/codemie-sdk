@@ -739,22 +739,7 @@ is_secret_key(CredentialTypes.WEBHOOK, "not_a_known_key")  # True
 
 `SECRET_KEYS` is the single list of secret key names. `RESOURCE_KEYS` maps an integration type to the keys that hold the id of another resource: `resource_id` for Webhook and Scheduler, `assistant_ids` for MSTeams.
 
-`CredentialValues.resource` takes a `ResourceRef` (or a list of them) that names an assistant, workflow or datasource instead of its id. Two things to know:
-
-- `resource` is never sent to the platform. It stays in memory only.
-- The SDK does not resolve the name. `value` must still hold the resolved id before you call `create`, `update` or `test`. A `CredentialValues` with `value=None` and a `resource` passes validation and is sent without a usable value, so resolve the name first.
-
-```python
-from codemie_sdk import CredentialValues, ResourceRef, WebhookKeys
-
-# Placeholder until your tool resolves the workflow name to its id.
-values = CredentialValues(
-    key=WebhookKeys.RESOURCE_ID,
-    value=None,
-    resource=ResourceRef(kind="workflow", name="nightly-report"),
-)
-values.value = resolved_workflow_id  # set this before sending
-```
+The SDK does not resolve these keys: `value` must hold the platform id of the assistant, workflow or datasource before you call `create`, `update` or `test`.
 
 #### Best Practices for Integrations
 

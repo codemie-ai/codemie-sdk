@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field, ConfigDict, field_serializer
 
@@ -53,27 +53,13 @@ class IntegrationType(str, Enum):
     PROJECT = "project"
 
 
-class ResourceRef(BaseModel):
-    """Reference to a platform resource by kind and name."""
-
-    kind: Literal["assistant", "workflow", "datasource"]
-    name: str
-
-
 class CredentialValues(BaseModel):
-    """Model for credential values.
-
-    ``resource`` is in memory only: ``exclude=True`` applies to every dump, so it
-    is never sent or round-tripped. The SDK does not resolve the name. A list
-    names several resources, for keys that hold more than one id such as MS Teams
-    ``assistant_ids``.
-    """
+    """Model for credential values."""
 
     model_config = ConfigDict(extra="ignore")
 
     key: str
     value: Any
-    resource: ResourceRef | list[ResourceRef] | None = Field(default=None, exclude=True)
 
 
 class Integration(BaseModel):
