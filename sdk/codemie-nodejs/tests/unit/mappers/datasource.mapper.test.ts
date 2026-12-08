@@ -934,3 +934,72 @@ describe("DatasourceMapper include_attachments / include_comments", () => {
     expect(result.jira).toEqual({ jql: "project = TEST", include_attachments: true, include_comments: false });
   });
 });
+
+describe("DatasourceMapper embedding_model on knowledge-base datasources", () => {
+  const common = {
+    name: "ds",
+    project_name: "test-project",
+    description: "d",
+    shared_with_project: false,
+    setting_id: null,
+  };
+
+  // Type plus the fields its create params need besides `common`.
+  const createCases = [
+    { type: DataSourceType.CONFLUENCE, extra: { cql: "space = X" } },
+    { type: DataSourceType.JIRA, extra: { jql: "project = X" } },
+    { type: DataSourceType.XRAY, extra: { jql: "project = X" } },
+    { type: DataSourceType.GOOGLE, extra: { google_doc: "https://docs.example.com/d/1" } },
+    { type: DataSourceType.AZURE_DEVOPS_WIKI, extra: {} },
+    { type: DataSourceType.AZURE_DEVOPS_WORK_ITEM, extra: {} },
+  ];
+  const updateTypes = createCases.map(({ type }) => type);
+
+  const toBody = (dto: unknown) => JSON.parse(JSON.stringify(dto));
+
+  it.each(createCases)("sends embedding_model on $type create", ({ type, extra }) => {
+    const params = {
+      ...common,
+      ...extra,
+      type,
+      embedding_model: "new-model",
+    } as DataSourceCreateParams;
+
+    expect(toBody(DatasourceMapper.mapDatasourceCreateToDto(params)).embedding_model).toBe(
+      "new-model",
+    );
+  });
+
+  it.each(updateTypes)("sends embedding_model on %s update", (type) => {
+    const params = {
+      name: "ds",
+      project_name: "test-project",
+      type,
+      full_reindex: true,
+      embedding_model: "new-model",
+    } as DataSourceUpdateParams;
+
+    expect(toBody(DatasourceMapper.mapDatasourceUpdateToDto(params)).embedding_model).toBe(
+      "new-model",
+    );
+  });
+
+  it.each(updateTypes)("keeps an empty embedding_model on %s update", (type) => {
+    const params = {
+      name: "ds",
+      project_name: "test-project",
+      type,
+      embedding_model: "",
+    } as DataSourceUpdateParams;
+
+    expect(toBody(DatasourceMapper.mapDatasourceUpdateToDto(params)).embedding_model).toBe("");
+  });
+
+  it.each(updateTypes)("omits embedding_model on %s update when it is not set", (type) => {
+    const params = { name: "ds", project_name: "test-project", type } as DataSourceUpdateParams;
+
+    expect(toBody(DatasourceMapper.mapDatasourceUpdateToDto(params))).not.toHaveProperty(
+      "embedding_model",
+    );
+  });
+});

@@ -30,8 +30,18 @@ query a live platform. To refresh the snapshot, re-read the stored keys from the
 UI forms and the backend, update the JSON, its ``sensitive`` list and its
 ``source.captured`` date, then rerun the test.
 
+``sensitive`` in the snapshot is a mirror of ``SECRET_KEYS``; whoever refreshes
+the snapshot also refreshes ``SECRET_KEYS``, from the platform masked list as of
+the snapshot ``source.captured`` date. The two webhook keys
+(``gitlab_webhook_token``, ``github_webhook_secret``) are secret in the SDK
+though the platform stores them in clear text.
+
 ``MsTeamsKeys.ASSISTANT_IDS`` and ``WebhookKeys.GITLAB_FILTER_MR_ACTIONS`` are
 UI-only keys in the snapshot: the UI defines them, the backend does not.
+
+``RESOURCE_KEYS`` lists the keys that hold the id of a platform resource (an
+assistant, workflow or datasource). The SDK treats them as data and does not
+resolve or check them; tools such as the CDK do.
 
 Export decision: all enums and both registries are re-exported from
 ``codemie_sdk``. The module stays single-file while it is under ~800 lines.
@@ -462,5 +472,63 @@ OPTION_ENUMS: Mapping[tuple[CredentialTypes, str], type[StrEnum]] = MappingProxy
             "gitlab_event_filter",
         ): WebhookGitlabEventFilterOptions,
         (CredentialTypes.WEBHOOK, "resource_type"): WebhookResourceTypeOptions,
+    }
+)
+
+SECRET_KEYS: frozenset[str] = frozenset(
+    {
+        "token",
+        "kubernetes_token",
+        "aws_secret_access_key",
+        "aws_access_key_id",
+        "aws_session_token",
+        "gcp_api_key",
+        "client_secret",
+        "azure_client_secret",
+        "elastic_api_key_id",
+        "elastic_api_key",
+        "api_key",
+        "plugin_key",
+        "smtp_password",
+        "oauth_client_secret",
+        "openapi_api_key",
+        "password",
+        "secure_header_value",
+        "env_vars",
+        "auth_value",
+        "private_key",
+        "access_token",
+        "refresh_token",
+        "ssh_key",
+        "ssh_passphrase",
+        "service_account_password",
+        "gitlab_webhook_token",
+        "github_webhook_secret",
+    }
+)
+
+
+_DEFINED_KEYS: Mapping[CredentialTypes, frozenset[str]] = MappingProxyType(
+    {t: frozenset(m.value for m in enum_cls) for t, enum_cls in KEY_ENUMS.items()}
+)
+
+
+def is_secret_key(credential_type: CredentialTypes, key: str) -> bool:
+    """Tell whether a credential key holds a secret.
+
+    Unknown keys, and types without a key enum (MCP, Google OAuth), count as
+    secret. A key is not secret only when the type defines it and it is not in
+    ``SECRET_KEYS``.
+    """
+    if key not in _DEFINED_KEYS.get(credential_type, frozenset()):
+        return True
+    return key in SECRET_KEYS
+
+
+RESOURCE_KEYS: Mapping[CredentialTypes, frozenset[str]] = MappingProxyType(
+    {
+        CredentialTypes.WEBHOOK: frozenset({WebhookKeys.RESOURCE_ID.value}),
+        CredentialTypes.SCHEDULER: frozenset({SchedulerKeys.RESOURCE_ID.value}),
+        CredentialTypes.MS_TEAMS: frozenset({MsTeamsKeys.ASSISTANT_IDS.value}),
     }
 )
