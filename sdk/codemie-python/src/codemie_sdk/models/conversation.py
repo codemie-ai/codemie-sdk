@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from codemie_sdk.models.assistant import ContextType
 from codemie_sdk.models.headroom import HeadroomSavings
+from codemie_sdk.models.assistant import AssistantChatRequest, ToolCallAction
 
 
 class Conversation(BaseModel):
@@ -429,3 +430,88 @@ class FeedbackDeleteRequest(BaseModel):
     message_index: int = Field(alias="messageIndex")
     assistant_id: str
     author: FeedbackAuthor = FeedbackAuthor.USER
+
+
+# Conversation feed: send, state, stop, decisions and the events stream
+
+
+class ConversationMessageRequest(AssistantChatRequest):
+    """Request body for POST /v1/conversations/{conversation_id}/messages.
+
+    The assistant chat request plus the assistant it addresses; the conversation's own
+    assistant answers when ``assistant_id`` is not set. The server takes the conversation
+    from the path and always streams the response.
+    """
+
+    assistant_id: str | None = Field(
+        default=None,
+        description="The assistant to send to; the conversation's own assistant when none",
+    )
+
+
+class ConversationSourceState(BaseModel):
+    """The state one source (an assistant, an agent session) reports in a conversation."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    reply: str = "idle"
+    can_stop: bool = False
+    input: str | None = None
+    status: str | None = None
+    detail: dict[str, Any] | None = None
+
+
+class ConversationState(BaseModel):
+    """The conversation's state.
+
+    ``reply`` is ``running`` while a live turn runs, ``waiting`` while a decision is
+    pending, else ``idle``; ``input`` is one of ``message``, ``answer``, ``continue``
+    and ``closed``.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    reply: str = "idle"
+    can_stop: bool = False
+    input: str = "message"
+    sources: dict[str, ConversationSourceState] = Field(default_factory=dict)
+
+
+class ConversationStateItem(BaseModel):
+    """The ``conversation_state`` item: GET /v1/conversations/{conversation_id}/state, and
+    the first item of an events stream opened without a cursor."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: str = "conversation_state"
+    state: ConversationState
+
+
+class ConversationDecisionRequest(BaseModel):
+    """Request body for POST /v1/conversations/{conversation_id}/decisions.
+
+    One decision on one pending item; ``scope`` is ``once`` only.
+    """
+
+    model_config = ConfigDict(use_enum_values=True)
+
+    item_id: str
+    action: ToolCallAction
+    scope: str = "once"
+
+
+class ConversationFeedEvent(BaseModel):
+    """One Server-Sent Event of GET /v1/conversations/{conversation_id}/events.
+
+    ``event`` is the item type (``conversation_state``, ``turn_frames``, ``decision``,
+    ``resync``) and ``data`` its parsed JSON. ``id`` is set on the last event of a page:
+    pass it as ``last_event_id`` or ``cursor`` to resume after that page. A block with
+    only a comment, such as the ``keep-alive`` heartbeat, has ``comment`` set and no
+    ``event``; the opening retry hint has ``retry`` set.
+    """
+
+    event: str | None = None
+    id: str | None = None
+    data: Any = None
+    comment: str | None = None
+    retry: int | None = None
