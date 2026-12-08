@@ -19,8 +19,16 @@ import json
 from enum import Enum
 from pathlib import Path
 
+import pytest
+
 from codemie_sdk.models.integration import CredentialTypes
-from codemie_sdk.models.integration_credentials import KEY_ENUMS, OPTION_ENUMS
+from codemie_sdk.models.integration_credentials import (
+    KEY_ENUMS,
+    OPTION_ENUMS,
+    RESOURCE_KEYS,
+    SECRET_KEYS,
+    is_secret_key,
+)
 
 SNAPSHOT_PATH = Path(__file__).resolve().parent / "data" / "credential_snapshot.json"
 
@@ -142,6 +150,7 @@ def test_enums_exported_at_top_level():
     from codemie_sdk.models import integration_credentials as module
 
     expected = {"KEY_ENUMS", "OPTION_ENUMS", "CredentialTypes", "CredentialValues"}
+    expected |= {"SECRET_KEYS", "RESOURCE_KEYS", "is_secret_key"}
     expected |= set(enum_cls.__name__ for enum_cls in KEY_ENUMS.values())
     expected |= set(enum_cls.__name__ for enum_cls in OPTION_ENUMS.values())
     defined = {
@@ -171,8 +180,6 @@ def test_members_behave_as_plain_strings():
 
 
 def test_registries_are_read_only():
-    import pytest
-
     with pytest.raises(TypeError):
         KEY_ENUMS[CredentialTypes.JIRA] = None
     with pytest.raises(TypeError):
@@ -181,27 +188,124 @@ def test_registries_are_read_only():
 
 SECRET_MARKERS = ("secret", "token", "password", "key")
 
-# Secret-like keys the platform stores but does not list as sensitive. They
-# mirror the platform and are not SDK errors; remove an entry once the platform
-# encrypts the key.
-KNOWN_UNMASKED = {"Webhook.github_webhook_secret", "Webhook.gitlab_webhook_token"}
-
 
 def _is_secret_like(key: str) -> bool:
+    if key.endswith("_key_id"):
+        return True
     if key.endswith("_id") or key.endswith("_ids"):
         return False
     return any(marker in key for marker in SECRET_MARKERS)
 
 
-def test_secret_like_keys_are_in_sensitive_list():
-    sensitive = set(SNAPSHOT["sensitive"])
+def test_secret_like_keys_are_in_secret_keys():
     missing = {
         f"{cred_type.value}.{member.value}"
         for cred_type, enum_cls in KEY_ENUMS.items()
         for member in enum_cls
-        if _is_secret_like(member.value) and member.value not in sensitive
+        if _is_secret_like(member.value) and member.value not in SECRET_KEYS
     }
-    assert missing == KNOWN_UNMASKED
+    assert missing == set()
+
+
+def compare_secret_keys(snapshot: dict) -> list[str]:
+    """Return differences between SECRET_KEYS and the snapshot.
+
+    ``sensitive`` is the platform's masked list; ``sdk_extra_secret`` holds keys
+    the platform stores in clear text but the SDK treats as secret.
+    """
+    sensitive = snapshot["sensitive"]
+    extra = snapshot["sdk_extra_secret"]
+    assert sensitive and extra and SECRET_KEYS
+    return _set_diff("secret keys", set(sensitive) | set(extra), set(SECRET_KEYS))
+
+
+def test_secret_keys_match_snapshot():
+    assert compare_secret_keys(SNAPSHOT) == []
+
+
+def test_secret_keys_drift_is_detected():
+    added = copy.deepcopy(SNAPSHOT)
+    added["sensitive"].append("brand_new_secret")
+    assert any("brand_new_secret" in p for p in compare_secret_keys(added))
+    removed = copy.deepcopy(SNAPSHOT)
+    removed["sensitive"].remove("password")
+    assert any("password" in p for p in compare_secret_keys(removed))
+    extra = copy.deepcopy(SNAPSHOT)
+    extra["sdk_extra_secret"].append("brand_new_extra")
+    assert any("brand_new_extra" in p for p in compare_secret_keys(extra))
+
+
+def test_secret_keys_missing_snapshot_field_raises():
+    with pytest.raises(KeyError):
+        compare_secret_keys({})
+
+
+def test_is_secret_key_true_for_listed_keys_on_defining_types():
+    for cred_type, enum_cls in KEY_ENUMS.items():
+        for member in enum_cls:
+            if member.value in SECRET_KEYS:
+                assert is_secret_key(cred_type, member.value)
+                assert is_secret_key(cred_type, member)
+
+
+def test_is_secret_key_false_for_defined_unlisted_key():
+    assert not is_secret_key(CredentialTypes.JIRA, "url")
+
+
+def test_is_secret_key_true_for_undefined_key_and_untyped_types():
+    assert is_secret_key(CredentialTypes.JIRA, "not_a_jira_key")
+    assert is_secret_key(CredentialTypes.MCP, "anything")
+    assert is_secret_key(CredentialTypes.GOOGLE_OAUTH, "anything")
+
+
+def test_is_secret_key_member_and_string_agree():
+    from codemie_sdk.models.integration_credentials import WebhookKeys
+
+    for name in (
+        "gitlab_webhook_token",
+        "github_webhook_secret",
+        "secure_header_value",
+    ):
+        member = WebhookKeys(name)
+        assert is_secret_key(CredentialTypes.WEBHOOK, member) is True
+        assert is_secret_key(CredentialTypes.WEBHOOK, name) is True
+
+
+def compare_resource_keys(snapshot: dict) -> list[str]:
+    """Return differences between RESOURCE_KEYS and the snapshot."""
+    snap = snapshot["resource_keys"]
+    assert snap and RESOURCE_KEYS
+    actual = {t.value: sorted(keys) for t, keys in RESOURCE_KEYS.items()}
+    problems = _set_diff("resource types", set(snap), set(actual))
+    for name in set(snap) & set(actual):
+        problems += _set_diff(
+            f"{name} resource keys", set(snap[name]), set(actual[name])
+        )
+    return problems
+
+
+def test_resource_keys_match_snapshot():
+    assert compare_resource_keys(SNAPSHOT) == []
+
+
+def test_resource_keys_drift_is_detected():
+    added = copy.deepcopy(SNAPSHOT)
+    added["resource_keys"]["Webhook"].append("extra_key")
+    assert any("extra_key" in p for p in compare_resource_keys(added))
+    removed = copy.deepcopy(SNAPSHOT)
+    removed["resource_keys"]["MSTeams"].remove("assistant_ids")
+    assert any("assistant_ids" in p for p in compare_resource_keys(removed))
+
+
+def test_resource_keys_missing_snapshot_field_raises():
+    with pytest.raises(KeyError):
+        compare_resource_keys({})
+
+
+def test_resource_keys_other_types_absent_and_read_only():
+    assert CredentialTypes.GIT not in RESOURCE_KEYS
+    with pytest.raises(TypeError):
+        RESOURCE_KEYS[CredentialTypes.GIT] = frozenset()
 
 
 def test_keys_match_stored_names():
@@ -239,3 +343,16 @@ def test_keys_match_form_stored_names():
     assert OpenApiKeys.SPEC == "openapi_spec"
     assert OpenApiKeys.API_KEY == "openapi_api_key"
     assert SqlKeys.HOST == "url"
+
+
+def test_secret_and_resource_names_exported_at_top_level():
+    import codemie_sdk
+    from codemie_sdk.models import integration_credentials as module
+
+    for name, owner in (
+        ("SECRET_KEYS", module),
+        ("RESOURCE_KEYS", module),
+        ("is_secret_key", module),
+    ):
+        assert getattr(codemie_sdk, name) is getattr(owner, name), name
+        assert name in codemie_sdk.__all__, name

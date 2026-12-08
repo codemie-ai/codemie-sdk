@@ -92,6 +92,9 @@ class Confluence(BaseModel):
     max_pages: int | None = None
     pages_per_request: int | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -104,6 +107,9 @@ class Jira(BaseModel):
     include_attachments: bool | None = None
     include_comments: bool | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -111,6 +117,9 @@ class Google(BaseModel):
     """Model for Google-specific response fields"""
 
     google_doc: str = Field(None, alias="googleDoc")
+
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
 
     model_config = ConfigDict(extra="ignore")
 
@@ -131,6 +140,9 @@ class AzureDevOpsWiki(BaseModel):
     project: str | None = None
     wiki_name: str | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -144,6 +156,9 @@ class AzureDevOpsWorkItem(BaseModel):
     include_attachments: bool | None = None
     include_comments: bool | None = None
 
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
+
     model_config = ConfigDict(extra="ignore")
 
 
@@ -152,6 +167,9 @@ class XWiki(BaseModel):
 
     space: str | None = None
     wiki: str | None = None
+
+    # Sent on create; on update see the Update*DataSourceRequest note.
+    embedding_model: str | None = None
 
     model_config = ConfigDict(extra="ignore")
 
@@ -530,6 +548,9 @@ class UpdateGitFaqDataSourceRequest(BaseUpdateDataSourceRequest):
     branch: str | None = Field(None)
     files_filter: str | None = Field(None)
     setting_id: str | None = Field(None)
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.GIT_FAQ, **data)
@@ -543,11 +564,19 @@ class UpdateCodeDataSourceRequest(BaseUpdateDataSourceRequest, Code):
 
 
 class UpdateConfluenceDataSourceRequest(BaseUpdateDataSourceRequest, Confluence):
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.CONFLUENCE, **data)
 
 
 class UpdateJiraDataSourceRequest(BaseUpdateDataSourceRequest, Jira):
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.JIRA, **data)
 
@@ -556,6 +585,9 @@ class UpdateGoogleDataSourceRequest(BaseUpdateDataSourceRequest):
     """Model for Google docs datasource updates"""
 
     google_doc: str | None = Field(None, alias="googleDoc")
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.GOOGLE, **data)
@@ -573,6 +605,10 @@ class UpdateAzureDevOpsWikiDataSourceRequest(
 ):
     """Model for Azure DevOps Wiki datasource updates"""
 
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.AZURE_DEVOPS_WIKI, **data)
 
@@ -582,12 +618,20 @@ class UpdateAzureDevOpsWorkItemDataSourceRequest(
 ):
     """Model for Azure DevOps Work Item datasource updates"""
 
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
+
     def __init__(self, **data):
         super().__init__(type=DataSourceType.AZURE_DEVOPS_WORK_ITEM, **data)
 
 
 class UpdateXWikiDataSourceRequest(BaseUpdateDataSourceRequest, XWiki):
     """Model for xWiki datasource updates"""
+
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True, otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
 
     def __init__(self, **data):
         super().__init__(type=DataSourceType.XWIKI, **data)
@@ -659,15 +703,14 @@ class UpdateSharePointDataSourceRequest(BaseUpdateDataSourceRequest, SharePoint)
 
 
 class UpdateXrayDataSourceRequest(BaseUpdateDataSourceRequest):
-    """Model for Xray datasource updates.
-
-    Does not extend ``Xray``: the backend update ignores ``embedding_model`` (it is
-    create-only), so it is rejected here instead of being sent and dropped.
-    """
+    """Model for Xray datasource updates."""
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     jql: str = Field(..., min_length=1)
+    # Omitted (None) or empty keeps the stored model; a different model needs
+    # full_reindex=True (without incremental_reindex), otherwise the backend rejects the update with 422.
+    embedding_model: str | None = Field(None)
     # None keeps the stored value (the backend update treats a missing flag so).
     shared_with_project: bool | None = Field(None, alias="project_space_visible")
 

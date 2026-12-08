@@ -78,6 +78,15 @@ export interface JiraIncludeFlags {
   include_comments?: boolean;
 }
 
+/**
+ * Embedding model of a knowledge-base datasource. On update, omitted or empty keeps the
+ * stored model; a different model needs full_reindex (without incremental_reindex),
+ * otherwise the backend rejects the update with 422.
+ */
+export interface EmbeddingModelParams {
+  embedding_model?: string;
+}
+
 /** Google-specific configuration */
 export interface Google {
   googleDoc: string;
@@ -216,13 +225,13 @@ export interface BaseDataSourceCreateDto {
   type: DataSourceTypeType;
 }
 
-export interface ConfluenceDataSourceCreateDto extends BaseDataSourceCreateDto, Confluence {
+export interface ConfluenceDataSourceCreateDto extends BaseDataSourceCreateDto, Confluence, EmbeddingModelParams {
   type: typeof DataSourceType.CONFLUENCE;
 }
-export interface JiraDataSourceCreateDto extends BaseDataSourceCreateDto, Jira, JiraIncludeFlags {
+export interface JiraDataSourceCreateDto extends BaseDataSourceCreateDto, Jira, JiraIncludeFlags, EmbeddingModelParams {
   type: typeof DataSourceType.JIRA;
 }
-export interface GoogleDataSourceCreateDto extends BaseDataSourceCreateDto, Google {
+export interface GoogleDataSourceCreateDto extends BaseDataSourceCreateDto, Google, EmbeddingModelParams {
   type: typeof DataSourceType.GOOGLE;
 }
 export interface FileDataSourceCreateDto extends BaseDataSourceCreateDto, Files {
@@ -234,15 +243,16 @@ export interface CodeDataSourceCreateDto
     Code {
   type: typeof DataSourceType.CODE;
 }
-export interface AzureDevOpsWikiDataSourceCreateDto extends BaseDataSourceCreateDto, AzureDevOpsWiki {
+export interface AzureDevOpsWikiDataSourceCreateDto extends BaseDataSourceCreateDto, AzureDevOpsWiki, EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WIKI;
 }
 export interface AzureDevOpsWorkItemDataSourceCreateDto
   extends BaseDataSourceCreateDto,
-    AzureDevOpsWorkItem {
+    AzureDevOpsWorkItem,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WORK_ITEM;
 }
-export interface XrayDataSourceCreateDto extends BaseDataSourceCreateDto, Jira {
+export interface XrayDataSourceCreateDto extends BaseDataSourceCreateDto, Jira, EmbeddingModelParams {
   type: typeof DataSourceType.XRAY;
 }
 export interface SharePointDataSourceCreateDto extends BaseDataSourceCreateDto, BaseSharePointParams {
@@ -277,16 +287,18 @@ export interface BaseDataSourceUpdateDto {
 
 export interface ConfluenceDataSourceUpdateDto
   extends BaseDataSourceUpdateDto,
-    Partial<Confluence> {
+    Partial<Confluence>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.CONFLUENCE;
 }
 export interface JiraDataSourceUpdateDto
   extends BaseDataSourceUpdateDto,
     Partial<Jira>,
-    JiraIncludeFlags {
+    JiraIncludeFlags,
+    EmbeddingModelParams {
   type: typeof DataSourceType.JIRA;
 }
-export interface GoogleDataSourceUpdateDto extends BaseDataSourceUpdateDto, Partial<Google> {
+export interface GoogleDataSourceUpdateDto extends BaseDataSourceUpdateDto, Partial<Google>, EmbeddingModelParams {
   type: typeof DataSourceType.GOOGLE;
 }
 export interface FileDataSourceUpdateDto extends BaseDataSourceUpdateDto, Partial<Files> {
@@ -299,15 +311,17 @@ export interface CodeDataSourceUpdateDto
 }
 export interface AzureDevOpsWikiDataSourceUpdateDto
   extends BaseDataSourceUpdateDto,
-    Partial<AzureDevOpsWiki> {
+    Partial<AzureDevOpsWiki>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WIKI;
 }
 export interface AzureDevOpsWorkItemDataSourceUpdateDto
   extends BaseDataSourceUpdateDto,
-    Partial<AzureDevOpsWorkItem> {
+    Partial<AzureDevOpsWorkItem>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WORK_ITEM;
 }
-export interface XrayDataSourceUpdateDto extends BaseDataSourceUpdateDto, Partial<Jira> {
+export interface XrayDataSourceUpdateDto extends BaseDataSourceUpdateDto, Partial<Jira>, EmbeddingModelParams {
   type: typeof DataSourceType.XRAY;
 }
 export interface SharePointDataSourceUpdateDto
@@ -602,16 +616,18 @@ export interface BaseDataSourceCreateParams {
 
 export interface ConfluenceDataSourceCreateParams
   extends BaseDataSourceCreateParams,
-    BaseConfluenceParams {
+    BaseConfluenceParams,
+    EmbeddingModelParams {
   type: typeof DataSourceType.CONFLUENCE;
 }
 export interface JiraDataSourceCreateParams
   extends BaseDataSourceCreateParams,
     BaseJiraParams,
-    JiraIncludeFlags {
+    JiraIncludeFlags,
+    EmbeddingModelParams {
   type: typeof DataSourceType.JIRA;
 }
-export interface GoogleDataSourceCreateParams extends BaseDataSourceCreateParams, BaseGoogleParams {
+export interface GoogleDataSourceCreateParams extends BaseDataSourceCreateParams, BaseGoogleParams, EmbeddingModelParams {
   type: typeof DataSourceType.GOOGLE;
 }
 export interface GitFaqDataSourceCreateParams extends BaseDataSourceCreateParams, BaseGitFaqParams {
@@ -625,15 +641,17 @@ export interface CodeDataSourceCreateParams extends BaseDataSourceCreateParams, 
 }
 export interface AzureDevOpsWikiDataSourceCreateParams
   extends BaseDataSourceCreateParams,
-    AzureDevOpsWiki {
+    AzureDevOpsWiki,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WIKI;
 }
 export interface AzureDevOpsWorkItemDataSourceCreateParams
   extends BaseDataSourceCreateParams,
-    AzureDevOpsWorkItem {
+    AzureDevOpsWorkItem,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WORK_ITEM;
 }
-export interface XrayDataSourceCreateParams extends BaseDataSourceCreateParams, BaseJiraParams {
+export interface XrayDataSourceCreateParams extends BaseDataSourceCreateParams, BaseJiraParams, EmbeddingModelParams {
   type: typeof DataSourceType.XRAY;
 }
 export interface SharePointDataSourceCreateParams
@@ -689,18 +707,21 @@ export interface BaseDataSourceUpdateParams {
 
 export interface ConfluenceDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
-    Partial<BaseConfluenceParams> {
+    Partial<BaseConfluenceParams>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.CONFLUENCE;
 }
 export interface JiraDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
     Partial<BaseJiraParams>,
-    JiraIncludeFlags {
+    JiraIncludeFlags,
+    EmbeddingModelParams {
   type: typeof DataSourceType.JIRA;
 }
 export interface GoogleDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
-    Partial<BaseGoogleParams> {
+    Partial<BaseGoogleParams>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.GOOGLE;
 }
 export interface GitFaqDataSourceUpdateParams extends BaseDataSourceUpdateParams, Partial<BaseGitFaqParams> {
@@ -718,17 +739,20 @@ export interface CodeDataSourceUpdateParams
 }
 export interface AzureDevOpsWikiDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
-    Partial<AzureDevOpsWiki> {
+    Partial<AzureDevOpsWiki>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WIKI;
 }
 export interface AzureDevOpsWorkItemDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
-    Partial<AzureDevOpsWorkItem> {
+    Partial<AzureDevOpsWorkItem>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.AZURE_DEVOPS_WORK_ITEM;
 }
 export interface XrayDataSourceUpdateParams
   extends BaseDataSourceUpdateParams,
-    Partial<BaseJiraParams> {
+    Partial<BaseJiraParams>,
+    EmbeddingModelParams {
   type: typeof DataSourceType.XRAY;
 }
 export interface SharePointDataSourceUpdateParams

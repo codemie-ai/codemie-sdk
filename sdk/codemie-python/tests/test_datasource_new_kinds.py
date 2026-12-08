@@ -431,11 +431,6 @@ def test_xray_update_body_carries_jql():
     assert "embedding_model" not in body
 
 
-def test_xray_update_rejects_embedding_model_the_backend_ignores():
-    with pytest.raises(ValidationError, match="embedding_model"):
-        UpdateXrayDataSourceRequest(**COMMON, jql="p", embedding_model="x")
-
-
 def test_xray_create_still_takes_embedding_model():
     request = XrayDataSourceRequest(**COMMON, jql="p", embedding_model="x")
     assert request.embedding_model == "x"
