@@ -78,6 +78,14 @@ class MarketplaceVerdictKind(str, Enum):
     CANDIDATE_FOR_CLEANUP = "CANDIDATE_FOR_CLEANUP"
 
 
+class MarketplaceSimilarityVerdict(str, Enum):
+    """Result of the similarity check of a review detail."""
+
+    PASSED = "passed"
+    WARNING = "warning"
+    FAILED = "failed"
+
+
 class MarketplaceGateRule(str, Enum):
     """Identifier of a deterministic quality check."""
 
@@ -179,7 +187,7 @@ class MarketplaceAssistantsResponse(BaseModel):
 
 
 class MarketplaceSimilarPair(BaseModel):
-    """The closest other assistant the audit found for a Cleanup row."""
+    """The closest other assistant the audit found (Cleanup row or review detail)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -314,6 +322,20 @@ class MarketplaceReviewDetail(BaseModel):
     overridden_by: str | None = None
     bypassed_gate_findings: list[MarketplaceGateFinding] | None = None
     bypassed_gate_findings_unavailable: bool = False
+    similarity_verdict: MarketplaceSimilarityVerdict | str | None = Field(
+        None,
+        union_mode="left_to_right",
+        description="Similarity check result: passed, warning or failed, from the "
+        "top match score against the effective optional and critical thresholds; "
+        "None when the server did not report it",
+    )
+    similarity_failed: bool = Field(
+        False, description="True exactly when similarity_verdict is failed"
+    )
+    similarity_match_flagged: bool = Field(
+        False, description="The matched assistant is itself flagged for cleanup"
+    )
+    top_similar: MarketplaceSimilarPair | None = None
 
 
 class MarketplaceIndexingOutcome(BaseModel):

@@ -511,6 +511,216 @@ class AnalyticsService:
             wrap_response=False,
         )
 
+    def get_platform_spending_by_users(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get platform money spent by users.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with one row per user for assistants, workflows and
+            datasources spending (CLI spending is not included)
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/spending/by-users/platform",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_cli_spending_by_users(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI money spent by users.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with one row per user for CLI proxy usage only
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/spending/by-users/cli",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_project_member_spending(
+        self, project: str, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the spend of each member of one project.
+
+        Args:
+            project: Name of the project to read (the platform requires exactly one)
+            params: Optional time filters and pagination; any ``projects`` value in it
+                is replaced by ``project``
+
+        Returns:
+            TabularResponse with one row per project member, holding spend and
+            configured limit per budget category for the current budget cycle
+
+        Raises:
+            ValueError: ``project`` is empty or names more than one project
+        """
+        project = project.strip() if isinstance(project, str) else ""
+        if not project or "," in project:
+            raise ValueError("project must be the name of exactly one project")
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        query_params["projects"] = project
+        return self._api.get(
+            "/v1/analytics/project-member-spending",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_power_users(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get power users analytics.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with assistant and workflow creation, update and
+            deletion counts per user
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/power-users",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_top_agents_usage(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get top assistants usage analytics.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with invocations, money spent, unique users and most
+            recent user per assistant
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/top-agents-usage",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_top_workflow_usage(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get top workflow usage analytics.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with invocations, money spent, unique users and most
+            recent user per workflow
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/top-workflow-usage",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_published_to_marketplace(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get published to marketplace analytics.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with the number of assistants each user published to
+            the marketplace and the last one published
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/published-to-marketplace",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_routing_requested_model_distribution(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the distribution of requests over the routers (requested models).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with the request count per requested model. The
+            platform answers 404 when the routing analytics feature is off.
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/routing/requested-model-distribution",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_routing_activity(
+        self, params: AnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get routing request volume over time.
+
+        Args:
+            params: Query parameters (time filters, user/project filters)
+
+        Returns:
+            TabularResponse with one row per 3-hour interval and the number of
+            requests per routing tier. The platform answers 404 when the routing
+            analytics feature is off.
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/routing/activity",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
+    def get_routing_paths(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the routing paths: router, routed model and tier.
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with request count and actual, estimated maximum and
+            potential savings cost per path. The platform answers 404 when the
+            routing analytics feature is off.
+        """
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            "/v1/analytics/routing/paths",
+            TabularResponse,
+            params=query_params,
+            wrap_response=False,
+        )
+
     def get_budget_soft_limit(
         self, params: PaginatedAnalyticsQueryParams | None = None
     ) -> TabularResponse:
