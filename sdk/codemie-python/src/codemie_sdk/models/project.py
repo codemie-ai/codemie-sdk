@@ -327,6 +327,10 @@ class BulkAssignmentRequest(BaseModel):
         max_length=1000,
         description="List of users to assign/update (1-1000)",
     )
+    set_as_default: bool = Field(
+        default=False,
+        description="Also make this project the default project of every listed user (admin/maintainer only)",
+    )
 
 
 class BulkAssignmentResultItem(BaseModel):
@@ -337,6 +341,7 @@ class BulkAssignmentResultItem(BaseModel):
     user_id: str
     action: Literal["assigned", "updated", "removed"]
     is_project_admin: bool | None = None
+    is_default: bool = False
 
 
 class BulkAssignmentResponse(BaseModel):
