@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import {
+  AssistantChatParamsSchema,
   AssistantCreateParamsSchema,
   AssistantUpdateParamsSchema,
   MCPServerConfigSchema,
@@ -624,5 +625,21 @@ describe("AssistantCreateParamsSchema disabled_context_tools", () => {
     expect(() =>
       AssistantCreateParamsSchema.parse({ ...base, disabled_context_tools: [1] }),
     ).toThrow();
+  });
+});
+
+describe("AssistantChatParamsSchema disable_cache", () => {
+  it.each([true, false])("keeps disable_cache=%s", (value) => {
+    const parsed = AssistantChatParamsSchema.parse({
+      text: "hi",
+      history: [],
+      disable_cache: value,
+    });
+    expect(parsed.disable_cache).toBe(value);
+  });
+
+  it("leaves disable_cache out when not given", () => {
+    const parsed = AssistantChatParamsSchema.parse({ text: "hi", history: [] });
+    expect(parsed).not.toHaveProperty("disable_cache");
   });
 });

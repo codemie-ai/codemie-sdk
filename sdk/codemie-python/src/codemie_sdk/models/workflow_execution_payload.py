@@ -35,3 +35,8 @@ class WorkflowExecutionCreateRequest(BaseModel):
         None,
         description="Analytics labels for this execution: string keys and string values",
     )
+    disable_cache: bool | None = Field(
+        None,
+        description="Turn provider prompt caching off for the workflow's agent LLM calls. "
+        "If not specified, the server default (false) applies.",
+    )
