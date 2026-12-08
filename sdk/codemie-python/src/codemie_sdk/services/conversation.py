@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+
 import requests
 
 from ..models.conversation import (
@@ -26,6 +29,10 @@ from ..models.conversation import (
     FeedbackCreateResponse,
     FeedbackDeleteRequest,
     FeedbackEntry,
+    ConversationDecisionRequest,
+    ConversationFeedEvent,
+    ConversationMessageRequest,
+    ConversationStateItem,
 )
 from ..models.assistant import AssistantChatRequest
 from ..utils import ApiRequestHandler, TokenSource
@@ -511,3 +518,175 @@ class ConversationService:
             params=params,
             wrap_response=False,
         )
+
+    # Conversation feed: send, state, stop, decisions and the events stream
+
+    def send_message(
+        self, conversation_id: str, request: ConversationMessageRequest
+    ) -> requests.Response:
+        """Send a message to a conversation and stream the generation it starts.
+
+        Calls POST /v1/conversations/{conversation_id}/messages, the one send route for
+        every assistant kind. The conversation comes from the path, so
+        ``request.conversation_id`` is not sent. The server refuses a send while a turn
+        runs in the conversation with HTTP 409 (``details.reason`` ``turn_running``).
+
+        Args:
+            conversation_id: Conversation ID to send to
+            request: Message text and chat options, plus the assistant to address
+
+        Returns:
+            The streaming requests.Response: NDJSON generation lines, one JSON object
+            each, the last with ``last`` set. Read it with ``iter_lines`` and close it.
+        """
+        return self._api.post(
+            f"/v1/conversations/{conversation_id}/messages",
+            requests.Response,
+            json_data=request.model_dump(
+                exclude_none=True, by_alias=True, exclude={"conversation_id"}
+            ),
+            stream=True,
+        )
+
+    def get_state(self, conversation_id: str) -> ConversationStateItem:
+        """Get the conversation's current state.
+
+        Calls GET /v1/conversations/{conversation_id}/state: the same
+        ``conversation_state`` item the events stream sends.
+
+        Args:
+            conversation_id: Conversation ID
+
+        Returns:
+            ConversationStateItem with ``state.reply`` and ``state.can_stop``
+        """
+        return self._api.get(
+            f"/v1/conversations/{conversation_id}/state",
+            ConversationStateItem,
+            wrap_response=False,
+        )
+
+    def stop(self, conversation_id: str) -> BaseResponse:
+        """Stop whoever is answering in the conversation.
+
+        Calls POST /v1/conversations/{conversation_id}/stop. Nothing running is not an
+        error.
+
+        Args:
+            conversation_id: Conversation ID
+
+        Returns:
+            BaseResponse confirmation message
+        """
+        return self._api.post(
+            f"/v1/conversations/{conversation_id}/stop",
+            BaseResponse,
+        )
+
+    def decide(
+        self, conversation_id: str, request: ConversationDecisionRequest
+    ) -> requests.Response:
+        """Allow or deny one pending decision of the conversation.
+
+        Calls POST /v1/conversations/{conversation_id}/decisions. The server answers
+        HTTP 409 when the item is no longer pending or a turn runs in the conversation,
+        and 404 for an item of another conversation.
+
+        Args:
+            conversation_id: Conversation ID
+            request: The pending item's ID and the action
+
+        Returns:
+            The streaming requests.Response: NDJSON lines, first the ack (its
+            ``context.decision`` is the item after the decision), then the lines of
+            the turn the decision continues. Read it with ``iter_lines`` and close it.
+        """
+        return self._api.post(
+            f"/v1/conversations/{conversation_id}/decisions",
+            requests.Response,
+            json_data=request.model_dump(),
+            stream=True,
+        )
+
+    def events(
+        self,
+        conversation_id: str,
+        cursor: str | None = None,
+        last_event_id: str | None = None,
+        timeout: float | tuple[float, float] | None = None,
+    ) -> Iterator[ConversationFeedEvent]:
+        """Open the conversation's events stream.
+
+        Calls GET /v1/conversations/{conversation_id}/events (Server-Sent Events). The
+        request is sent before this method returns, so an error status raises here:
+        422 for a malformed cursor or one of another conversation, 503 while the live
+        feed is down. Without a cursor the first item is ``conversation_state``. The
+        server keeps the stream open (with a keep-alive comment per idle heartbeat), so
+        stop iterating when done; the connection closes when the iteration ends.
+
+        Args:
+            conversation_id: Conversation ID
+            cursor: Resume after this event id (the ``cursor`` query parameter)
+            last_event_id: Resume after this event id (the ``Last-Event-ID`` header);
+                the server uses it over ``cursor`` when both are set
+            timeout: Seconds to wait for the server, as for ``requests``
+
+        Returns:
+            An iterator over the stream's events, as ConversationFeedEvent
+        """
+        params = {"cursor": cursor} if cursor is not None else None
+        headers = {"Accept": "text/event-stream"}
+        if last_event_id is not None:
+            headers["Last-Event-ID"] = last_event_id
+        response = self._api.request(
+            "GET",
+            f"/v1/conversations/{conversation_id}/events",
+            requests.Response,
+            params=params,
+            extra_headers=headers,
+            stream=True,
+            timeout=timeout,
+        )
+        return _iter_sse_events(response)
+
+
+def _iter_sse_events(response: requests.Response) -> Iterator[ConversationFeedEvent]:
+    """Parse a Server-Sent Events body into one ConversationFeedEvent per block."""
+    try:
+        fields: dict[str, str] = {}
+        data_lines: list[str] = []
+        for line in response.iter_lines(decode_unicode=True):
+            if line:
+                name, _, value = line.partition(":")
+                value = value[1:] if value.startswith(" ") else value
+                if name == "data":
+                    data_lines.append(value)
+                elif name == "" and "comment" not in fields:
+                    fields["comment"] = value
+                elif name in ("event", "id", "retry"):
+                    fields[name] = value
+                continue
+            if not fields and not data_lines:
+                continue
+            yield _feed_event(fields, data_lines)
+            fields, data_lines = {}, []
+        if fields or data_lines:
+            yield _feed_event(fields, data_lines)
+    finally:
+        response.close()
+
+
+def _feed_event(fields: dict[str, str], data_lines: list[str]) -> ConversationFeedEvent:
+    raw = "\n".join(data_lines) if data_lines else None
+    try:
+        data = json.loads(raw) if raw is not None else None
+    except ValueError:
+        data = raw
+    retry = fields.get("retry")
+    return ConversationFeedEvent(
+        event=fields.get("event"),
+        id=fields.get("id"),
+        data=data,
+        comment=fields.get("comment"),
+        retry=int(retry) if retry and retry.isdigit() else None,
+    )
