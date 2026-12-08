@@ -801,23 +801,25 @@ const workflowParams = {
   name: "My Workflow",
   description: "Workflow description",
   project: "project-id",
-  yamlConfig: "your-yaml-configuration",
-  mode: "SEQUENTIAL",  // Optional, defaults to SEQUENTIAL
-  shared: false,       // Optional, defaults to false
-  iconUrl: "https://example.com/icon.png"  // Optional
+  yaml_config: "your-yaml-configuration",
+  mode: "Sequential",  // "Sequential" or "Autonomous"
+  shared: false,
+  icon_url: "https://example.com/icon.png"  // Optional
 };
-const result = await client.workflows.createWorkflow(workflowParams);
+const result = await client.workflows.create(workflowParams);
 ```
 
 2. **Update Workflow**
 ```typescript
 // Update existing workflow
+// project, name and yaml_config are required
 const updateParams = {
+  project: "project-id",
   name: "Updated Workflow",
   description: "Updated description",
-  yamlConfig: "updated-yaml-config",
-  mode: "PARALLEL",
-  shared: false
+  yaml_config: "updated-yaml-config",
+  mode: "Autonomous",  // Optional
+  shared: false        // Optional
 };
 const result = await client.workflows.update("workflow-id", updateParams);
 ```
@@ -827,7 +829,7 @@ const result = await client.workflows.update("workflow-id", updateParams);
 // List workflows with pagination and filtering
 const workflows = await client.workflows.list({
   page: 0,
-  perPage: 10,
+  per_page: 10,
   projects: ["project1", "project2"]  // Optional project filter
 });
 ```
@@ -846,9 +848,38 @@ const prebuiltWorkflows = await client.workflows.getPrebuilt();
 const result = await client.workflows.delete("workflow-id");
 ```
 
-**Typed save result, contract errors and dry-run**
+**Contract keys in `yaml_config`**
 
-`create` and `update` return a `WorkflowSaveResult` with `message`, `warnings`, `coverage` and `warnings_truncated`; other response keys are kept as they came; `data` and `id` are typed, so the saved workflow's ID reads as `result.data?.id` or `result.id`. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants).
+`input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts` are YAML keys inside the `yaml_config` string. They are not fields of the create or update params or of the `Workflow` model. The SDK sends `yaml_config` unchanged, so the keys round-trip through `create`, `update` and `get`: what you save is what `workflow.yaml_config` returns. The Node.js SDK has no workflow builder, so you write the keys in the YAML yourself.
+
+- Per state: `input_schema` (a JSON Schema string), `save_validation` and `runtime_validation` (`"warn"` or `"strict"`).
+- Top level: `save_validation`, `runtime_validation` and `require_input_contracts` (a boolean).
+
+```yaml
+require_input_contracts: true
+save_validation: strict
+states:
+  - id: review
+    assistant_id: reviewer
+    task: Review {{ user_input }}
+    input_schema: '{"type": "object", "properties": {"pr": {"type": "string"}}}'
+    runtime_validation: warn
+    next:
+      state_id: end
+```
+
+Callers that use none of these keys and do not pass `typedErrors` see no change. No `error_format` is sent, and a contract rejection throws the original `ApiError`.
+
+**Typed save result**
+
+`create` and `update` return a `WorkflowSaveResult`. Other response keys are kept as they came, and `data` and `id` are typed, so the saved workflow's ID reads as `result.data?.id ?? result.id`. These attributes keep the backend's snake_case names:
+
+- `message`: the backend's message.
+- `warnings`: a list of `ContractIssue`. Save warnings have `outcome` `"WARNING"` or `"UNVERIFIED"`; `"ERROR"` appears only on the thrown error below. The values are the `OUTCOME_*` constants.
+- `warnings_truncated`: the number of warnings the backend omitted to stay under its cap; 0 when none.
+- `coverage`: a `ContractCoverage` with `validated_states`, `total_states`, `uncovered_state_ids`, `analysed` and `cap_reached`. When `cap_reached` is true the validator hit its limit, so coverage is partial.
+
+**Typed contract errors**
 
 ```typescript
 import { ContractValidationError } from "codemie-sdk";
@@ -858,22 +889,50 @@ try {
   const result = await client.workflows.create(workflowParams, { typedErrors: true });
 } catch (error) {
   if (error instanceof ContractValidationError) {
-    console.log(error.errors, error.warnings, error.coverage, error.warnings_truncated);
+    for (const issue of error.errors) {
+      console.log(issue.state_id, issue.config_path, issue.config_line, issue.message);
+    }
+    console.log(error.warnings, error.coverage, error.warnings_truncated);
   }
 }
+```
 
-// Validate without saving. Always throws ContractValidationError on a contract failure.
+`create` and `update` take `{ typedErrors: true }` as the last argument. A contract rejection (HTTP 400) then throws `ContractValidationError`, which extends `ApiError`, with `errors`, `warnings`, `coverage` and `warnings_truncated`. Any other failure is thrown unchanged. Each entry is a `ContractIssue`. All fields are optional:
+
+| Field | Meaning |
+|-------|---------|
+| `id` | Issue identifier |
+| `state_id` | State the issue belongs to |
+| `path` | Path of the offending value |
+| `config_path` | Path of the issue in the YAML config |
+| `config_line` | Line in the YAML config |
+| `config_section` | Section of the YAML config |
+| `outcome` | `"ERROR"`, `"WARNING"` or `"UNVERIFIED"` |
+| `meta.label` | Display label |
+| `meta.strict_source` | Where strict mode came from: `"workflow"` or `"state"` |
+| `message` | Text for the author |
+| `details` | Extra detail, any shape |
+| `kind` | Issue kind, such as `"contract_validation"` |
+
+Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
+
+**Dry-run**
+
+`dryRun` validates a configuration that is not saved yet. It always throws `ContractValidationError` on a contract failure and returns a `WorkflowSaveResult` (`message`, `warnings`, `coverage`, `warnings_truncated`; nothing is saved). `name` and `description` accept `null`. The Node.js SDK has no saved-workflow dry-run: to check an update of a saved workflow, pass its new `yaml_config` and `project` to `dryRun`.
+
+```typescript
 const check = await client.workflows.dryRun({
   yaml_config: "your-yaml-configuration",
   project: "project-id",
 });
+console.log(check.warnings, check.coverage);
 ```
 
 Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dryRun` may mean the backend is older and has no validate endpoint.
 
 **Runtime findings**
 
-Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped, and a missing list gives `{}`. `findings_total` and `dropped_count` are `undefined` when the backend left them out (runtime checks off or the read failed) and `0` when a read found nothing. `dryRun` accepts `null` for `name` and `description`. Integration warnings keep `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`. Findings depend on an unmerged backend branch, so until it ships they are empty.
+Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped, and a missing list gives `{}`. `findings_total` and `dropped_count` are `undefined` when the backend left them out (runtime checks off or the read failed) and `0` when a read found nothing. Each finding is a `WorkflowFinding`. All fields are optional: `id`, `execution_state_id`, `state_id`, `iteration_key`, `check`, `field`, `expected`, `actual`, `mode`, `message`, `provenance` and `date`. `check` and `mode` are open strings. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
 #### Workflow Execution
 
@@ -886,6 +945,7 @@ const execution = await client.workflows.run(
   "workflow-id",
   "optional input",
   undefined, // fileName
+  undefined, // sessionId
   true,      // propagateHeaders
   {
     "X-Request-ID": "req-abc-123",
@@ -902,7 +962,7 @@ const executionService = client.workflows.executions("workflow-id");
 // List workflow executions
 const executions = await executionService.list({
   page: 0,
-  perPage: 10
+  per_page: 10
 });
 
 // Get execution details
@@ -933,10 +993,12 @@ const states = await executionService.states("execution-id").list();
 const stateOutput = await executionService.states("execution-id").getOutput("state-id");
 
 // Example of monitoring workflow with state verification
+import { ExecutionStatus } from "codemie-sdk";
+
 async function verifyWorkflowExecution(executionService, executionId) {
   const execution = await executionService.get(executionId);
   
-  if (execution.status === "SUCCEEDED") {
+  if (execution.overall_status === ExecutionStatus.SUCCEEDED) {
     // Get and verify states
     const states = await executionService.states(executionId).list();
     
@@ -944,8 +1006,8 @@ async function verifyWorkflowExecution(executionService, executionId) {
     if (states.length >= 2) {
       console.log("Workflow completed successfully with multiple states");
     }
-  } else if (execution.status === "FAILED") {
-    console.log(`Workflow failed: ${execution.errorMessage}`);
+  } else if (execution.overall_status === ExecutionStatus.FAILED) {
+    console.log(`Workflow failed: ${executionId}`);
   }
 }
 ```
@@ -954,27 +1016,26 @@ async function verifyWorkflowExecution(executionService, executionId) {
 
 Workflows support various configuration options:
 
-1. **Modes**:
-- `SEQUENTIAL`: Tasks execute in sequence
-- `PARALLEL`: Tasks can execute simultaneously
+1. **Modes** (`WorkflowMode`):
+- `"Sequential"`: states run one after another, following each state's `next`
+- `"Autonomous"`: the platform's older mode, deprecated on the backend
 
 2. **YAML Configuration**:
+
+The `yaml_config` you pass to `create` describes the workflow's assistants and
+states. This one has a single assistant that reviews a pull request:
 ```yaml
-name: Example Workflow
-description: Workflow description
-tasks:
-  - name: task1
-    type: llm
-    config:
-      prompt: "Your prompt here"
-      model: "gpt-4o"
-  
-  - name: task2
-    type: tool
-    config:
-      tool_name: "your-tool"
-      parameters:
-        param1: "value1"
+assistants:
+  - id: reviewer
+    model: gpt-4.1-mini
+    system_prompt: You review pull requests and list the problems you find.
+
+states:
+  - id: review
+    assistant_id: reviewer
+    task: Review the pull request described in {{ user_input }}
+    next:
+      state_id: end
 ```
 
 #### Best Practices
@@ -1096,34 +1157,29 @@ async function manageWorkflow() {
         name: "Document Processing",
         description: "Process and analyze documents",
         project: "your_project",
-        mode: "SEQUENTIAL",
-        yamlConfig: `
-name: Document Processing
-description: Process and analyze documents
-tasks:
-  - name: analyze_document
-    type: llm
-    config:
-      prompt: "Analyze the following document:"
-      model: "gpt-4"
-  
-  - name: create_summary
-    type: tool
-    config:
-      tool_name: "document_summarizer"
-      parameters:
-        format: "markdown"
-        max_length: 500
-        `
+        mode: "Sequential",
+        shared: false,
+        yaml_config: `
+assistants:
+  - id: analyst
+    model: gpt-4.1-mini
+    system_prompt: You analyze documents and write a short summary.
+
+states:
+  - id: analyze
+    assistant_id: analyst
+    task: Analyze and summarize {{ user_input }}
+    next:
+      state_id: end
+`
     });
+    const workflowId = workflow.data?.id ?? workflow.id;
 
     // Execute workflow
-    const execution = await client.workflows.run(workflow.id, {
-        userInput: "Document content here"
-    });
+    const execution = await client.workflows.run(workflowId, "Document content here");
 
     // Monitor execution
-    const executionService = client.workflows.executions(workflow.id);
+    const executionService = client.workflows.executions(workflowId);
     const states = await executionService.states(execution.id).list();
     
     // Get execution results
@@ -1199,18 +1255,20 @@ try {
 Monitor workflow execution status:
 
 ```typescript
+import { ExecutionStatus } from "codemie-sdk";
+
 async function monitorExecution(executionService, executionId) {
   while (true) {
     const execution = await executionService.get(executionId);
-    const status = execution.status;
+    const status = execution.overall_status;
     
-    if (status === "COMPLETED") {
+    if (status === ExecutionStatus.SUCCEEDED) {
       console.log("Workflow completed successfully");
       break;
-    } else if (status === "FAILED") {
-      console.log(`Workflow failed: ${execution.error}`);
+    } else if (status === ExecutionStatus.FAILED) {
+      console.log(`Workflow failed: ${executionId}`);
       break;
-    } else if (status === "ABORTED") {
+    } else if (status === ExecutionStatus.ABORTED) {
       console.log("Workflow was aborted");
       break;
     }
