@@ -109,3 +109,10 @@ def test_enum_key_sent_as_plain_string(service, method):
 
 def test_unknown_string_key_is_accepted():
     assert CredentialValues(key="mailbxo", value="x").key == "mailbxo"
+
+
+def test_plain_value_dump_unchanged():
+    assert CredentialValues(key="url", value="u").model_dump() == {
+        "key": "url",
+        "value": "u",
+    }

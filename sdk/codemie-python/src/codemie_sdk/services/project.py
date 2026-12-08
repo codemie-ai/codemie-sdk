@@ -578,6 +578,7 @@ class ProjectService:
         self,
         project_name: str,
         users: list[BulkAssignmentUserItem],
+        set_as_default: bool = False,
     ) -> BulkAssignmentResponse:
         """Bulk assign/upsert users to a project.
 
@@ -587,6 +588,9 @@ class ProjectService:
         Args:
             project_name: Project name
             users: List of BulkAssignmentUserItem with user_id and is_project_admin (1-1000)
+            set_as_default: Also make the project the default project of every
+                listed user; existing members keep their role (admin/maintainer
+                only). Sent only when True.
 
         Returns:
             BulkAssignmentResponse with per-user results
@@ -594,12 +598,12 @@ class ProjectService:
         Raises:
             HTTPException: If bulk assignment fails
         """
-        payload = BulkAssignmentRequest(users=users)
+        payload = BulkAssignmentRequest(users=users, set_as_default=set_as_default)
 
         return self._api.post(
             f"/v1/projects/{project_name}/assignments",
             response_model=BulkAssignmentResponse,
-            json_data=payload.model_dump(),
+            json_data=payload.model_dump(exclude_defaults=True),
         )
 
     def bulk_remove_users_from_project(

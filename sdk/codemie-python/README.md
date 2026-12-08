@@ -26,6 +26,7 @@ See the [parity guide](../../docs/PARITY.md) for how this SDK relates to the Nod
     - [Integration Types](#integration-types)
     - [Core Methods](#core-methods-2)
     - [Credential Key Enums](#credential-key-enums)
+    - [Secret Keys and Resource References](#secret-keys-and-resource-references)
     - [Best Practices for Integrations](#best-practices-for-integrations)
   - [Project Service](#project-service)
   - [Workflow Service](#workflow-service)
@@ -726,6 +727,21 @@ The enums are optional. Enum members work like normal strings, and plain strings
 **Option enums** are available for the select fields of A2A, Confluence, Email, Git, Jira, MSExchange, Scheduler, SQL and Webhook.
 
 To look enums up in code, use `KEY_ENUMS` (integration type to key enum) and `OPTION_ENUMS` (`(integration type, key name)` to option enum).
+
+#### Secret Keys and Resource References
+
+`is_secret_key(integration_type, key)` tells whether a credential key holds a secret, so a tool can decide whether a value is safe to write in a file. Enum members and plain strings give the same answer. A key the SDK does not know for that type is treated as secret.
+
+```python
+from codemie_sdk import CredentialTypes, WebhookKeys, is_secret_key
+
+is_secret_key(CredentialTypes.WEBHOOK, WebhookKeys.GITLAB_WEBHOOK_TOKEN)  # True
+is_secret_key(CredentialTypes.WEBHOOK, "not_a_known_key")  # True
+```
+
+`SECRET_KEYS` is the single list of secret key names. `RESOURCE_KEYS` maps an integration type to the keys that hold the id of another resource: `resource_id` for Webhook and Scheduler, `assistant_ids` for MSTeams.
+
+The SDK does not resolve these keys: `value` must hold the platform id of the assistant, workflow or datasource before you call `create`, `update` or `test`.
 
 #### Best Practices for Integrations
 
