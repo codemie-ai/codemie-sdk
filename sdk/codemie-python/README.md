@@ -799,7 +799,7 @@ The Workflow service enables you to create, manage, and execute workflows in Cod
 
 1. **Create Workflow**
 ```python
-from codemie_sdk.models.workflow import WorkflowCreateRequest
+from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode
 
 # Create new workflow
 workflow_request = WorkflowCreateRequest(
@@ -807,7 +807,7 @@ workflow_request = WorkflowCreateRequest(
     description="Workflow description",
     project="project-id",
     yaml_config="your-yaml-configuration",
-    mode="SEQUENTIAL",  # Optional, defaults to SEQUENTIAL
+    mode=WorkflowMode.SEQUENTIAL,  # Optional, defaults to SEQUENTIAL; the value is "Sequential"
     shared=False,       # Optional, defaults to False
     icon_url="https://example.com/icon.png",  # Optional
     categories=["category-id"]  # Optional, up to 3 category IDs
@@ -817,15 +817,16 @@ result = client.workflows.create_workflow(workflow_request)
 
 2. **Update Workflow**
 ```python
-from codemie_sdk.models.workflow import WorkflowUpdateRequest
+from codemie_sdk.models.workflow import WorkflowMode, WorkflowUpdateRequest
 
-# Update existing workflow
+# Update existing workflow. project, name, description and yaml_config are required.
 update_request = WorkflowUpdateRequest(
+    project="project-id",
     name="Updated Workflow",
     description="Updated description",
     yaml_config="updated-yaml-config",
-    mode="PARALLEL",
-    shared=True
+    mode=WorkflowMode.AUTONOMOUS,  # Optional
+    shared=True                    # Optional
 )
 result = client.workflows.update("workflow-id", update_request)
 ```
@@ -854,11 +855,40 @@ prebuilt_workflows = client.workflows.get_prebuilt()
 result = client.workflows.delete("workflow-id")
 ```
 
-**Typed save result, contract errors and dry-run**
+**Contract keys in `yaml_config`**
 
-`create_workflow` and `update` return a `WorkflowSaveResult`. It is a `dict` of the saved workflow, as these calls returned before, so `result["id"]`, `json.dumps(result)`, `isinstance(result, dict)`, `==`, `copy`, `|`, `setdefault` and `update` work. `message`, `warnings`, `coverage` and `warnings_truncated` are attributes, and `result.data` returns the saved workflow as a plain dict. `coverage.cap_reached` tells you the validator hit its limit, so coverage is partial. `warnings_truncated` is the number of warnings the backend omitted to stay under its cap; 0 when none. Issue `outcome` values are `"ERROR"`, `"WARNING"` and `"UNVERIFIED"` (`OUTCOME_*` constants). Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
+`input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts` are YAML keys inside the `yaml_config` string. They are not fields of `WorkflowCreateRequest`, `WorkflowUpdateRequest` or `Workflow`. The SDK sends `yaml_config` unchanged, so the keys round-trip through `create_workflow`, `update` and `get`: what you save is what `workflow.yaml_config` returns.
 
-`dry_run_workflow` returns a `WorkflowDryRunResult` (`message`, `warnings`, `coverage`, `warnings_truncated`). It has no saved workflow and is always truthy.
+- Per state: `input_schema` (a JSON Schema string), `save_validation` and `runtime_validation` (`"warn"` or `"strict"`).
+- Top level: `save_validation`, `runtime_validation` and `require_input_contracts` (a boolean).
+
+```yaml
+require_input_contracts: true
+save_validation: strict
+states:
+  - id: review
+    assistant_id: reviewer
+    task: Review {{ user_input }}
+    input_schema: '{"type": "object", "properties": {"pr": {"type": "string"}}}'
+    runtime_validation: warn
+    next:
+      state_id: end
+```
+
+The [workflow builder](#workflow-builder) writes these keys for you: `with_save_validation`, `with_runtime_validation` and `with_require_input_contracts` set the top-level keys, and `add_state` takes `input_schema`, `save_validation` and `runtime_validation` for one state.
+
+Callers that use none of these keys and do not pass `typed_errors` see no change. No `error_format` is sent, and the result still behaves like the dict these calls returned before.
+
+**Typed save result**
+
+`create_workflow` and `update` return a `WorkflowSaveResult`. It is a `dict` of the saved workflow, as these calls returned before, so `result["id"]`, `json.dumps(result)`, `isinstance(result, dict)`, `==`, `copy`, `|`, `setdefault` and `update` work. `result.data` returns the saved workflow as a plain dict. These are attributes:
+
+- `message`: the backend's message.
+- `warnings`: a list of `ContractIssue`. Save warnings have `outcome` `"WARNING"` or `"UNVERIFIED"`; `"ERROR"` appears only on the exception below. The values are the `OUTCOME_*` constants.
+- `warnings_truncated`: the number of warnings the backend omitted to stay under its cap; 0 when none.
+- `coverage`: a `ContractCoverage` with `validated_states`, `total_states`, `uncovered_state_ids`, `analysed` and `cap_reached`. When `cap_reached` is true the validator hit its limit, so coverage is partial.
+
+**Typed contract errors**
 
 ```python
 from codemie_sdk.models.workflow_validation import ContractValidationError
@@ -868,24 +898,51 @@ try:
     result = client.workflows.create_workflow(workflow_request, typed_errors=True)
 except ContractValidationError as exc:
     for issue in exc.errors:
-        print(issue.message)
+        print(issue.state_id, issue.config_path, issue.config_line, issue.message)
     print(exc.warnings, exc.coverage, exc.warnings_truncated)
+```
 
-# Validate without saving. Always raises ContractValidationError on a contract failure.
+`create_workflow` and `update` take `typed_errors=True`. A contract rejection (HTTP 400) then raises `ContractValidationError` with `errors`, `warnings`, `coverage` and `warnings_truncated`; the original `requests.HTTPError` is `__cause__`. Any other failure is re-raised unchanged. Each entry is a `ContractIssue`. All fields are optional:
+
+| Field | Meaning |
+|-------|---------|
+| `id` | Issue identifier |
+| `state_id` | State the issue belongs to |
+| `path` | Path of the offending value |
+| `config_path` | Path of the issue in the YAML config |
+| `config_line` | Line in the YAML config |
+| `config_section` | Section of the YAML config |
+| `outcome` | `"ERROR"`, `"WARNING"` or `"UNVERIFIED"` |
+| `meta.label` | Display label |
+| `meta.strict_source` | Where strict mode came from: `"workflow"` or `"state"` |
+| `message` | Text for the author |
+| `details` | Extra detail, any shape |
+| `kind` | Issue kind, such as `"contract_validation"` |
+
+Integration warnings keep their own fields on the issue: `assistant_ref`, `tool_name`, `credential_type`, `step_id` and `integration_alias`.
+
+**Dry-run**
+
+Both dry-run methods validate without saving and raise `ContractValidationError` on a contract failure. Each returns a `WorkflowDryRunResult` (`message`, `warnings`, `coverage`, `warnings_truncated`). It has no saved workflow and is always truthy.
+
+```python
+# Validate a configuration that is not saved yet.
 result = client.workflows.dry_run_workflow(
     yaml_config="your-yaml-configuration",
     project="project-id",
 )
 print(result.warnings, result.coverage)
+
+# Validate an update of a saved workflow. The request is the one update takes.
+result = client.workflows.dry_run_saved_workflow("workflow-id", update_request)
+print(result.warnings, result.coverage)
 ```
 
-Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from `dry_run_workflow` may mean the backend is older and has no validate endpoint.
-
-The workflow builder accepts `input_schema`, `save_validation`, `runtime_validation` and `require_input_contracts`.
+Issue text comes from the workflow author. Escape it before you render it as HTML. A 404 from a dry-run may mean the backend is older and has no validate endpoint.
 
 **Runtime findings**
 
-`WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`. Findings depend on an unmerged backend branch, so until it ships they are empty.
+`WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`; findings without a `state_id` are skipped. Each finding is a `WorkflowFinding`. All fields are optional: `id`, `execution_state_id`, `state_id`, `iteration_key`, `check`, `field`, `expected`, `actual`, `mode`, `message`, `provenance` and `date`. `check` and `mode` are open strings. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
 #### Workflow Execution
 
@@ -944,6 +1001,9 @@ states = execution_service.states(execution_id).list()
 state_output = execution_service.states(execution_id).get_output(state_id)
 
 # Example of monitoring workflow with state verification
+from codemie_sdk.models.workflow import ExecutionStatus
+
+
 def verify_workflow_execution(execution_service, execution_id):
     execution = execution_service.get(execution_id)
     
@@ -963,7 +1023,7 @@ def verify_workflow_execution(execution_service, execution_id):
                 print(f"State {state.id} output: {output.output}")
     
     elif execution.status == ExecutionStatus.FAILED:
-        print(f"Workflow failed: {execution.error_message}")
+        print(f"Workflow failed: {execution_id}")
 ```
 
 #### Workflow Configuration
@@ -971,8 +1031,8 @@ def verify_workflow_execution(execution_service, execution_id):
 Workflows support various configuration options:
 
 1. **Modes** (`WorkflowMode`):
-- `SEQUENTIAL`: states run one after another, following each state's `next`
-- `AUTONOMOUS`: the platform's older mode, deprecated on the backend
+- `WorkflowMode.SEQUENTIAL` (value `"Sequential"`): states run one after another, following each state's `next`
+- `WorkflowMode.AUTONOMOUS` (value `"Autonomous"`): the platform's older mode, deprecated on the backend
 
 2. **YAML Configuration**:
 
@@ -1120,6 +1180,8 @@ builder = (
     .with_pool_config(WorkflowPoolConfig(enabled=True, min_size=2, max_size=10))
 )
 ```
+
+Contract validation settings are written to the YAML as top-level keys: `with_save_validation("warn" | "strict")`, `with_runtime_validation("warn" | "strict")` and `with_require_input_contracts(True)`. A state takes `input_schema`, `save_validation` and `runtime_validation` as keyword arguments of `add_state`. See [Contract keys in `yaml_config`](#workflow-service).
 
 | Setter | Bounds |
 |---|---|
@@ -1368,18 +1430,23 @@ except Exception as e:
 Monitor workflow execution status:
 
 ```python
+import time
+
+from codemie_sdk.models.workflow import ExecutionStatus
+
+
 def monitor_execution(execution_service, execution_id):
     while True:
         execution = execution_service.get(execution_id)
         status = execution.status
         
-        if status == "COMPLETED":
+        if status == ExecutionStatus.SUCCEEDED:
             print("Workflow completed successfully")
             break
-        elif status == "FAILED":
-            print(f"Workflow failed: {execution.error}")
+        elif status == ExecutionStatus.FAILED:
+            print(f"Workflow failed: {execution_id}")
             break
-        elif status == "ABORTED":
+        elif status == ExecutionStatus.ABORTED:
             print("Workflow was aborted")
             break
             
