@@ -16,6 +16,7 @@ from ..services.mermaid import MermaidService
 from ..services.project import ProjectService
 from ..services.skill import SkillService
 from ..services.task import TaskService
+from ..services.tool import ToolService
 from ..services.user import UserService
 from ..services.workflow import WorkflowService
 from ..services.workspace import WorkspaceService
@@ -146,6 +147,7 @@ class CodeMieClient:
             self._api_domain, _token_source, verify_ssl=verify_ssl
         )
         self.tasks = TaskService(self._api_domain, _token_source, verify_ssl=verify_ssl)
+        self.tools = ToolService(self._api_domain, _token_source, verify_ssl=verify_ssl)
         self.users = UserService(self._api_domain, _token_source, verify_ssl=verify_ssl)
         self.datasources = DatasourceService(
             self._api_domain, _token_source, verify_ssl=verify_ssl
