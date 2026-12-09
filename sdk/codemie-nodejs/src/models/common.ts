@@ -4,6 +4,10 @@ export interface TokensUsage {
   input_tokens?: number;
   output_tokens?: number;
   money_spent?: number;
+  /** Provider prompt-cache tokens read from the cache. */
+  cached_tokens?: number;
+  /** Provider prompt-cache tokens written to the cache. */
+  cache_creation_tokens?: number;
   headroom?: HeadroomSavings;
 }
 
