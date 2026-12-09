@@ -103,6 +103,15 @@ def test_get_project_budgets_parses_each_project_with_its_own_period(service):
     assert result[1].spend_unavailable is False
 
 
+def test_get_project_budgets_returns_empty_list_for_an_empty_body(service):
+    response = _response(None, 204)
+    response.content = b""
+    with patch("codemie_sdk.utils.http.requests.get", return_value=response):
+        result = service.get_project_budgets(uuid4())
+
+    assert result == []
+
+
 @pytest.mark.parametrize("status", [403, 404])
 def test_get_project_budgets_raises_http_error_carrying_the_response(service, status):
     with patch(

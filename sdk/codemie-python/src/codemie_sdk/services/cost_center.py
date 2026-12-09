@@ -133,9 +133,10 @@ class CostCenterService:
     ) -> list[LinkedProjectBudgetSummary]:
         """List the budget summary of each project linked to a cost center.
 
-        Open to admins, maintainers and auditors. The list is ordered by project name and
-        includes linked projects without a budget (``budget_state`` ``"unassigned"``). Each
-        budget item carries its own project's reset period.
+        The route sits under the admin path but is open to the admin, maintainer and auditor
+        roles, unlike ``get_budget_rollup``, which is admin-only. The list is ordered by
+        project name and includes linked projects without a budget (``budget_state``
+        ``"unassigned"``). Each budget item carries its own project's reset period.
 
         Args:
             cost_center_id: UUID of the cost center
@@ -146,8 +147,12 @@ class CostCenterService:
         Raises:
             HTTPError: If the request fails
         """
-        return self._api.get(
-            f"/v1/admin/cost-centers/{cost_center_id}/project-budgets",
-            response_model=list[LinkedProjectBudgetSummary],
-            wrap_response=False,
+        # An empty body or 204 makes the HTTP layer return None; normalise to a list.
+        return (
+            self._api.get(
+                f"/v1/admin/cost-centers/{cost_center_id}/project-budgets",
+                response_model=list[LinkedProjectBudgetSummary],
+                wrap_response=False,
+            )
+            or []
         )

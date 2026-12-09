@@ -99,13 +99,22 @@ class LinkedProjectBudgetSummary(BaseModel):
 
     Unlike the cost center rollup, each ``budgets`` item keeps the reset period
     (``budget_duration``) of this project's own budget; no period is shared across projects.
+
+    The ``budgets`` items reuse ``CostCenterAssignedBudgetSummary``, but here each item is
+    one project's own budget for a category, not a total aggregated across linked projects.
+    Its rollup-only counts, ``excluded_count`` and ``unsynced_count``, are always 0 for these
+    items.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     project_name: str
     budget_state: str
-    """``"assigned"`` when the project has an active budget, ``"unassigned"`` otherwise."""
+    """Known values: ``"assigned"`` (the project has an active budget) and ``"unassigned"``.
+
+    Kept as a plain ``str`` so a value the server adds later does not fail parsing; callers
+    should not assume the two known values are exhaustive.
+    """
     current_spending: float | None = None
     budget_limit: float | None = None
     total_percent: float | None = None
