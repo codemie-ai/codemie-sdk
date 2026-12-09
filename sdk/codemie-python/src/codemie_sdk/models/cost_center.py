@@ -92,3 +92,24 @@ class CostCenterBudgetSummary(BaseModel):
     spend_partial: bool = False
     spend_missing_amount: float | None = None
     budgets: list[CostCenterAssignedBudgetSummary] = []
+
+
+class LinkedProjectBudgetSummary(BaseModel):
+    """Budget summary of one project linked to a cost center.
+
+    Unlike the cost center rollup, each ``budgets`` item keeps the reset period
+    (``budget_duration``) of this project's own budget; no period is shared across projects.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    project_name: str
+    budget_state: str
+    """``"assigned"`` when the project has an active budget, ``"unassigned"`` otherwise."""
+    current_spending: float | None = None
+    budget_limit: float | None = None
+    total_percent: float | None = None
+    spend_unavailable: bool = False
+    spend_partial: bool = False
+    spend_missing_amount: float | None = None
+    budgets: list[CostCenterAssignedBudgetSummary] = []
