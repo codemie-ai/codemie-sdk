@@ -45,7 +45,7 @@ New in this change: `project_exists` / `projectExists` (both SDKs), the whole No
 | `categories` | `category` | `getCategories`, `listCategories`, `getCategory`, `createCategory`, `updateCategory`, `deleteCategory` | - | - |
 | `codemie_guardrails` | - (gap) | - | `assign_guardrails` | - |
 | `conversation` | `conversation` | `list`, `listByAssistantId`, `create`, `delete` | `get_conversation`, `chat`, `update`, `delete_all`, `get_files`, `list_folders`, `create_folder`, `update_folder`, `delete_folder`, `upsert_history`, `delete_history`, `delete_history_by_index`, `update_history_by_index`, `share_conversation`, `get_shared_conversation`, `create_feedback`, `delete_feedback`, `finish`, `finish_bulk`, `list_admin` | `get` |
-| `cost_center` | - (gap) | - | `create_cost_center`, `delete_cost_center`, `list_cost_centers`, `get_budget_rollup` | - |
+| `cost_center` | - (gap) | - | `create_cost_center`, `delete_cost_center`, `list_cost_centers`, `get_budget_rollup`, `get_project_budgets` | - |
 | `customer_config_service` | - (gap) | - | `list_declarations`, `get_config`, `is_mcp_custom_servers_disabled`, `save_setting`, `reset_setting` | - |
 | `datasource` | `datasource` | `create`, `update`, `list`, `get`, `delete`, `getAssistantsUsingDatasource`, `getElasticsearchStats` | `create_file_datasource`, `create_provider_datasource`, `update_provider_datasource`, `health_check`, `get_jira_fields` | `createProvider` |
 | `dynamic_config` | - (gap) | - | `set`, `delete` | - |
