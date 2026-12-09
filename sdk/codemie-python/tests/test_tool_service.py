@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from codemie_sdk.exceptions import InvalidRequestError
 from codemie_sdk.models.tool import ToolInvokeRequest, ToolInvokeResponse
 from codemie_sdk.services.tool import ToolService
 
@@ -47,3 +48,24 @@ class TestInvoke:
             post.return_value = response
             with pytest.raises(requests.HTTPError):
                 service.invoke("blocked_tool", ToolInvokeRequest(project="demo"))
+
+    @pytest.mark.parametrize("name", ["", ".", ".."])
+    def test_rejects_names_that_change_the_route(self, service, name):
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            with pytest.raises(InvalidRequestError):
+                service.invoke(name, ToolInvokeRequest(project="demo"))
+        post.assert_not_called()
+
+    def test_encodes_name_as_one_path_segment(self, service):
+        response = MagicMock()
+        response.status_code = 200
+        response.content = b'{"output": "hi"}'
+        response.json.return_value = {"output": "hi"}
+
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = response
+            service.invoke("a/b?x=1#f", ToolInvokeRequest(project="demo"))
+
+        assert post.call_args.kwargs["url"].endswith(
+            "/v1/tools/a%2Fb%3Fx%3D1%23f/invoke"
+        )

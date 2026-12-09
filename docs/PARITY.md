@@ -27,6 +27,7 @@ The Python SDK (`sdk/codemie-python`) and the Node.js SDK (`sdk/codemie-nodejs`)
 | Hosted argument shape | Positional and keyword parameters per method, with optional `if_match` and `idempotency_key`. | Path ids, then one snake_case request object, then `options?: { if_match?, idempotency_key? }`. |
 | Hosted unknown input keys | `list_applications` forwards extra `**filters` to the server as they are, so a misspelled filter returns an unfiltered list. | The hosted input schemas (list, create, update, version start, version list) are strict: an unknown key raises `InvalidRequestError` before the request. |
 | xWiki datasources | `XWikiDataSourceRequest` and `UpdateXWikiDataSourceRequest` create and update xWiki knowledge bases, including `embedding_model`. | No xWiki datasource type, so xWiki knowledge bases cannot be created or updated from the Node.js SDK. Adding the type is a separate change. |
+| Direct tool invocation | `ToolService.invoke(tool_name, request)` (`client.tools`) posts to `/v1/tools/{tool_name}/invoke`. Python only for now. | Not available yet; there is no `client.tools`. A follow-up change adds it. |
 
 ## Services and methods
 
@@ -62,6 +63,7 @@ New in this change: `project_exists` / `projectExists` (both SDKs), the whole No
 | `provisioning` | - (gap) | - | `with_token`, `list_projects`, `set_budget`, `adjust_budget`, `cancel_budget` | - |
 | `skill` | `skill` | `list`, `get`, `create`, `update`, `delete`, `importSkill`, `export`, `attachToAssistant`, `detachFromAssistant`, `getAssistantSkills`, `bulkAttachToAssistants`, `getSkillAssistants`, `listCompanionFiles`, `getCompanionFile`, `publish`, `unpublish`, `listCategories`, `getConfig`, `getUsers`, `react`, `removeReactions` | `record_event`, `get_events`, `get_events_stats`, `get_skill_stats`, `generate_instructions`, `generate`, `refine` | `listPaginated` |
 | `task` | `task` | `get` | - | - |
+| `tool` | - (gap) | - | `invoke` | - |
 | `usage_attribution` | - (gap) | - | `get_totals`, `get_status`, `get_cli_summary`, `get_settings`, `get_shared_projects`, `get_shared_project`, `get_repository_groups`, `get_repository_group`, `get_people`, `get_person`, `get_breakdown` | - |
 | `user` | `user` | `aboutMe`, `getData`, `listAdminUsers`, `getAdminUser`, `updateAdminUser`, `getUserProjects`, `assignUserToProject`, `removeUserFromProject`, `updateUserProjectRole`, `setDefaultProject`, `clearDefaultProject`, `deactivateUser`, `reactivateUser`, `remapUser`, `getAdminUserConversation` | - | - |
 | `vendor_assistant` | - (gap) | - | `get_assistant_settings`, `get_assistants`, `get_assistant`, `get_assistant_version`, `get_assistant_aliases`, `install_assistants`, `uninstall_assistant` | - |
@@ -86,4 +88,4 @@ Workflow save results, dry-run and findings (both SDKs, same behaviour unless no
 - Runtime findings: Node leaves `findings_total` and `dropped_count` `undefined` when the backend omits them, as Python keeps `None`; explicit zeros stay `0`. Node `groupFindingsByState` accepts a missing list and returns `{}`.
 - Wiring these results into infrastructure-as-code tooling is a follow-up outside this repository. It is not a parity gap.
 
-Python-only modules (no Node counterpart yet): `a2a`, `activity_event`, `admin`, `budgets`, `codemie_guardrails`, `cost_center`, `customer_config_service`, `dynamic_config`, `export`, `marketplace_management`, `mcp_configs`, `mermaid`, `project_budget_groups`, `provisioning`, `usage_attribution`, `webhook`, `workspace`, and the `vendor_*` services. The table is kept by hand (no generator exists); refresh it against `sdk/codemie-python/src/codemie_sdk/services/` and `sdk/codemie-nodejs/src/services/` when you change either.
+Python-only modules (no Node counterpart yet): `a2a`, `activity_event`, `admin`, `budgets`, `codemie_guardrails`, `cost_center`, `customer_config_service`, `dynamic_config`, `export`, `marketplace_management`, `mcp_configs`, `mermaid`, `project_budget_groups`, `provisioning`, `tool`, `usage_attribution`, `webhook`, `workspace`, and the `vendor_*` services. The table is kept by hand (no generator exists); refresh it against `sdk/codemie-python/src/codemie_sdk/services/` and `sdk/codemie-nodejs/src/services/` when you change either.
