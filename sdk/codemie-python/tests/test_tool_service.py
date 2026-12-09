@@ -69,3 +69,19 @@ class TestInvoke:
         assert post.call_args.kwargs["url"].endswith(
             "/v1/tools/a%2Fb%3Fx%3D1%23f/invoke"
         )
+
+    def test_credentials_stay_out_of_repr_but_are_sent(self, service):
+        request = ToolInvokeRequest(project="demo", tool_creds={"api_key": "s3cret"})
+        assert "s3cret" not in repr(request)
+        assert "s3cret" not in str(request)
+
+        response = MagicMock()
+        response.status_code = 200
+        response.content = b'{"output": "hi"}'
+        response.json.return_value = {"output": "hi"}
+
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = response
+            service.invoke("echo_tool", request)
+
+        assert post.call_args.kwargs["json"]["tool_creds"] == {"api_key": "s3cret"}

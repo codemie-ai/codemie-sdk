@@ -26,7 +26,7 @@ class ToolInvokeRequest(BaseModel):
     )
     tool_args: dict[str, Any] = Field(default_factory=dict)
     tool_attributes: dict[str, Any] = Field(default_factory=dict)
-    tool_creds: dict[str, Any] | None = None
+    tool_creds: dict[str, Any] | None = Field(None, repr=False)
     datasource_id: str | None = None
     params: ToolInvokeParams | None = None
 
