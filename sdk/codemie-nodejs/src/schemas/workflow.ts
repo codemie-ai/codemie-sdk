@@ -89,6 +89,7 @@ export const WorkflowExecutionCreateParamsSchema = z
     session_id: z.string().optional(),
     propagate_headers: z.boolean().optional(),
     tags: z.array(z.string()).optional(),
+    disable_cache: z.boolean().optional(),
   })
   .readonly();
 export type WorkflowExecutionCreateParams = z.infer<typeof WorkflowExecutionCreateParamsSchema>;

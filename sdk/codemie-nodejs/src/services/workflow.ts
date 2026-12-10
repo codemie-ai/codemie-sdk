@@ -132,6 +132,9 @@ export class WorkflowService {
 
   /**
    * Run a workflow by ID.
+   *
+   * `disableCache` turns provider prompt caching off for the workflow's agent LLM calls;
+   * left undefined, it is not sent and the server default (false) applies.
    */
   async run(
     workflowId: string,
@@ -141,6 +144,7 @@ export class WorkflowService {
     propagateHeaders?: boolean,
     headers?: Record<string, string>,
     tags?: string[],
+    disableCache?: boolean,
   ): Promise<AnyJson> {
     return this.executions(workflowId).create(
       userInput,
@@ -149,6 +153,7 @@ export class WorkflowService {
       propagateHeaders,
       headers,
       tags,
+      disableCache,
     );
   }
 

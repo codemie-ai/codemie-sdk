@@ -9,6 +9,9 @@ class TokensUsage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     money_spent: float | None = None
+    # Provider prompt-cache tokens: read from the cache, and written to it.
+    cached_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     headroom: HeadroomSavings | None = None
 
     model_config = ConfigDict(extra="ignore")

@@ -20,6 +20,7 @@ from ..models.cost_center import (
     CostCenterBudgetSummary,
     CostCenterResponse,
     CreateCostCenterRequest,
+    LinkedProjectBudgetSummary,
     PaginatedCostCenterListResponse,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
@@ -125,4 +126,33 @@ class CostCenterService:
             f"/v1/admin/cost-centers/{cost_center_id}/budget-rollup",
             response_model=CostCenterBudgetSummary,
             wrap_response=False,
+        )
+
+    def get_project_budgets(
+        self, cost_center_id: UUID
+    ) -> list[LinkedProjectBudgetSummary]:
+        """List the budget summary of each project linked to a cost center.
+
+        The route sits under the admin path but is open to the admin, maintainer and auditor
+        roles, unlike ``get_budget_rollup``, which is admin-only. The list is ordered by
+        project name and includes linked projects without a budget (``budget_state``
+        ``"unassigned"``). Each budget item carries its own project's reset period.
+
+        Args:
+            cost_center_id: UUID of the cost center
+
+        Returns:
+            One LinkedProjectBudgetSummary per linked project, empty when none is linked
+
+        Raises:
+            HTTPError: If the request fails
+        """
+        # An empty body or 204 makes the HTTP layer return None; normalise to a list.
+        return (
+            self._api.get(
+                f"/v1/admin/cost-centers/{cost_center_id}/project-budgets",
+                response_model=list[LinkedProjectBudgetSummary],
+                wrap_response=False,
+            )
+            or []
         )

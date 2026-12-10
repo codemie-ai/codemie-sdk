@@ -399,6 +399,26 @@ describe("WorkflowService", () => {
       expect(result).toEqual(mockResponse);
     });
 
+    it("forwards disableCache to the execution request", async () => {
+      const executionService = new WorkflowExecutionService(apiHandler, workflowId);
+      jest.spyOn(service, "executions").mockReturnValue(executionService);
+      apiHandler.post.mockResolvedValue(mockResponse);
+
+      await service.run(
+        workflowId,
+        userInput,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      const body = apiHandler.post.mock.calls[0][1] as Record<string, unknown>;
+      expect(body.disable_cache).toBe(true);
+    });
+
     it("should run workflow without input", async () => {
       const executionService = new WorkflowExecutionService(apiHandler, workflowId);
       jest.spyOn(service, "executions").mockReturnValue(executionService);
