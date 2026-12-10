@@ -29,6 +29,7 @@ class CostCenterResponse(BaseModel):
     name: str
     description: str | None = None
     created_by: str
+    created_by_name: str | None = None
     created_at: datetime
     project_count: int = 0
 
