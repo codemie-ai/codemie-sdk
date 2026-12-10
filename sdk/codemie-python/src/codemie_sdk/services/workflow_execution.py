@@ -57,6 +57,7 @@ class WorkflowExecutionService:
         tags: list[str] | None = None,
         file_names: list[str] | None = None,
         attributes: dict[str, str] | None = None,
+        disable_cache: bool | None = None,
     ) -> dict:
         """Create a new workflow execution.
 
@@ -70,6 +71,8 @@ class WorkflowExecutionService:
             tags: Optional tags to attach to the workflow execution trace in Langfuse.
             file_names: Optional list of file references provided as inputs to the run.
             attributes: Optional analytics labels (string keys and values) fixed for this execution.
+            disable_cache: Turn provider prompt caching off for the workflow's agent LLM calls.
+                Not sent when None, so the server default (false) applies.
 
         Returns:
             dict: Created workflow execution details
@@ -83,6 +86,7 @@ class WorkflowExecutionService:
             propagate_headers=propagate_headers,
             tags=tags,
             attributes=attributes,
+            disable_cache=disable_cache,
         )
         return self._api.post(
             f"/v1/workflows/{self._workflow_id}/executions",
@@ -151,6 +155,7 @@ class WorkflowExecutionService:
         execution_id: str,
         propagate_headers: bool = False,
         headers: dict[str, str] | None = None,
+        disable_cache: bool | None = None,
     ) -> dict:
         """Resume an interrupted workflow execution.
 
@@ -158,11 +163,15 @@ class WorkflowExecutionService:
             execution_id: ID of the execution to resume
             propagate_headers: Enable propagation of X-* HTTP headers to MCP servers.
             headers: Optional additional HTTP headers (e.g., X-* for MCP propagation)
+            disable_cache: Turn provider prompt caching off for the resumed run. Not sent
+                when None, so the server default applies: caching is off on resume.
 
         Returns:
             dict: Updated workflow execution details
         """
         params = {"propagate_headers": propagate_headers}
+        if disable_cache is not None:
+            params["disable_cache"] = disable_cache
         # Empty body per API; passing empty dict to satisfy typing
         return self._api.put(
             f"/v1/workflows/{self._workflow_id}/executions/{execution_id}/resume",

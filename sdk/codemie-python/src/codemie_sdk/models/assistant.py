@@ -679,6 +679,11 @@ class AssistantChatRequest(BaseModel):
         description="Whether to persist the conversation history. \
             If not specified, the server default (true) applies; false skips saving this interaction.",
     )
+    disable_cache: bool | None = Field(
+        default=None,
+        description="Turn provider prompt caching off for this request. \
+            If not specified, the server default (false) applies.",
+    )
     context_override: list[str] | None = Field(
         default=None,
         validation_alias=AliasChoices("context_override", "contextOverride"),
