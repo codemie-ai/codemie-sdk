@@ -162,6 +162,7 @@ export const AssistantChatParamsSchema = z
     metadata: z.record(z.string(), z.unknown()).optional(),
     mcp_server_single_usage: z.boolean().optional(),
     save_history: z.boolean().optional(),
+    disable_cache: z.boolean().optional(),
 
     version: z.number().optional(),
     output_schema: z

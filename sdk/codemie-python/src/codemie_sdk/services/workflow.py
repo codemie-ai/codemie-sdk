@@ -428,6 +428,7 @@ class WorkflowService:
         tags: list[str] | None = None,
         file_names: list[str] | None = None,
         attributes: dict[str, str] | None = None,
+        disable_cache: bool | None = None,
     ) -> dict:
         """Run a workflow with optional input parameters.
 
@@ -441,6 +442,8 @@ class WorkflowService:
             tags: Optional tags to attach to the workflow execution trace in Langfuse.
             file_names: Optional list of file references provided as inputs to the run.
             attributes: Optional analytics labels (string keys and values) fixed for this execution.
+            disable_cache: Turn provider prompt caching off for the workflow's agent LLM calls.
+                Not sent when None, so the server default (false) applies.
 
         Returns:
             dict: Created workflow execution details
@@ -454,6 +457,7 @@ class WorkflowService:
             headers=headers,
             tags=tags,
             attributes=attributes,
+            disable_cache=disable_cache,
         )
 
     def evaluate(self, workflow_id: str, request: WorkflowEvaluationRequest) -> dict:

@@ -149,6 +149,23 @@ describe("WorkflowExecutionService", () => {
       expect(result).toEqual(mockResponse);
     });
 
+    it.each([true, false])("sends disable_cache=%s in the body when given", async (value) => {
+      apiHandler.post.mockResolvedValue(mockResponse);
+      await service.create("go", undefined, undefined, undefined, undefined, undefined, value);
+
+      const body = apiHandler.post.mock.calls[0][1] as Record<string, unknown>;
+      expect(body.disable_cache).toBe(value);
+    });
+
+    it("leaves disable_cache undefined, so JSON omits it, when not given", async () => {
+      apiHandler.post.mockResolvedValue(mockResponse);
+      await service.create("go");
+
+      const body = apiHandler.post.mock.calls[0][1] as Record<string, unknown>;
+      expect(body.disable_cache).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain("disable_cache");
+    });
+
     it("returns findings_total and dropped_count unchanged", async () => {
       const body = { ...mockResponse, findings_total: 3, dropped_count: 1 };
       apiHandler.post.mockResolvedValue(body);
@@ -292,6 +309,26 @@ describe("WorkflowExecutionService", () => {
         undefined,
       );
       expect(result).toEqual(mockResponse);
+    });
+
+    it.each([true, false])("sends the disable_cache=%s query flag when given", async (value) => {
+      apiHandler.put.mockResolvedValue({ success: true });
+      await service.resume("exec-1", undefined, undefined, value);
+
+      expect(apiHandler.put).toHaveBeenCalledWith(
+        `/v1/workflows/${workflowId}/executions/exec-1/resume`,
+        {},
+        { params: { propagate_headers: undefined, disable_cache: value } },
+        undefined,
+      );
+    });
+
+    it("omits the disable_cache query flag when not given", async () => {
+      apiHandler.put.mockResolvedValue({ success: true });
+      await service.resume("exec-1");
+
+      const config = apiHandler.put.mock.calls[0][2] as { params: Record<string, unknown> };
+      expect(config.params).not.toHaveProperty("disable_cache");
     });
 
     it("should handle API errors during resume", async () => {

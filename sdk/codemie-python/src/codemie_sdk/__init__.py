@@ -130,6 +130,8 @@ from .models.workflow_validation import (
 )
 from .services.customer_config_service import CustomerConfigService
 from .services.toolkit_policy import ToolkitPolicyService
+from .services.tool import ToolService
+from .models.tool import ToolInvokeParams, ToolInvokeRequest, ToolInvokeResponse
 from .models.toolkit_policy import ApprovedToolkit, ToolkitPolicy
 from .exceptions import ToolkitNotApprovedError
 from .services.vendor_assistant import VendorAssistantService
@@ -477,6 +479,10 @@ __all__ = [
     "AnalyticsService",
     "CustomerConfigService",
     "ToolkitPolicyService",
+    "ToolService",
+    "ToolInvokeParams",
+    "ToolInvokeRequest",
+    "ToolInvokeResponse",
     "ApprovedToolkit",
     "ToolkitPolicy",
     "ToolkitNotApprovedError",

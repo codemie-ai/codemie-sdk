@@ -39,6 +39,9 @@ export class WorkflowExecutionService {
 
   /**
    * Create a new workflow execution.
+   *
+   * `disableCache` turns provider prompt caching off for the workflow's agent LLM calls;
+   * left undefined, it is not sent and the server default (false) applies.
    */
   async create(
     userInput?: string | Record<string, unknown> | unknown[] | number | boolean,
@@ -47,6 +50,7 @@ export class WorkflowExecutionService {
     propagateHeaders?: boolean,
     headers?: Record<string, string>,
     tags?: string[],
+    disableCache?: boolean,
   ): Promise<AnyJson> {
     const params = WorkflowExecutionCreateParamsSchema.parse({
       user_input: userInput,
@@ -54,6 +58,7 @@ export class WorkflowExecutionService {
       session_id: sessionId,
       propagate_headers: propagateHeaders,
       tags,
+      disable_cache: disableCache,
     });
     return this.api.post(`/v1/workflows/${this.workflowId}/executions`, params, {}, headers);
   }
@@ -91,13 +96,21 @@ export class WorkflowExecutionService {
 
   /**
    * Resume an interrupted workflow execution.
+   *
+   * `disableCache` turns provider prompt caching off for the resumed run; left undefined,
+   * it is not sent and the server default applies: caching is off on resume.
    */
   async resume(
     executionId: string,
     propagateHeaders?: boolean,
     headers?: Record<string, string>,
+    disableCache?: boolean,
   ): Promise<AnyJson> {
-    const config = { params: { propagate_headers: propagateHeaders } };
+    const params: Record<string, boolean | undefined> = { propagate_headers: propagateHeaders };
+    if (disableCache !== undefined) {
+      params.disable_cache = disableCache;
+    }
+    const config = { params };
     // empty body per API; send {} with query param and optional headers
     return this.api.put(
       `/v1/workflows/${this.workflowId}/executions/${executionId}/resume`,
