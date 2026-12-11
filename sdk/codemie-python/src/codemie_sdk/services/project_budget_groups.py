@@ -5,6 +5,7 @@ from urllib.parse import quote
 import requests
 
 from ..models.project_budget import (
+    ProjectBudgetActionResult,
     ProjectBudgetAssignResult,
     ProjectBudgetError,
     ProjectBudgetGroup,
@@ -90,7 +91,59 @@ class ProjectBudgetGroupsService:
             ProjectBudgetError: As ``get_budget``.
             requests.exceptions.HTTPError: Platform failures, unchanged.
         """
+        return self._read_members(self._resolve(project_name))
+
+    def reset(self, project_name: str) -> ProjectBudgetActionResult:
+        """Reset the spend counters of the active budget group, then read its members.
+
+        Order: project existence check, active group check (no budget means no POST), ONE POST
+        to ``/{group_id}/reset`` with no body, then the members of every category budget of the
+        group the platform answers with. The POST is never retried and its errors propagate.
+
+        Returns:
+            ``ProjectBudgetActionResult``. Members with ``sync_status`` ``FAILED`` are listed in
+            ``failed_members`` and do not raise. When a member read fails after the action
+            succeeded, the action is NOT failed: ``group`` is returned, ``members`` and
+            ``failed_members`` are empty and ``members_error`` holds the original error.
+
+        Raises:
+            ProjectBudgetError: As ``get_budget``.
+            requests.exceptions.HTTPError: A failed POST (403, feature off, ...), or any other
+                platform failure before it, unchanged.
+        """
+        return self._act(project_name, "reset")
+
+    def rebalance(self, project_name: str) -> ProjectBudgetActionResult:
+        """Rebalance the member allocations of the active budget group, then read its members.
+
+        Same order, result and errors as ``reset``, on ``/{group_id}/rebalance``.
+        """
+        return self._act(project_name, "rebalance")
+
+    def _act(self, project_name: str, action: str) -> ProjectBudgetActionResult:
+        """POST a group action (no body, no retry), then read the members of the answered group."""
         group = self._resolve(project_name)
+        response = self._api.post(
+            f"{_GROUPS_PATH}/{quote(group.group_id, safe='')}/{action}",
+            dict,
+            wrap_response=False,
+        )
+        answered = ProjectBudgetGroup.model_validate(response)
+        try:
+            members = self._read_members(answered)
+        except Exception as error:  # noqa: BLE001 - the action is applied; report the read apart
+            # The action is already applied on the platform, so a failed member read must not
+            # fail it. The first failing read stops the loop and rows already read from earlier
+            # categories are discarded: the caller gets the group and the original error.
+            return ProjectBudgetActionResult(group=answered, members_error=error)
+        return ProjectBudgetActionResult(
+            group=answered,
+            members=members,
+            failed_members=[m for m in members if m.sync_status == "FAILED"],
+        )
+
+    def _read_members(self, group: ProjectBudgetGroup) -> list[ProjectBudgetMember]:
+        """Members of every category budget of ``group``, one read at a time, flattened."""
         members: list[ProjectBudgetMember] = []
         for category in group.categories:
             response = self._api.get(

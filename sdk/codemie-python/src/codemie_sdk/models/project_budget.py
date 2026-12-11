@@ -147,12 +147,13 @@ class ProjectBudgetAssignResult(BaseModel):
 class ProjectBudgetActionResult(BaseModel):
     """Outcome of an action (reset, rebalance) followed by a member read.
 
-    ``members_error`` is set when the action was applied but a member read failed.
+    ``members_error`` is set when the action was applied but a member read failed. It holds the
+    original exception object (platform reason and response preserved), not a message.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", arbitrary_types_allowed=True)
 
     group: ProjectBudgetGroup
     members: list[ProjectBudgetMember] = Field(default_factory=list)
     failed_members: list[ProjectBudgetMember] = Field(default_factory=list)
-    members_error: str | None = None
+    members_error: Exception | None = None

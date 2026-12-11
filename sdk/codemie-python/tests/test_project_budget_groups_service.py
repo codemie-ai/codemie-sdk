@@ -21,6 +21,7 @@ import pytest
 import requests
 
 from codemie_sdk.models.project_budget import (
+    ProjectBudgetActionResult,
     ProjectBudgetError,
     ProjectBudgetGroup,
     ProjectBudgetMember,
@@ -706,3 +707,234 @@ def test_create_error_is_not_wrapped_when_the_outcome_is_an_error(service):
 
     assert error.cause is create_error
     assert error.cause.response.status_code == 403
+
+
+_ACTIONS = ["reset", "rebalance"]
+_ANSWERED = _group(
+    "live",
+    categories=[_category("live-b1", "platform"), _category("live-b2", "cli")],
+)
+
+
+class ActionApi(Api):
+    """Api for reset and rebalance: records POSTs, can fail the member read of a budget."""
+
+    def __init__(self, member_errors=None, **kwargs):
+        super().__init__(**kwargs)
+        self.member_errors = member_errors or {}
+        self.posts: list[tuple[str, dict]] = []
+
+    def get(self, url, **kwargs):
+        if url.endswith("/members"):
+            budget_id = url.split("/project-budgets/")[1].removesuffix("/members")
+            self.gets.append((url, kwargs.get("params")))
+            if budget_id in self.member_errors:
+                raise self.member_errors[budget_id]
+            return _response(200, {"data": self.members.get(budget_id, [])})
+        return super().get(url, **kwargs)
+
+    def post_with(self, outcome):
+        def post(url, **kwargs):
+            self.posts.append((url, kwargs))
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        return post
+
+    def member_urls(self):
+        return [url for url, _ in self.gets if url.endswith("/members")]
+
+
+def _act(service, api, action, outcome, name="p"):
+    """Run reset or rebalance with HTTP patched; returns (result_or_error, post_mock)."""
+    with (
+        _patched(api),
+        patch(
+            "codemie_sdk.utils.http.requests.post", side_effect=api.post_with(outcome)
+        ) as post,
+    ):
+        try:
+            return getattr(service, action)(name), post
+        except Exception as error:  # noqa: BLE001 - the tests inspect the error
+            return error, post
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_posts_to_the_encoded_group_id_without_a_body_and_returns_group_and_members(
+    service, action
+):
+    api = ActionApi(
+        groups=[_group("g/1 a?b#c")],
+        members={
+            "live-b1": [_member("u1", "live-b1")],
+            "live-b2": [_member("u2", "live-b2")],
+        },
+    )
+    result, post = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert isinstance(result, ProjectBudgetActionResult)
+    assert isinstance(result.group, ProjectBudgetGroup)
+    assert result.group.group_id == "live"
+    assert [m.user_id for m in result.members] == ["u1", "u2"]
+    assert result.failed_members == []
+    assert result.members_error is None
+    assert post.call_count == 1
+    url, kwargs = api.posts[0]
+    assert url == f"{_GROUPS}/g%2F1%20a%3Fb%23c/{action}"
+    assert kwargs.get("json") is None
+    assert kwargs.get("data") is None
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_member_reads_use_the_response_group_budget_ids_in_order(
+    service, action
+):
+    # the group before the POST has other budget ids than the group the POST answers with
+    api = ActionApi(
+        groups=[
+            _group(
+                "g-1",
+                categories=[
+                    _category("old-b1", "platform"),
+                    _category("old-b2", "cli"),
+                ],
+            )
+        ],
+    )
+    result, _ = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert result.members == []
+    assert api.member_urls() == [
+        f"{_API}/v1/admin/project-budgets/live-b1/members",
+        f"{_API}/v1/admin/project-budgets/live-b2/members",
+    ]
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_lists_failed_members_without_raising(service, action):
+    api = ActionApi(
+        members={
+            "live-b1": [_member("u1", "live-b1")],
+            "live-b2": [_member("u2", "live-b2", sync_status="FAILED")],
+        }
+    )
+    result, _ = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert [m.user_id for m in result.members] == ["u1", "u2"]
+    assert [m.user_id for m in result.failed_members] == ["u2"]
+    assert result.members_error is None
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_applied_but_member_read_raises_returns_the_group_and_members_error(
+    service, action
+):
+    # the action is already applied on the platform: a failing member read must not raise
+    read_error = requests.exceptions.HTTPError("500 error", response=_response(500))
+    api = ActionApi(
+        members={"live-b1": [_member("u1", "live-b1")]},
+        member_errors={"live-b2": read_error},
+    )
+    result, post = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert isinstance(result, ProjectBudgetActionResult)
+    assert result.group.group_id == "live"
+    # rows already read from earlier categories are discarded
+    assert result.members == []
+    assert result.failed_members == []
+    assert result.members_error is read_error
+    assert post.call_count == 1
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_first_failing_member_read_stops_the_loop(service, action):
+    read_error = requests.exceptions.ConnectionError("down")
+    api = ActionApi(member_errors={"live-b1": read_error})
+    result, _ = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert result.members_error is read_error
+    assert api.member_urls() == [f"{_API}/v1/admin/project-budgets/live-b1/members"]
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_without_a_budget_is_no_budget_and_makes_no_post(service, action):
+    api = ActionApi(groups=[_group("old", deleted_at="2026-01-01T00:00:00")])
+    error, post = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "no_budget"
+    assert error.project == "p"
+    assert post.call_count == 0
+    assert api.member_urls() == []
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_post_error_propagates_unchanged_with_no_member_read(service, action):
+    post_error = requests.exceptions.HTTPError("403 Forbidden", response=_response(403))
+    api = ActionApi()
+    error, post = _act(service, api, action, post_error)
+
+    assert error is post_error
+    assert post.call_count == 1
+    assert api.member_urls() == []
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize(
+    "post_error",
+    [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("down")],
+)
+def test_action_timeout_or_connection_error_propagates_without_retry(
+    service, action, post_error
+):
+    api = ActionApi()
+    error, post = _act(service, api, action, post_error)
+
+    assert error is post_error
+    assert post.call_count == 1
+    assert api.member_urls() == []
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_unknown_project_is_project_not_found_and_makes_no_post(service, action):
+    api = ActionApi(detail=404)
+    error, post = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "project_not_found"
+    assert post.call_count == 0
+    assert api.group_calls() == []
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_action_blank_project_is_invalid_request_with_zero_calls(service, action, name):
+    api = ActionApi()
+    error, post = _act(service, api, action, _response(200, _ANSWERED), name=name)
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "invalid_request"
+    assert api.gets == []
+    assert post.call_count == 0
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_two_active_groups_is_multiple_active_groups_and_makes_no_post(
+    service, action
+):
+    api = ActionApi(groups=[_group("a"), _group("b")])
+    error, post = _act(service, api, action, _response(200, _ANSWERED))
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "multiple_active_groups"
+    assert post.call_count == 0
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+def test_action_encodes_the_project_name_in_the_detail_read(service, action):
+    api = ActionApi(members={})
+    _act(service, api, action, _response(200, _ANSWERED), name="a/b?c#d")
+
+    detail_url = next(url for url, _ in api.gets if "/v1/projects/" in url)
+    assert detail_url == f"{_API}/v1/projects/a%2Fb%3Fc%23d"
