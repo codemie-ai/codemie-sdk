@@ -26,7 +26,59 @@ export interface ProjectMember {
   date?: string | null;
 }
 
-export interface ProjectBudgetItem {
+/** Annotations every money figure carries: it may be truncated or dimension-incomplete. */
+export interface SpendAnnotations {
+  spend_unavailable?: boolean;
+  spend_partial?: boolean;
+  spend_missing_amount?: number | null;
+}
+
+/** Compact spending summary on a list item; present only when `include_spending` was requested and allowed. */
+export interface ProjectSpendingSummary extends SpendAnnotations {
+  current_spending?: number | null;
+  budget_limit?: number | null;
+  total_percent?: number | null;
+}
+
+/** Full spending detail on a project detail response. */
+export interface ProjectSpendingDetail extends SpendAnnotations {
+  current_spending?: number | null;
+  budget_reset_at?: string | null;
+  time_until_reset?: string | null;
+  budget_limit?: number | null;
+  total?: number | null;
+}
+
+export interface SpendingWidgetColumn {
+  id: string;
+  label: string;
+  type: string;
+  format?: string | null;
+  description?: string;
+}
+
+export interface SpendingWidgetRow extends SpendAnnotations {
+  budget_id: string;
+  budget_category?: string | null;
+  /** False for a category removed during a budget period that is still open. */
+  is_assigned?: boolean;
+  current_spending?: number | null;
+  budget_reset_at?: string | null;
+  time_until_reset?: string | null;
+  budget_limit?: number | null;
+  total?: number | null;
+}
+
+export interface SpendingWidgetData {
+  columns: SpendingWidgetColumn[];
+  rows: SpendingWidgetRow[];
+}
+
+export interface ProjectSpendingWidget {
+  data: SpendingWidgetData;
+}
+
+export interface ProjectBudgetItem extends SpendAnnotations {
   budget_id: string;
   name: string;
   budget_category: string;
@@ -52,8 +104,7 @@ export interface ProjectListItem {
   counters?: ProjectCounters | null;
   cost_center_id?: string | null;
   cost_center_name?: string | null;
-  spending?: number | null;
-  current_spending?: number | null;
+  spending?: ProjectSpendingSummary | null;
   budgets?: ProjectBudgetItem[] | null;
   chargeback_enabled?: boolean;
   chargeback_attribution?: string;
@@ -89,6 +140,9 @@ export interface ProjectDetail {
   default_model?: string | null;
   chargeback_attribution?: string;
   cli_analytics_enabled?: boolean | null;
+  /** Present only when `include_spending` was requested and the caller may see spend; absent means not provided. */
+  spending?: ProjectSpendingDetail | null;
+  spending_widget?: ProjectSpendingWidget | null;
 }
 
 export interface ProjectCreateRequest {
@@ -202,6 +256,10 @@ export interface ListProjectsOptions {
   include_counters?: boolean;
   include_budgets?: boolean;
   has_assigned_budgets?: boolean;
+  /** Add a compact spending summary per project; sent only when true. */
+  include_spending?: boolean;
+  /** Only projects with an assigned budget in this category. */
+  budget_category?: "platform" | "cli" | "premium_models";
   sort_by?: "name" | "created_at";
   sort_order?: "asc" | "desc";
   /** Only projects assigned to any of these cost centers (UUIDs); sent as repeated query params. */

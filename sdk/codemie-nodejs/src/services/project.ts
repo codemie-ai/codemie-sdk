@@ -66,6 +66,8 @@ export class ProjectService {
     };
     if (options.search !== undefined) params.search = options.search;
     if (options.sort_by !== undefined) params.sort_by = options.sort_by;
+    if (options.include_spending) params.include_spending = flag(true);
+    if (options.budget_category !== undefined) params.budget_category = options.budget_category;
 
     const ids = options.cost_center_ids;
     if (ids?.length) {
@@ -79,8 +81,15 @@ export class ProjectService {
   }
 
   /** GET /v1/projects/{name} */
-  async getProjectDetail(projectName: string): Promise<ProjectDetail> {
-    return unwrap(await this.api.get<unknown>(`/v1/projects/${enc(projectName)}`));
+  async getProjectDetail(
+    projectName: string,
+    options: { include_spending?: boolean } = {},
+  ): Promise<ProjectDetail> {
+    const url = `/v1/projects/${enc(projectName)}`;
+    if (options.include_spending) {
+      return unwrap(await this.api.get<unknown>(url, { include_spending: flag(true) }));
+    }
+    return unwrap(await this.api.get<unknown>(url));
   }
 
   /** PATCH /v1/projects/{name}; the clear_* flags are always sent. */

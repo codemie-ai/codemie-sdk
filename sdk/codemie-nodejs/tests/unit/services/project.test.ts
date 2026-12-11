@@ -58,6 +58,69 @@ describe("ProjectService", () => {
     expect(result).toEqual({ name: "a b", members: [] });
   });
 
+  describe("getProjectDetail include_spending", () => {
+    it("sends no query options by default", async () => {
+      api.get.mockResolvedValue({ name: "p", members: [] });
+      await service.getProjectDetail("p");
+      expect(api.get).toHaveBeenCalledWith("/v1/projects/p");
+    });
+
+    it("sends include_spending as True when asked", async () => {
+      api.get.mockResolvedValue({ name: "p", members: [] });
+      await service.getProjectDetail("p", { include_spending: true });
+      expect(api.get).toHaveBeenCalledWith("/v1/projects/p", { include_spending: "True" });
+    });
+
+    it("omits include_spending when false", async () => {
+      api.get.mockResolvedValue({ name: "p", members: [] });
+      await service.getProjectDetail("p", { include_spending: false });
+      expect(api.get).toHaveBeenCalledWith("/v1/projects/p");
+    });
+
+    it("returns spending and widget sections and leaves absent ones undefined", async () => {
+      api.get.mockResolvedValueOnce({
+        name: "p",
+        members: [],
+        spending: {
+          current_spending: 2,
+          budget_reset_at: "2026-01-01T00:00:00Z",
+          time_until_reset: "3d",
+          budget_limit: 10,
+          total: 10,
+          spend_unavailable: false,
+          spend_partial: false,
+          spend_missing_amount: null,
+        },
+        spending_widget: {
+          data: {
+            columns: [{ id: "c", label: "C", type: "number", description: "" }],
+            rows: [
+              {
+                budget_id: "b1",
+                budget_category: "cli",
+                is_assigned: true,
+                current_spending: 2,
+                budget_limit: 10,
+                total: 10,
+                spend_unavailable: false,
+                spend_partial: false,
+                spend_missing_amount: null,
+              },
+            ],
+          },
+        },
+      });
+      const full = await service.getProjectDetail("p", { include_spending: true });
+      expect(full.spending?.budget_limit).toBe(10);
+      expect(full.spending_widget?.data.rows[0].budget_id).toBe("b1");
+
+      api.get.mockResolvedValueOnce({ name: "p", members: [] });
+      const bare = await service.getProjectDetail("p");
+      expect(bare.spending).toBeUndefined();
+      expect(bare.spending_widget).toBeUndefined();
+    });
+  });
+
   describe("empty ids", () => {
     it("rejects an empty projectName without a request", async () => {
       await expect(service.getProjectDetail("")).rejects.toThrow("must not be empty");
@@ -137,17 +200,57 @@ describe("ProjectService", () => {
   });
 
   describe("listProjects", () => {
-    it("types current_spending on list items", async () => {
+    it("types the spending summary object on list items", async () => {
       const item: import("../../../src/models/project").ProjectListItem = {
         name: "p",
         project_type: "shared",
         user_count: 1,
         admin_count: 1,
-        current_spending: 1.5,
+        spending: {
+          current_spending: 1.5,
+          budget_limit: 10,
+          total_percent: 15,
+          spend_unavailable: false,
+          spend_partial: true,
+          spend_missing_amount: null,
+        },
       };
       api.get.mockResolvedValue({ data: [item], pagination: {} });
-      const result: any = await service.listProjects();
-      expect(result.data[0].current_spending).toBe(1.5);
+      const result = await service.listProjects({ include_spending: true });
+      expect(result.data[0].spending?.current_spending).toBe(1.5);
+      expect(result.data[0].spending?.spend_partial).toBe(true);
+    });
+
+    it("keeps absent spending undefined, not zero", async () => {
+      api.get.mockResolvedValue({
+        data: [{ name: "p", project_type: "shared", user_count: 1, admin_count: 1 }],
+        pagination: {},
+      });
+      const result = await service.listProjects();
+      expect(result.data[0].spending).toBeUndefined();
+    });
+
+    it("sends include_spending as True only when asked", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+
+      await service.listProjects();
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty("include_spending");
+
+      await service.listProjects({ include_spending: false });
+      expect(api.get.mock.calls[1][1]).not.toHaveProperty("include_spending");
+
+      await service.listProjects({ include_spending: true });
+      expect(api.get.mock.calls[2][1].include_spending).toBe("True");
+    });
+
+    it("sends budget_category only when set", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+
+      await service.listProjects();
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty("budget_category");
+
+      await service.listProjects({ budget_category: "premium_models" });
+      expect(api.get.mock.calls[1][1].budget_category).toBe("premium_models");
     });
 
     it("sends the default query and returns the raw body", async () => {
