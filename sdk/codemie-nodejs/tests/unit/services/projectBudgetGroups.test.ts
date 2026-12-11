@@ -233,6 +233,300 @@ describe("ProjectBudgetGroupService", () => {
     });
   });
 
+  describe("assign", () => {
+    const input = { total_amount: 100, budget_duration: "30d" };
+    const created = (extra: Record<string, unknown> = {}) =>
+      group("new", {
+        name: "p",
+        categories: [category("new-b1", "platform"), category("new-b2", "cli")],
+        ...extra,
+      });
+    const postsCount = () => api.post.mock.calls.length;
+    const lostResponse = new ApiError("timeout of 1000ms exceeded", 500, {
+      error: { message: "timeout", details: "slow", help: "retry later" },
+    });
+
+    /** Group list that is empty before the create and answers `after` once it has been attempted. */
+    const listAfterCreate = (after: unknown[] | Error) => {
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+        if (url === GROUPS) {
+          if (api.post.mock.calls.length === 0) return { items: [], total: 0 };
+          if (after instanceof Error) throw after;
+          return { items: after, total: after.length };
+        }
+        throw new Error(`unexpected GET ${url}`);
+      });
+    };
+
+    it.each([
+      [{ total_amount: 0, budget_duration: "30d" }, "total must be positive"],
+      [{ total_amount: Number.NaN, budget_duration: "30d" }, "must be finite"],
+      [{ total_amount: 100, budget_duration: "30w" }, "duration must match"],
+      [{ ...input, categories: { gpu: 10 } }, "unknown category"],
+      [{ ...input, categories: { cli: 100 } }, "nothing left for platform"],
+      [{ ...input, categories: { platform: 50, cli: 30 } }, "must sum to 100"],
+    ])("makes zero HTTP calls for invalid input %#", async (bad, fragment) => {
+      routeGets([]);
+
+      const err = await caught(service.assign("p", bad as never));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("invalid_request");
+      expect(err.message).toContain(fragment);
+      expect(api.get).not.toHaveBeenCalled();
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unknown project without a group read or a POST", async () => {
+      routeGets([], new NotFoundError("Resource", "/v1/projects/ghost"));
+
+      const err = await caught(service.assign("ghost", input));
+
+      expect(err).toBeInstanceOf(NotFoundError);
+      expect(callsTo(GROUPS)).toHaveLength(0);
+      expect(postsCount()).toBe(0);
+    });
+
+    it("refuses an active group with already_has_budget and makes no POST", async () => {
+      routeGets([group("old", { deleted_at: "x" }), group("live")]);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.project).toBe("p");
+      expect(err.message).toMatch(/increase/i);
+      expect(err.message).toMatch(/decrease/i);
+      expect(err.message).toMatch(/set total/i);
+      expect(err.message).toMatch(/not yet available/i);
+      expect(postsCount()).toBe(0);
+    });
+
+    it("creates when the only group is removed and returns outcome created", async () => {
+      routeGets([group("old", { deleted_at: "x" })]);
+      api.post.mockResolvedValue(created());
+
+      const result = await service.assign("p", input);
+
+      expect(result).toEqual({ group: created(), outcome: "created" });
+      expect(postsCount()).toBe(1);
+    });
+
+    it("posts project_name, name defaulting to the project, total, duration and {pct} per category", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(created());
+
+      await service.assign("p", { ...input, categories: { cli: 30, premium_models: 20 } });
+
+      expect(api.post).toHaveBeenCalledWith(GROUPS, {
+        project_name: "p",
+        name: "p",
+        total_amount: 100,
+        budget_duration: "30d",
+        categories: {
+          platform: { pct: 50 },
+          cli: { pct: 30 },
+          premium_models: { pct: 20 },
+        },
+      });
+    });
+
+    it("sends 100% platform without a split and carries name and description when given", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(created());
+
+      await service.assign("p", { ...input, name: "Q1", description: "d" });
+
+      expect(api.post).toHaveBeenCalledWith(GROUPS, {
+        project_name: "p",
+        name: "Q1",
+        total_amount: 100,
+        budget_duration: "30d",
+        description: "d",
+        categories: { platform: { pct: 100 } },
+      });
+    });
+
+    it("sends no amount fields", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(created());
+
+      await service.assign("p", { ...input, categories: { cli: 30 } });
+
+      const body = api.post.mock.calls[0][1];
+      expect(JSON.stringify(body)).not.toMatch(/max_budget|soft_budget|amount_/);
+      expect(Object.keys(body).sort()).toEqual(
+        ["budget_duration", "categories", "name", "project_name", "total_amount"].sort(),
+      );
+    });
+
+    it("encodes the project name in the detail path and the list query, not in the body", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(created());
+
+      await service.assign("a/b?c#d e", input);
+
+      expect(api.get.mock.calls[0][0]).toBe(`/v1/projects/${encodeURIComponent("a/b?c#d e")}`);
+      expect(api.get).toHaveBeenCalledWith(GROUPS, { project_name: "a/b?c#d e" });
+      expect(api.post.mock.calls[0][1].project_name).toBe("a/b?c#d e");
+    });
+
+    it("maps a create 409 to already_has_budget with no read afterwards", async () => {
+      routeGets([]);
+      const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
+      api.post.mockRejectedValue(conflict);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.cause).toBe(conflict);
+      expect(err.message).toMatch(/increase/i);
+      expect(postsCount()).toBe(1);
+      expect(callsTo(GROUPS)).toHaveLength(1);
+    });
+
+    it("on a lost response posts once, reads once, and reports created_response_lost for a match", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      listAfterCreate([created()]);
+
+      const result = await service.assign("p", { ...input, categories: { cli: 30 } });
+
+      expect(result).toEqual({ group: created(), outcome: "created_response_lost" });
+      expect(postsCount()).toBe(1);
+      expect(callsTo(GROUPS)).toHaveLength(2);
+    });
+
+    it("matches on the category key set, not on the pct values", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      const landed = created({ categories: [category("b1", "cli"), category("b2", "platform")] });
+      listAfterCreate([landed]);
+
+      const result = await service.assign("p", { ...input, categories: { cli: 30 } });
+
+      expect(result.outcome).toBe("created_response_lost");
+    });
+
+    it("never retries the POST in any branch", async () => {
+      const cases: Array<[unknown[] | Error, string]> = [
+        [[created()], "created_response_lost"],
+        [[created({ total_amount: 5 })], "different_budget_exists"],
+        [[], "not_found_at_read_time"],
+        [new ApiError("down", 500), "outcome_unknown"],
+      ];
+      for (const [after] of cases) {
+        api.post.mockReset();
+        api.post.mockRejectedValue(lostResponse);
+        listAfterCreate(after);
+        await service.assign("p", input).catch(() => undefined);
+        expect(postsCount()).toBe(1);
+      }
+      api.post.mockReset();
+      api.post.mockRejectedValue(new ApiError("Conflict", 409));
+      routeGets([]);
+      await service.assign("p", input).catch(() => undefined);
+      expect(postsCount()).toBe(1);
+    });
+
+    it.each([
+      ["total", { total_amount: 200 }],
+      ["duration", { budget_duration: "8h" }],
+      ["name", { name: "other" }],
+      [
+        "category set",
+        { categories: [category("b1", "platform"), category("b2", "premium_models")] },
+      ],
+    ])("reports different_budget_exists when the active group differs in %s", async (_n, diff) => {
+      api.post.mockRejectedValue(lostResponse);
+      const other = created(diff);
+      listAfterCreate([other]);
+
+      const result = await service.assign("p", { ...input, categories: { cli: 30 } });
+
+      expect(result).toEqual({ group: other, outcome: "different_budget_exists" });
+      expect(postsCount()).toBe(1);
+    });
+
+    it("throws not_found_at_read_time with the create error as cause when no active group is listed", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      listAfterCreate([created({ deleted_at: "x" })]);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("not_found_at_read_time");
+      expect(err.message).toContain("not found at read time, may still land");
+      expect(err.message).toContain("p");
+      expect(err.project).toBe("p");
+      expect(err.cause).toBe(lostResponse);
+      expect(postsCount()).toBe(1);
+    });
+
+    it("throws outcome_unknown carrying both errors when the list read fails too", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      const readFailure = new ApiError("Bad gateway", 502);
+      listAfterCreate(readFailure);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("outcome_unknown");
+      expect(err.message).toContain("outcome unknown");
+      expect(err.cause).toBe(lostResponse);
+      expect(err.causes).toEqual([lostResponse, readFailure]);
+      expect(postsCount()).toBe(1);
+    });
+
+    it("keeps status, message, details and help of a non-409 create error in the cause", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      listAfterCreate([]);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err.cause).toBe(lostResponse);
+      expect(err.cause.statusCode).toBe(500);
+      expect(err.cause.message).toBe("timeout of 1000ms exceeded");
+      expect(err.cause.response.error.details).toBe("slow");
+      expect(err.cause.response.error.help).toBe("retry later");
+    });
+
+    it("surfaces multiple_active_groups from the read with the create error as cause", async () => {
+      api.post.mockRejectedValue(lostResponse);
+      listAfterCreate([created(), group("b", { name: "p" })]);
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("multiple_active_groups");
+      expect(err.cause).toBe(lostResponse);
+    });
+
+    it("assign, remove, assign again, read", async () => {
+      let items: unknown[] = [];
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+        return { items, total: items.length };
+      });
+      api.post.mockImplementation(async () => {
+        const g = created({ group_id: `g${items.length}` });
+        items = [...items, g];
+        return g;
+      });
+      api.delete.mockImplementation(async () => {
+        items = items.map((g) => ({ ...(g as object), deleted_at: "x" }));
+      });
+
+      await service.assign("p", input);
+      await service.remove("p");
+      const second = await service.assign("p", input);
+      const read = await service.getBudget("p");
+
+      expect(second.outcome).toBe("created");
+      expect(read.group_id).toBe("g1");
+    });
+  });
+
   describe("encoding", () => {
     it.each(["a/b", "a?b", "a#b", "a b", "a/b?c#d e"])(
       "encodes the project name %p in the detail path and the query value",

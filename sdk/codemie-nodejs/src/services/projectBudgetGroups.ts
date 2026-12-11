@@ -1,12 +1,14 @@
-import { NotFoundError } from "../exceptions";
+import { ApiError, NotFoundError } from "../exceptions";
 import type { AuthConfig } from "../models/common";
-import type {
-  ProjectBudgetGroup,
-  ProjectBudgetGroupList,
-  ProjectBudgetMember,
-  ProjectBudgetMembersResponse,
+import {
+  ProjectBudgetError,
+  type ProjectBudgetGroup,
+  type ProjectBudgetGroupList,
+  type ProjectBudgetMember,
+  type ProjectBudgetMembersResponse,
+  type ProjectBudgetSplit,
 } from "../models/projectBudget";
-import { activeGroup } from "../utils/projectBudgetRules";
+import { activeGroup, resolveSplit, validateAssign } from "../utils/projectBudgetRules";
 import { ApiRequestHandler } from "../utils/http";
 import { ProjectService } from "./project";
 
@@ -17,6 +19,36 @@ const enc = (v: string): string => {
   if (!v) throw new Error("path id must not be empty");
   return encodeURIComponent(v);
 };
+
+/** Input of `assign`: a total, a duration and optional percentages; no amounts. */
+export interface ProjectBudgetAssignInput {
+  total_amount: number;
+  budget_duration: string;
+  /** Percentage per category; an unnamed remainder goes to `platform`. */
+  categories?: ProjectBudgetSplit;
+  /** Group name; defaults to the project name. */
+  name?: string;
+  /** Optional description; omitted from the request unless given. */
+  description?: string;
+}
+
+export type ProjectBudgetAssignOutcome =
+  | "created"
+  | "created_response_lost"
+  | "different_budget_exists";
+
+/** Result of `assign`. */
+export interface ProjectBudgetAssignResult {
+  group: ProjectBudgetGroup;
+  outcome: ProjectBudgetAssignOutcome;
+}
+
+const alreadyHasBudget = (project: string, cause?: unknown): ProjectBudgetError =>
+  new ProjectBudgetError(
+    "already_has_budget",
+    `project already has a budget: ${project}. Increase, decrease and set total are not yet available in this SDK, and phase-1 assign refuses an existing group`,
+    { project, cause },
+  );
 
 /**
  * Project budget operations. Every call first checks that the project exists, then
@@ -59,6 +91,121 @@ export class ProjectBudgetGroupService {
   async remove(project: string): Promise<void> {
     const group = await this.resolve(project);
     await this.api.delete<unknown>(`${GROUPS_PATH}/${enc(group.group_id)}`);
+  }
+
+  /**
+   * Create the budget group of a project from a total, a duration and percentages.
+   *
+   * Order: local validation (zero HTTP calls on failure), project existence check, active group
+   * check (an existing group is refused with `already_has_budget`), then ONE create POST. The
+   * POST is never retried. When it fails for any reason other than 409, the groups are read once
+   * to tell what happened: `created_response_lost` (the active group matches name, total,
+   * duration and category keys), `different_budget_exists` (another active group), or an error
+   * `not_found_at_read_time` (nothing there, may still land) / `outcome_unknown` (the read failed
+   * too, both errors carried).
+   */
+  async assign(
+    project: string,
+    input: ProjectBudgetAssignInput,
+  ): Promise<ProjectBudgetAssignResult> {
+    validateAssign(input.total_amount, input.budget_duration);
+    const split = resolveSplit(input.categories);
+    const name = input.name ?? project;
+
+    if (await this.hasActiveGroup(project)) {
+      throw alreadyHasBudget(project);
+    }
+
+    const categories: Record<string, { pct: number }> = {};
+    for (const [category, pct] of Object.entries(split)) {
+      categories[category] = { pct };
+    }
+    const body: Record<string, unknown> = {
+      project_name: project,
+      name,
+      total_amount: input.total_amount,
+      budget_duration: input.budget_duration,
+      categories,
+    };
+    if (input.description !== undefined) {
+      body.description = input.description;
+    }
+
+    try {
+      const group = await this.api.post<ProjectBudgetGroup>(GROUPS_PATH, body);
+      return { group, outcome: "created" };
+    } catch (createError) {
+      if (createError instanceof ApiError && createError.statusCode === 409) {
+        throw alreadyHasBudget(project, createError);
+      }
+      return this.settleFailedCreate(project, createError, {
+        name,
+        total_amount: input.total_amount,
+        budget_duration: input.budget_duration,
+        categories: Object.keys(split),
+      });
+    }
+  }
+
+  /** One read of the groups after a failed create; never posts again. */
+  private async settleFailedCreate(
+    project: string,
+    createError: unknown,
+    request: { name: string; total_amount: number; budget_duration: string; categories: string[] },
+  ): Promise<ProjectBudgetAssignResult> {
+    let items: ProjectBudgetGroup[];
+    try {
+      const list = await this.api.get<ProjectBudgetGroupList>(GROUPS_PATH, {
+        project_name: project,
+      });
+      items = list.items ?? [];
+    } catch (readError) {
+      throw new ProjectBudgetError("outcome_unknown", `outcome unknown for project ${project}`, {
+        project,
+        cause: createError,
+        causes: [createError, readError],
+      });
+    }
+
+    let group: ProjectBudgetGroup;
+    try {
+      group = activeGroup(items, project);
+    } catch (error) {
+      if (error instanceof ProjectBudgetError && error.kind === "no_budget") {
+        throw new ProjectBudgetError(
+          "not_found_at_read_time",
+          `not found at read time, may still land: ${project}`,
+          { project, cause: createError },
+        );
+      }
+      if (error instanceof ProjectBudgetError) {
+        throw new ProjectBudgetError(error.kind, error.message, { project, cause: createError });
+      }
+      throw error;
+    }
+
+    const wanted = new Set(request.categories);
+    const have = new Set(group.categories.map((c) => c.category));
+    const matches =
+      group.name === request.name &&
+      group.total_amount === request.total_amount &&
+      group.budget_duration === request.budget_duration &&
+      wanted.size === have.size &&
+      [...wanted].every((c) => have.has(c));
+    return { group, outcome: matches ? "created_response_lost" : "different_budget_exists" };
+  }
+
+  /** Existence check, then whether the project has an active group (no_budget means none). */
+  private async hasActiveGroup(project: string): Promise<boolean> {
+    try {
+      await this.resolve(project);
+      return true;
+    } catch (error) {
+      if (error instanceof ProjectBudgetError && error.kind === "no_budget") {
+        return false;
+      }
+      throw error;
+    }
   }
 
   /** Existence check first (no group call for an unknown project), then the active group. */
