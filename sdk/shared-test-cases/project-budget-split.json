@@ -145,5 +145,19 @@
     "total": 100,
     "duration": "30w",
     "expect": { "error": "duration must match" }
+  },
+  {
+    "name": "duration of zero is rejected",
+    "categories": null,
+    "total": 100,
+    "duration": "0d",
+    "expect": { "error": "duration must match" }
+  },
+  {
+    "name": "zero seconds is rejected",
+    "categories": null,
+    "total": 100,
+    "duration": "0s",
+    "expect": { "error": "duration must match" }
   }
 ]

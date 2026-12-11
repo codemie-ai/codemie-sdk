@@ -20,7 +20,7 @@ import {
 
 const CATEGORIES: readonly ProjectBudgetCategoryName[] = ["platform", "cli", "premium_models"];
 const SUM_TOLERANCE = 0.5;
-const DURATION_PATTERN = /^\d+[smhd]$/;
+const DURATION_PATTERN = /^[1-9]\d*[smhd]$/;
 
 const invalid = (message: string): ProjectBudgetError =>
   new ProjectBudgetError("invalid_request", message);

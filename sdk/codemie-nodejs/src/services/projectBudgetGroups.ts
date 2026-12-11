@@ -3,11 +3,15 @@ import type { AuthConfig } from "../models/common";
 import {
   ProjectBudgetError,
   type ProjectBudgetGroup,
-  type ProjectBudgetGroupList,
   type ProjectBudgetMember,
-  type ProjectBudgetMembersResponse,
   type ProjectBudgetSplit,
 } from "../models/projectBudget";
+import {
+  ProjectBudgetActionResponseSchema,
+  ProjectBudgetGroupListSchema,
+  ProjectBudgetGroupSchema,
+  ProjectBudgetMembersResponseSchema,
+} from "../schemas/projectBudget";
 import { activeGroup, resolveSplit, validateAssign } from "../utils/projectBudgetRules";
 import { ApiRequestHandler } from "../utils/http";
 import { ProjectService } from "./project";
@@ -55,12 +59,26 @@ export interface ProjectBudgetActionResult {
   members_error?: unknown;
 }
 
+/** A blank or non-string project name makes no HTTP call. */
+const ensureProjectName = (project: unknown): void => {
+  if (typeof project !== "string" || project.trim() === "") {
+    throw new ProjectBudgetError("invalid_request", "project name must be a non-empty string");
+  }
+};
+
 const alreadyHasBudget = (project: string, cause?: unknown): ProjectBudgetError =>
   new ProjectBudgetError(
     "already_has_budget",
     `project already has a budget: ${project}. Increase, decrease and set total are not yet available in this SDK, and phase-1 assign refuses an existing group`,
     { project, cause },
   );
+
+/** A 4xx answer other than 409: the platform refused the request, so it has no hidden effect. */
+const isDefiniteRefusal = (error: ApiError): boolean =>
+  error.statusCode !== undefined &&
+  error.statusCode >= 400 &&
+  error.statusCode < 500 &&
+  error.statusCode !== 409;
 
 /**
  * Project budget operations. Every call first checks that the project exists, then
@@ -113,7 +131,8 @@ export class ProjectBudgetGroupService {
 
   /**
    * Resolve (no_budget: no POST), POST the action once, then read members of the categories the
-   * action answered with, one budget at a time. A POST error propagates unchanged. Once the POST
+   * action answered with, one budget at a time. A POST error propagates unchanged; an answer that
+   * cannot be read is `outcome_unknown` (the action may be applied, `cause` holds the parse error). Once the POST
    * has succeeded the action is applied: a member read that fails is NOT a failed action, so the
    * read error is returned as `members_error` (members and failed_members empty; rows read before
    * the failure are discarded) and the group is still returned.
@@ -123,9 +142,17 @@ export class ProjectBudgetGroupService {
     action: "reset" | "rebalance",
   ): Promise<ProjectBudgetActionResult> {
     const active = await this.resolve(project);
-    const group = await this.api.post<ProjectBudgetGroup>(
-      `${GROUPS_PATH}/${enc(active.group_id)}/${action}`,
-    );
+    const answer = await this.api.post<unknown>(`${GROUPS_PATH}/${enc(active.group_id)}/${action}`);
+    const parsed = ProjectBudgetActionResponseSchema.safeParse(answer);
+    if (!parsed.success) {
+      // The POST succeeded, so the action may be applied: report it, never retry.
+      throw new ProjectBudgetError(
+        "outcome_unknown",
+        `${action} was sent but the response could not be read, it may have been applied: ${project}`,
+        { project, cause: parsed.error },
+      );
+    }
+    const group = parsed.data;
     try {
       const members = await this.readMembers(group);
       return {
@@ -141,10 +168,10 @@ export class ProjectBudgetGroupService {
   private async readMembers(group: ProjectBudgetGroup): Promise<ProjectBudgetMember[]> {
     const rows: ProjectBudgetMember[] = [];
     for (const category of group.categories ?? []) {
-      const response = await this.api.get<ProjectBudgetMembersResponse>(
-        `${BUDGETS_PATH}/${enc(category.budget_id)}/members`,
+      const response = ProjectBudgetMembersResponseSchema.parse(
+        await this.api.get<unknown>(`${BUDGETS_PATH}/${enc(category.budget_id)}/members`),
       );
-      rows.push(...(response.data ?? []));
+      rows.push(...response.data);
     }
     return rows;
   }
@@ -154,11 +181,12 @@ export class ProjectBudgetGroupService {
    *
    * Order: local validation (zero HTTP calls on failure), project existence check, active group
    * check (an existing group is refused with `already_has_budget`), then ONE create POST. The
-   * POST is never retried. When it fails for any reason other than 409, the groups are read once
-   * to tell what happened: `created_response_lost` (the active group matches name, total,
-   * duration and category keys), `different_budget_exists` (another active group), or an error
-   * `not_found_at_read_time` (nothing there, may still land) / `outcome_unknown` (the read failed
-   * too, both errors carried).
+   * POST is never retried. A 409 is `already_has_budget` and any other 4xx answer (400, 403, 422,
+   * feature off) is thrown unchanged as the SDK's API error. When no response arrived or the
+   * platform answered 5xx, the groups are read once to tell what happened: `created_response_lost`
+   * (the active group matches name, total, duration and category keys), `different_budget_exists`
+   * (another active group), or an error `not_found_at_read_time` (nothing there, may still land) /
+   * `outcome_unknown` (the read failed too, both errors carried).
    */
   async assign(
     project: string,
@@ -166,6 +194,7 @@ export class ProjectBudgetGroupService {
   ): Promise<ProjectBudgetAssignResult> {
     validateAssign(input.total_amount, input.budget_duration);
     const split = resolveSplit(input.categories);
+    ensureProjectName(project);
     const name = input.name ?? project;
 
     if (await this.hasActiveGroup(project)) {
@@ -188,11 +217,19 @@ export class ProjectBudgetGroupService {
     }
 
     try {
-      const group = await this.api.post<ProjectBudgetGroup>(GROUPS_PATH, body);
+      const group = ProjectBudgetGroupSchema.parse(
+        await this.api.post<unknown>(GROUPS_PATH, body),
+      );
       return { group, outcome: "created" };
     } catch (createError) {
-      if (createError instanceof ApiError && createError.statusCode === 409) {
-        throw alreadyHasBudget(project, createError);
+      if (createError instanceof ApiError) {
+        if (createError.statusCode === 409) {
+          throw alreadyHasBudget(project, createError);
+        }
+        if (isDefiniteRefusal(createError)) {
+          // 400, 403, 422, feature off ...: the platform answered and refused, nothing was created.
+          throw createError;
+        }
       }
       return this.settleFailedCreate(project, createError, {
         name,
@@ -211,10 +248,7 @@ export class ProjectBudgetGroupService {
   ): Promise<ProjectBudgetAssignResult> {
     let items: ProjectBudgetGroup[];
     try {
-      const list = await this.api.get<ProjectBudgetGroupList>(GROUPS_PATH, {
-        project_name: project,
-      });
-      items = list.items ?? [];
+      items = await this.readGroups(project);
     } catch (readError) {
       throw new ProjectBudgetError("outcome_unknown", `outcome unknown for project ${project}`, {
         project,
@@ -266,6 +300,7 @@ export class ProjectBudgetGroupService {
 
   /** Existence check first (no group call for an unknown project), then the active group. */
   private async resolve(project: string): Promise<ProjectBudgetGroup> {
+    ensureProjectName(project);
     try {
       await this.projects.getProjectDetail(project);
     } catch (error) {
@@ -279,9 +314,14 @@ export class ProjectBudgetGroupService {
       }
       throw error;
     }
-    const list = await this.api.get<ProjectBudgetGroupList>(GROUPS_PATH, {
-      project_name: project,
-    });
-    return activeGroup(list.items ?? [], project);
+    return activeGroup(await this.readGroups(project), project);
+  }
+
+  /** One read of the group list (removed groups included), validated. */
+  private async readGroups(project: string): Promise<ProjectBudgetGroup[]> {
+    const list = ProjectBudgetGroupListSchema.parse(
+      await this.api.get<unknown>(GROUPS_PATH, { project_name: project }),
+    );
+    return list.items;
   }
 }

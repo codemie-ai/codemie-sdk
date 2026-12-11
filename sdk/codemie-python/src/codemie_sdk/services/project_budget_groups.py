@@ -3,6 +3,7 @@
 from urllib.parse import quote
 
 import requests
+from pydantic import ValidationError
 
 from ..models.project_budget import (
     ProjectBudgetActionResult,
@@ -37,13 +38,22 @@ def _already_has_budget(
     )
 
 
+def _status_of(error: BaseException) -> int | None:
+    """Response status of an ``HTTPError``; ``None`` when no response arrived."""
+    if isinstance(error, requests.exceptions.HTTPError) and error.response is not None:
+        return error.response.status_code
+    return None
+
+
 def _is_conflict(error: BaseException) -> bool:
     """True for an ``HTTPError`` whose response status is 409."""
-    return (
-        isinstance(error, requests.exceptions.HTTPError)
-        and error.response is not None
-        and error.response.status_code == 409
-    )
+    return _status_of(error) == 409
+
+
+def _is_definite_refusal(error: BaseException) -> bool:
+    """True for a 4xx answer other than 409: the platform refused the create."""
+    status = _status_of(error)
+    return status is not None and 400 <= status < 500 and status != 409
 
 
 class ProjectBudgetGroupsService:
@@ -99,6 +109,8 @@ class ProjectBudgetGroupsService:
         Order: project existence check, active group check (no budget means no POST), ONE POST
         to ``/{group_id}/reset`` with no body, then the members of every category budget of the
         group the platform answers with. The POST is never retried and its errors propagate.
+        An answer that cannot be read is ``ProjectBudgetError`` ``outcome_unknown`` (the action may
+        be applied; ``cause`` holds the validation error).
 
         Returns:
             ``ProjectBudgetActionResult``. Members with ``sync_status`` ``FAILED`` are listed in
@@ -128,7 +140,17 @@ class ProjectBudgetGroupsService:
             dict,
             wrap_response=False,
         )
-        answered = ProjectBudgetGroup.model_validate(response)
+        try:
+            answered = ProjectBudgetGroup.model_validate(response)
+        except ValidationError as error:
+            # The POST succeeded, so the action may be applied: report it, never retry.
+            raise ProjectBudgetError(
+                "outcome_unknown",
+                f"{action} was sent but the response could not be read, "
+                f"it may have been applied: {project_name}",
+                project=project_name,
+                cause=error,
+            ) from error
         try:
             members = self._read_members(answered)
         except Exception as error:  # noqa: BLE001 - the action is applied; report the read apart
@@ -185,13 +207,15 @@ class ProjectBudgetGroupsService:
         Percentages only, no amounts. An unnamed remainder goes to ``platform``; no split means
         100% ``platform``. Order: local validation (zero HTTP calls on failure), project
         existence check, active group check (an existing group is refused), then ONE create POST.
-        The POST is never retried. When it fails for any reason other than 409, the groups are
-        read once to tell what happened (see the ``outcome`` of the result, or the error kind).
+        The POST is never retried. A 409 is ``already_has_budget`` and any other 4xx answer (400,
+        403, 422, feature off) propagates unchanged. When no response arrived or the platform
+        answered 5xx, the groups are read once to tell what happened (see the ``outcome`` of the
+        result, or the error kind).
 
         Args:
             project_name: The project to give a budget.
             total_amount: Total budget, positive and finite.
-            budget_duration: Period matching ``^\\d+[smhd]$``, for example ``"30d"``.
+            budget_duration: Period matching ``^[1-9]\\d*[smhd]$``, for example ``"30d"``.
             categories: Optional ``{category: percentage}``.
             name: Group name; defaults to the project name.
             description: Optional description; left out of the request unless given.
@@ -207,8 +231,8 @@ class ProjectBudgetGroupsService:
                 ``multiple_active_groups``, ``not_found_at_read_time`` (failed create, nothing
                 there, may still land) or ``outcome_unknown`` (failed create and failed read;
                 ``causes`` holds both). A failed create is ``cause``.
-            requests.exceptions.HTTPError: Failures before the create (403, feature off, ...),
-                unchanged.
+            requests.exceptions.HTTPError: Failures before the create, and a create refused with
+                4xx other than 409 (403, 400, 422, feature off, ...), unchanged.
         """
         validate_assign(total_amount, budget_duration)
         split = resolve_split(categories)
@@ -234,9 +258,12 @@ class ProjectBudgetGroupsService:
             return ProjectBudgetAssignResult(
                 group=ProjectBudgetGroup.model_validate(created), outcome="created"
             )
-        except Exception as create_error:  # noqa: BLE001 - every failure takes the read path
+        except Exception as create_error:  # noqa: BLE001 - unanswered failures take the read path
             if _is_conflict(create_error):
                 raise _already_has_budget(project_name, create_error) from create_error
+            if _is_definite_refusal(create_error):
+                # 400, 403, 422 ...: the platform answered and refused, nothing was created.
+                raise
             return self._settle_failed_create(
                 project_name,
                 create_error,

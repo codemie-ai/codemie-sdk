@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
+from pydantic import ValidationError
 
 from codemie_sdk.models.project_budget import (
     ProjectBudgetActionResult,
@@ -578,7 +579,6 @@ def _lost(service, after=None, read_error=None, create_error=None):
         requests.exceptions.Timeout("timed out"),
         requests.exceptions.ConnectionError("reset"),
         requests.exceptions.HTTPError("502", response=_response(502)),
-        requests.exceptions.HTTPError("403", response=_response(403)),
     ],
 )
 def test_lost_response_with_a_matching_active_group_is_created_response_lost(
@@ -699,14 +699,74 @@ def test_unparseable_201_body_takes_the_lost_response_path(service):
     assert post.call_count == 1
 
 
-def test_create_error_is_not_wrapped_when_the_outcome_is_an_error(service):
+def test_create_error_is_kept_as_the_cause_when_the_outcome_is_an_error(service):
     create_error = requests.exceptions.HTTPError(
-        "403 Forbidden", response=_response(403)
+        "502 Bad Gateway", response=_response(502)
     )
     error, _ = _lost(service, after=[], create_error=create_error)
 
     assert error.cause is create_error
-    assert error.cause.response.status_code == 403
+    assert error.cause.response.status_code == 502
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_a_create_refused_with_4xx_propagates_the_platform_error_with_no_read(
+    service, status
+):
+    api = AssignApi(after=[_created_group()])
+    refusal = requests.exceptions.HTTPError(str(status), response=_response(status))
+    error, post = _assign(service, api, refusal, "p", **_ASSIGN)
+
+    assert error is refusal
+    assert error.response.status_code == status
+    assert post.call_count == 1
+    assert len(api.group_calls()) == 1  # only the pre-create read, none after it
+
+
+def test_a_create_refused_by_the_http_layer_surfaces_the_http_error(service):
+    api = AssignApi(after=[_created_group()])
+    error, post = _assign(service, api, _response(403), "p", **_ASSIGN)
+
+    assert isinstance(error, requests.exceptions.HTTPError)
+    assert error.response.status_code == 403
+    assert post.call_count == 1
+    assert len(api.group_calls()) == 1
+
+
+def test_assign_remove_assign_again_then_get_budget_returns_the_new_group(service):
+    api = Api(groups=[])
+    first = _created_group(group_id="g-1")
+    second = _created_group(group_id="g-2")
+    queue = [first, second]
+
+    def post(url, **kwargs):
+        group = queue.pop(0)
+        api.groups = [*api.groups, group]
+        return _response(201, group)
+
+    def delete(url, **kwargs):
+        # the platform keeps the removed group in the list, with deleted_at set
+        api.groups = [{**g, "deleted_at": "2026-02-01T00:00:00"} for g in api.groups]
+        return _response(204)
+
+    with (
+        _patched(api),
+        patch("codemie_sdk.utils.http.requests.post", side_effect=post),
+        patch("codemie_sdk.utils.http.requests.delete", side_effect=delete),
+    ):
+        assert service.assign("p", **_ASSIGN).group.group_id == "g-1"
+        assert service.get_budget("p").group_id == "g-1"
+        service.remove("p")
+        with pytest.raises(ProjectBudgetError) as no_budget:
+            service.get_budget("p")
+        again = service.assign("p", **_ASSIGN)
+        read = service.get_budget("p")
+
+    assert no_budget.value.kind == "no_budget"
+    assert again.outcome == "created"
+    assert again.group.group_id == "g-2"
+    assert read.group_id == "g-2"  # the removed group is ignored
+    assert len(api.groups) == 2
 
 
 _ACTIONS = ["reset", "rebalance"]
@@ -845,6 +905,24 @@ def test_action_applied_but_member_read_raises_returns_the_group_and_members_err
     assert result.failed_members == []
     assert result.members_error is read_error
     assert post.call_count == 1
+
+
+@pytest.mark.parametrize("action", _ACTIONS)
+@pytest.mark.parametrize("body", [{"unexpected": True}, {}])
+def test_action_unreadable_post_body_is_outcome_unknown_with_the_cause(
+    service, action, body
+):
+    # the POST succeeded, so the action may be applied: no raw ValidationError, no retry
+    api = ActionApi()
+    error, post = _act(service, api, action, _response(200, body))
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "outcome_unknown"
+    assert error.project == "p"
+    assert isinstance(error.cause, ValidationError)
+    assert "may have been applied" in str(error)
+    assert post.call_count == 1
+    assert api.member_urls() == []
 
 
 @pytest.mark.parametrize("action", _ACTIONS)

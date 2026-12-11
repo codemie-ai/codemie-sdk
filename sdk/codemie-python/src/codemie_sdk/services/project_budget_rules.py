@@ -24,8 +24,8 @@ from ..models.project_budget import ProjectBudgetError, ProjectBudgetGroup
 
 CATEGORIES = ("platform", "cli", "premium_models")
 SUM_TOLERANCE = 0.5
-DURATION_PATTERN = re.compile(r"^\d+[smhd]$", re.ASCII)
-_DURATION_SOURCE = r"^\d+[smhd]$"
+DURATION_PATTERN = re.compile(r"^[1-9]\d*[smhd]$", re.ASCII)
+_DURATION_SOURCE = r"^[1-9]\d*[smhd]$"
 
 
 def _invalid(message: str) -> ProjectBudgetError:
@@ -33,11 +33,12 @@ def _invalid(message: str) -> ProjectBudgetError:
 
 
 def _is_finite(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int too large for a float
+        return False
 
 
 def _fmt(value: float) -> str:

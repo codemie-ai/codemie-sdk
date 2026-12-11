@@ -53,8 +53,8 @@ class SpendAnnotations(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    spend_unavailable: bool = False
-    spend_partial: bool = False
+    spend_unavailable: bool | None = False
+    spend_partial: bool | None = False
     spend_missing_amount: float | None = None
 
 

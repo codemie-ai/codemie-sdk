@@ -22,7 +22,10 @@ from codemie_sdk.models.project import (
     ProjectCreateResponse,
     ProjectDetailResponse,
     ProjectListItem,
+    ProjectSpendingDetail,
+    ProjectSpendingSummary,
     ProjectUpdateRequest,
+    SpendingWidgetRow,
 )
 
 
@@ -169,3 +172,22 @@ class TestProjectDetailInstanceId:
             members=[],
         )
         assert detail.project_instance_id is None
+
+
+class TestSpendFlagsNull:
+    @pytest.mark.parametrize(
+        "model",
+        [ProjectSpendingSummary, ProjectSpendingDetail, SpendingWidgetRow],
+    )
+    def test_null_spend_flags_parse_and_read_as_not_set(self, model):
+        payload = {"spend_unavailable": None, "spend_partial": None}
+        if model is SpendingWidgetRow:
+            payload["budget_id"] = "b"
+        row = model.model_validate(payload)
+        assert not row.spend_unavailable
+        assert not row.spend_partial
+
+    def test_absent_spend_flags_stay_false(self):
+        row = ProjectSpendingSummary.model_validate({})
+        assert row.spend_unavailable is False
+        assert row.spend_partial is False

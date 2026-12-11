@@ -66,6 +66,18 @@ def test_shared_split_case(case):
         assert expect["error"] in str(info.value)
 
 
+def test_an_int_too_large_for_a_float_is_invalid_request_not_overflow():
+    huge = 10**400
+    with pytest.raises(ProjectBudgetError) as total:
+        validate_assign(huge, "30d")
+    assert total.value.kind == "invalid_request"
+    assert "must be finite" in str(total.value)
+    with pytest.raises(ProjectBudgetError) as pct:
+        resolve_split({"cli": huge})
+    assert pct.value.kind == "invalid_request"
+    assert "must be finite" in str(pct.value)
+
+
 def _group(group_id, deleted_at=None):
     return {
         "group_id": group_id,
