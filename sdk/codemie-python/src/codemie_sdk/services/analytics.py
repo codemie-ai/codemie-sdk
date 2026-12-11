@@ -29,6 +29,20 @@ from ..models.analytics import (
 from ..utils import ApiRequestHandler, TokenSource
 
 
+# Headers a metric may carry: the ones the backend turns into metric attributes. Any other
+# header, the client's own Authorization above all, stays under the control of the client.
+METRIC_HEADERS = frozenset(
+    {
+        "x-codemie-cli",
+        "x-codemie-client",
+        "x-codemie-chrome-extension",
+        "x-codemie-repository",
+        "x-codemie-branch",
+        "x-codemie-project",
+    }
+)
+
+
 class AnalyticsService:
     """Service for managing CodeMie analytics."""
 
@@ -1195,12 +1209,24 @@ class AnalyticsService:
                 sent, without it the backend prefixes it with ``frontend_``
             attributes: Metric attributes; the backend adds the user from the token
             headers: Extra request headers the backend turns into attributes: ``X-CodeMie-CLI``,
-                ``X-CodeMie-Client``, ``X-CodeMie-Repository``, ``X-CodeMie-Branch``,
-                ``X-CodeMie-Project``
+                ``X-CodeMie-Client``, ``X-CodeMie-Chrome-Extension``, ``X-CodeMie-Repository``,
+                ``X-CodeMie-Branch`` and ``X-CodeMie-Project`` (names match in any case)
 
         Returns:
             MetricResponse saying the metric was accepted
+
+        Raises:
+            ValueError: When ``headers`` holds any other header, so metric metadata cannot
+                replace the client's own credentials
         """
+        rejected = [
+            name for name in headers or {} if name.lower() not in METRIC_HEADERS
+        ]
+        if rejected:
+            raise ValueError(
+                f"Only the telemetry headers {sorted(METRIC_HEADERS)} can be sent with a "
+                f"metric, not {rejected}"
+            )
         return self._api.post(
             "/v1/metrics",
             MetricResponse,

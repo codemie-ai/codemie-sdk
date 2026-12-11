@@ -310,3 +310,30 @@ def test_send_metric_without_attributes_sends_an_empty_object():
         service.send_metric("some_metric")
 
     assert post.call_args.kwargs["json"] == {"name": "some_metric", "attributes": {}}
+
+
+@pytest.mark.parametrize("name", ["Authorization", "authorization", "X-Other", "Host"])
+def test_send_metric_refuses_headers_that_are_not_telemetry(name):
+    service = AnalyticsService(_API, "token")
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        with pytest.raises(ValueError, match="telemetry headers"):
+            service.send_metric(
+                "some_metric", headers={"X-CodeMie-Client": "x", name: "Bearer other"}
+            )
+
+    post.assert_not_called()
+
+
+def test_send_metric_keeps_the_client_credentials_and_matches_names_in_any_case():
+    service = AnalyticsService(_API, "token")
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _ok_response({"success": True, "message": "ok"})
+        service.send_metric(
+            "some_metric",
+            headers={"x-codemie-client": "codemie-claude", "X-CODEMIE-PROJECT": "p"},
+        )
+
+    headers = post.call_args.kwargs["headers"]
+    assert headers["Authorization"] == "Bearer token"
+    assert headers["x-codemie-client"] == "codemie-claude"
+    assert headers["X-CODEMIE-PROJECT"] == "p"
