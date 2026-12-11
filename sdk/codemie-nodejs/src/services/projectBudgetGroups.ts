@@ -43,6 +43,18 @@ export interface ProjectBudgetAssignResult {
   outcome: ProjectBudgetAssignOutcome;
 }
 
+/**
+ * Result of `reset` and `rebalance`. The action was applied whenever a result is returned.
+ * `members_error` is set when reading the members failed afterwards ("action applied, members
+ * unread"); the members are then empty. `failed_members` are the rows with `sync_status` FAILED.
+ */
+export interface ProjectBudgetActionResult {
+  group: ProjectBudgetGroup;
+  members: ProjectBudgetMember[];
+  failed_members: ProjectBudgetMember[];
+  members_error?: unknown;
+}
+
 const alreadyHasBudget = (project: string, cause?: unknown): ProjectBudgetError =>
   new ProjectBudgetError(
     "already_has_budget",
@@ -76,21 +88,65 @@ export class ProjectBudgetGroupService {
    * allocated_max_budget, sync_status and budget_id; `FAILED` sync rows are included.
    */
   async getMembers(project: string): Promise<ProjectBudgetMember[]> {
-    const group = await this.resolve(project);
-    const rows: ProjectBudgetMember[] = [];
-    for (const category of group.categories) {
-      const response = await this.api.get<ProjectBudgetMembersResponse>(
-        `${BUDGETS_PATH}/${enc(category.budget_id)}/members`,
-      );
-      rows.push(...(response.data ?? []));
-    }
-    return rows;
+    return this.readMembers(await this.resolve(project));
   }
 
   /** DELETE /v1/admin/project-budget-groups/{group_id} on the active group (soft delete). */
   async remove(project: string): Promise<void> {
     const group = await this.resolve(project);
     await this.api.delete<unknown>(`${GROUPS_PATH}/${enc(group.group_id)}`);
+  }
+
+  /**
+   * POST /v1/admin/project-budget-groups/{group_id}/reset on the active group (no body), then
+   * read the members of every category budget. See `ProjectBudgetActionResult` for how a failed
+   * member read is reported.
+   */
+  async reset(project: string): Promise<ProjectBudgetActionResult> {
+    return this.act(project, "reset");
+  }
+
+  /** POST .../{group_id}/rebalance on the active group (no body), then read members, as `reset`. */
+  async rebalance(project: string): Promise<ProjectBudgetActionResult> {
+    return this.act(project, "rebalance");
+  }
+
+  /**
+   * Resolve (no_budget: no POST), POST the action once, then read members of the categories the
+   * action answered with, one budget at a time. A POST error propagates unchanged. Once the POST
+   * has succeeded the action is applied: a member read that fails is NOT a failed action, so the
+   * read error is returned as `members_error` (members and failed_members empty; rows read before
+   * the failure are discarded) and the group is still returned.
+   */
+  private async act(
+    project: string,
+    action: "reset" | "rebalance",
+  ): Promise<ProjectBudgetActionResult> {
+    const active = await this.resolve(project);
+    const group = await this.api.post<ProjectBudgetGroup>(
+      `${GROUPS_PATH}/${enc(active.group_id)}/${action}`,
+    );
+    try {
+      const members = await this.readMembers(group);
+      return {
+        group,
+        members,
+        failed_members: members.filter((m) => m.sync_status === "FAILED"),
+      };
+    } catch (membersError) {
+      return { group, members: [], failed_members: [], members_error: membersError };
+    }
+  }
+
+  private async readMembers(group: ProjectBudgetGroup): Promise<ProjectBudgetMember[]> {
+    const rows: ProjectBudgetMember[] = [];
+    for (const category of group.categories ?? []) {
+      const response = await this.api.get<ProjectBudgetMembersResponse>(
+        `${BUDGETS_PATH}/${enc(category.budget_id)}/members`,
+      );
+      rows.push(...(response.data ?? []));
+    }
+    return rows;
   }
 
   /**

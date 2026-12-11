@@ -527,6 +527,149 @@ describe("ProjectBudgetGroupService", () => {
     });
   });
 
+  describe.each(["reset", "rebalance"] as const)("%s", (action) => {
+    const answered = group("live", {
+      categories: [category("live-b1", "platform"), category("live-b2", "cli")],
+    });
+    const failedRow = { ...member("u2", "live-b2"), sync_status: "FAILED" };
+    const membersUrl = (id: string) => `/v1/admin/project-budgets/${id}/members`;
+
+    /** Detail and list answer; members answered per budget id (value or Error). */
+    const routeAll = (
+      items: unknown[],
+      members: Record<string, { data: unknown[] } | Error> = {},
+    ) => {
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+        if (url === GROUPS) return { items, total: items.length };
+        const hit = Object.entries(members).find(([id]) => url === membersUrl(id));
+        if (!hit) throw new Error(`unexpected GET ${url}`);
+        if (hit[1] instanceof Error) throw hit[1];
+        return hit[1];
+      });
+    };
+    const memberCalls = () => callsTo("/v1/admin/project-budgets/").map((c: unknown[]) => c[0]);
+
+    it("posts to the encoded active group id without a body and returns group and members", async () => {
+      api.post.mockResolvedValue(answered);
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+        if (url === GROUPS)
+          return { items: [group("old", { deleted_at: "x" }), group("a/b?c#d")], total: 2 };
+        if (url === membersUrl("live-b1")) return { data: [member("u1", "live-b1")] };
+        if (url === membersUrl("live-b2")) return { data: [member("u3", "live-b2")] };
+        throw new Error(`unexpected GET ${url}`);
+      });
+
+      const result = await service[action]("p");
+
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(api.post.mock.calls[0]).toEqual([`${GROUPS}/a%2Fb%3Fc%23d/${action}`]);
+      expect(result).toEqual({
+        group: answered,
+        members: [member("u1", "live-b1"), member("u3", "live-b2")],
+        failed_members: [],
+      });
+      expect("members_error" in result).toBe(false);
+      expect(memberCalls()).toEqual([membersUrl("live-b1"), membersUrl("live-b2")]);
+    });
+
+    it("lists FAILED members in failed_members without throwing", async () => {
+      routeAll([group("live")], {
+        "live-b1": { data: [member("u1", "live-b1")] },
+        "live-b2": { data: [failedRow] },
+      });
+      api.post.mockResolvedValue(answered);
+
+      const result = await service[action]("p");
+
+      expect(result.members).toEqual([member("u1", "live-b1"), failedRow]);
+      expect(result.failed_members).toEqual([failedRow]);
+      expect(result.members_error).toBeUndefined();
+    });
+
+    it("reads members of the categories the action answered with, not of the earlier list", async () => {
+      routeAll([group("live")], { "new-b9": { data: [member("u9", "new-b9")] } });
+      const other = group("live", { categories: [category("new-b9", "platform")] });
+      api.post.mockResolvedValue(other);
+
+      const result = await service[action]("p");
+
+      expect(memberCalls()).toEqual([membersUrl("new-b9")]);
+      expect(result.members).toEqual([member("u9", "new-b9")]);
+    });
+
+    it(`${action} applied but member read rejects: resolves with the group and members_error`, async () => {
+      const readError = new ApiError("Access denied", 403, {
+        error: { message: "Access denied", details: "d", help: "h" },
+      });
+      routeAll([group("live")], {
+        "live-b1": { data: [member("u1", "live-b1")] },
+        "live-b2": readError,
+      });
+      api.post.mockResolvedValue(answered);
+
+      const result = await service[action]("p");
+
+      expect(result.group).toBe(answered);
+      expect(result.members_error).toBe(readError);
+      expect(result.members).toEqual([]);
+      expect(result.failed_members).toEqual([]);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops reading members at the first failing read", async () => {
+      routeAll([group("live")], { "live-b1": new ApiError("boom", 500) });
+      api.post.mockResolvedValue(answered);
+
+      const result = await service[action]("p");
+
+      expect(result.members_error).toBeInstanceOf(ApiError);
+      expect(memberCalls()).toEqual([membersUrl("live-b1")]);
+    });
+
+    it("returns empty members for an answered group without categories", async () => {
+      routeAll([group("live")]);
+      api.post.mockResolvedValue(group("live", { categories: [] }));
+
+      const result = await service[action]("p");
+
+      expect(result.members).toEqual([]);
+      expect(result.failed_members).toEqual([]);
+      expect(result.members_error).toBeUndefined();
+    });
+
+    it("reports no_budget and makes no POST when the project has no active group", async () => {
+      routeAll([group("old", { deleted_at: "x" })]);
+
+      const err = await caught(service[action]("p"));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("no_budget");
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it("makes no group call and no POST for an unknown project", async () => {
+      routeGets([], new NotFoundError("Resource", "/v1/projects/ghost"));
+
+      await expect(service[action]("ghost")).rejects.toBeInstanceOf(NotFoundError);
+      expect(api.post).not.toHaveBeenCalled();
+      expect(callsTo(GROUPS)).toHaveLength(0);
+    });
+
+    it("propagates a POST error unchanged, with no retry and no member read", async () => {
+      const denied = new ApiError("Access denied", 403, { error: { message: "Access denied" } });
+      routeAll([group("live")]);
+      api.post.mockRejectedValue(denied);
+
+      const err = await caught(service[action]("p"));
+
+      expect(err).toBe(denied);
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(memberCalls()).toEqual([]);
+    });
+  });
+
   describe("encoding", () => {
     it.each(["a/b", "a?b", "a#b", "a b", "a/b?c#d e"])(
       "encodes the project name %p in the detail path and the query value",
