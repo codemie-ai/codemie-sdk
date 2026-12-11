@@ -325,3 +325,384 @@ def test_raw_methods_are_untouched(service):
     assert raw["total"] == 1
     assert raw["items"][0]["group_id"] == "g-1"
     assert api.gets == [(_GROUPS, {"project_name": "p"})]
+
+
+class AssignApi(Api):
+    """Api whose group list is empty until the first POST, then answers ``after``."""
+
+    def __init__(self, before=None, after=None, read_error=None, **kwargs):
+        super().__init__(groups=before if before is not None else [], **kwargs)
+        self.after = after if after is not None else []
+        self.read_error = read_error
+        self.posts: list[dict] = []
+
+    def get(self, url, **kwargs):
+        if url == _GROUPS and self.posts:
+            self.gets.append((url, kwargs.get("params")))
+            if self.read_error is not None:
+                raise self.read_error
+            return _response(200, {"items": self.after, "total": len(self.after)})
+        return super().get(url, **kwargs)
+
+    def post_with(self, outcome):
+        def post(url, **kwargs):
+            self.posts.append(kwargs.get("json"))
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        return post
+
+
+def _created_group(**overrides) -> dict:
+    group = _group(
+        "new",
+        categories=[_category("n-platform", "platform"), _category("n-cli", "cli")],
+    )
+    group["total_amount"] = 100.0
+    group.update(overrides)
+    return group
+
+
+_ASSIGN = dict(total_amount=100, budget_duration="30d")
+
+
+def _assign(service, api, outcome, *args, **kwargs):
+    """Run assign with HTTP patched; returns (result_or_error, post_mock)."""
+    with (
+        _patched(api),
+        patch(
+            "codemie_sdk.utils.http.requests.post", side_effect=api.post_with(outcome)
+        ) as post,
+    ):
+        try:
+            return service.assign(*args, **kwargs), post
+        except Exception as error:  # noqa: BLE001 - the tests inspect the error
+            return error, post
+
+
+def test_assign_signature_keeps_the_planned_positional_order(service):
+    api = AssignApi()
+    result, post = _assign(
+        service,
+        api,
+        _response(201, _created_group()),
+        "p",
+        100,
+        "30d",
+        {"cli": 30},
+        "p",
+    )
+    assert result.outcome == "created"
+    assert post.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "fragment"),
+    [
+        (dict(total_amount=0, budget_duration="30d"), "total must be positive"),
+        (dict(total_amount=float("nan"), budget_duration="30d"), "must be finite"),
+        (dict(total_amount=100, budget_duration="30w"), "duration must match"),
+        (dict(_ASSIGN, categories={"gpu": 10}), "unknown category"),
+        (dict(_ASSIGN, categories={"cli": 100}), "nothing left for platform"),
+        (dict(_ASSIGN, categories={"platform": 50, "cli": 30}), "must sum to 100"),
+    ],
+)
+def test_assign_invalid_input_makes_zero_calls(service, kwargs, fragment):
+    api = AssignApi()
+    error, post = _assign(service, api, _response(201, _created_group()), "p", **kwargs)
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "invalid_request"
+    assert fragment in str(error)
+    assert api.gets == []
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_assign_blank_project_is_invalid_request_with_zero_calls(service, name):
+    api = AssignApi()
+    error, post = _assign(
+        service, api, _response(201, _created_group()), name, **_ASSIGN
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "invalid_request"
+    assert api.gets == []
+    post.assert_not_called()
+
+
+def test_assign_unknown_project_is_project_not_found_without_group_call_or_post(
+    service,
+):
+    api = AssignApi(detail=404)
+    error, post = _assign(
+        service, api, _response(201, _created_group()), "ghost", **_ASSIGN
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "project_not_found"
+    assert api.group_calls() == []
+    post.assert_not_called()
+
+
+def test_assign_refuses_an_active_group_and_makes_no_post(service):
+    api = AssignApi(
+        before=[_group("old", deleted_at="2026-01-02T00:00:00"), _group("live")]
+    )
+    error, post = _assign(
+        service, api, _response(201, _created_group()), "p", **_ASSIGN
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "already_has_budget"
+    assert "p" in str(error)
+    assert "decrease" in str(error).lower() and "set total" in str(error).lower()
+    post.assert_not_called()
+
+
+def test_assign_with_two_active_groups_is_multiple_active_groups_and_no_post(service):
+    api = AssignApi(before=[_group("g-1"), _group("g-2")])
+    error, post = _assign(
+        service, api, _response(201, _created_group()), "p", **_ASSIGN
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "multiple_active_groups"
+    post.assert_not_called()
+
+
+def test_assign_ignores_removed_groups_and_creates(service):
+    api = AssignApi(before=[_group("old", deleted_at="2026-01-02T00:00:00")])
+    result, post = _assign(
+        service, api, _response(201, _created_group()), "p", **_ASSIGN
+    )
+
+    assert result.outcome == "created"
+    assert isinstance(result.group, ProjectBudgetGroup)
+    assert result.group.group_id == "new"
+    assert post.call_count == 1
+    # existence check and one list read before the POST, nothing after it
+    assert len(api.group_calls()) == 1
+
+
+def test_assign_409_is_already_has_budget_with_no_read_after_it(service):
+    api = AssignApi()
+    response = _response(409)
+    error, post = _assign(
+        service,
+        api,
+        requests.exceptions.HTTPError("409", response=response),
+        "p",
+        **_ASSIGN,
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "already_has_budget"
+    assert isinstance(error.cause, requests.exceptions.HTTPError)
+    assert post.call_count == 1
+    assert len(api.group_calls()) == 1  # only the pre-create read
+
+
+def test_assign_409_raised_by_the_http_layer_is_detected_from_the_response(service):
+    api = AssignApi()
+    error, post = _assign(service, api, _response(409), "p", **_ASSIGN)
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "already_has_budget"
+    assert post.call_count == 1
+
+
+def test_assign_body_carries_pct_per_category_with_remainder_on_platform(service):
+    api = AssignApi()
+    result, post = _assign(
+        service, api, _response(201, _created_group()), "p", 100, "30d", {"cli": 30}
+    )
+
+    assert result.outcome == "created"
+    body = post.call_args.kwargs["json"]
+    assert body == {
+        "project_name": "p",
+        "name": "p",
+        "total_amount": 100,
+        "budget_duration": "30d",
+        "categories": {"platform": {"pct": 70}, "cli": {"pct": 30}},
+    }
+    assert post.call_args.kwargs["url"] == _GROUPS
+    flat = repr(body)
+    assert "max_budget" not in flat and "soft_budget" not in flat
+
+
+def test_assign_without_a_split_is_all_platform(service):
+    api = AssignApi()
+    _, post = _assign(service, api, _response(201, _created_group()), "p", **_ASSIGN)
+
+    assert post.call_args.kwargs["json"]["categories"] == {"platform": {"pct": 100}}
+
+
+def test_assign_name_defaults_to_project_and_description_only_when_given(service):
+    api = AssignApi()
+    _, post = _assign(service, api, _response(201, _created_group()), "p", **_ASSIGN)
+    assert post.call_args.kwargs["json"]["name"] == "p"
+    assert "description" not in post.call_args.kwargs["json"]
+
+    api = AssignApi()
+    _, post = _assign(
+        service,
+        api,
+        _response(201, _created_group()),
+        "p",
+        **_ASSIGN,
+        name="Q1",
+        description="why",
+    )
+    body = post.call_args.kwargs["json"]
+    assert body["name"] == "Q1"
+    assert body["description"] == "why"
+
+
+def _lost(service, after=None, read_error=None, create_error=None):
+    api = AssignApi(after=after, read_error=read_error)
+    create_error = create_error or requests.exceptions.Timeout("timed out")
+    error, post = _assign(service, api, create_error, "p", 100, "30d", {"cli": 30})
+    # never retried: exactly one POST, and one list read after it
+    assert post.call_count == 1
+    assert len(api.group_calls()) == 2
+    return error, create_error
+
+
+@pytest.mark.parametrize(
+    "create_error",
+    [
+        requests.exceptions.Timeout("timed out"),
+        requests.exceptions.ConnectionError("reset"),
+        requests.exceptions.HTTPError("502", response=_response(502)),
+        requests.exceptions.HTTPError("403", response=_response(403)),
+    ],
+)
+def test_lost_response_with_a_matching_active_group_is_created_response_lost(
+    service, create_error
+):
+    result, _ = _lost(service, after=[_created_group()], create_error=create_error)
+
+    assert result.outcome == "created_response_lost"
+    assert result.group.group_id == "new"
+
+
+def test_a_timed_out_post_gives_one_post_and_one_read(service):
+    api = AssignApi(after=[_created_group()])
+    result, post = _assign(
+        service,
+        api,
+        requests.exceptions.Timeout("timed out"),
+        "p",
+        100,
+        "30d",
+        {"cli": 30},
+    )
+
+    assert result.outcome == "created_response_lost"
+    assert post.call_count == 1
+    assert len(api.group_calls()) == 2
+
+
+def test_lost_response_with_no_active_group_is_not_found_at_read_time(service):
+    error, create_error = _lost(
+        service, after=[_group("old", deleted_at="2026-01-02T00:00:00")]
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "not_found_at_read_time"
+    assert "may still land" in str(error)
+    assert "p" in str(error)
+    assert error.cause is create_error
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        dict(name="other"),
+        dict(total_amount=250.0),
+        dict(budget_duration="7d"),
+        dict(
+            categories=[
+                _category("n-platform", "platform"),
+                _category("n-cli", "cli"),
+                _category("n-premium", "premium_models"),
+            ]
+        ),
+    ],
+)
+def test_lost_response_with_a_different_active_group_is_different_budget_exists(
+    service, override
+):
+    result, _ = _lost(service, after=[_created_group(**override)])
+
+    assert result.outcome == "different_budget_exists"
+    assert result.group.group_id == "new"
+
+
+def test_lost_response_and_failing_read_is_outcome_unknown_with_both_errors(service):
+    read_error = requests.exceptions.ConnectionError("down")
+    error, create_error = _lost(service, read_error=read_error)
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "outcome_unknown"
+    assert "outcome unknown" in str(error)
+    assert error.cause is create_error
+    assert error.causes == [create_error, read_error]
+
+
+def test_lost_response_and_http_error_on_read_is_outcome_unknown(service):
+    api = AssignApi()
+
+    def get(url, **kwargs):
+        if url == _GROUPS and api.posts:
+            api.gets.append((url, kwargs.get("params")))
+            return _response(500)
+        return Api.get(api, url, **kwargs)
+
+    create_error = requests.exceptions.Timeout("timed out")
+    with (
+        patch("codemie_sdk.utils.http.requests.get", side_effect=get),
+        patch(
+            "codemie_sdk.utils.http.requests.post",
+            side_effect=api.post_with(create_error),
+        ) as post,
+        pytest.raises(ProjectBudgetError) as caught,
+    ):
+        service.assign("p", 100, "30d")
+
+    assert caught.value.kind == "outcome_unknown"
+    assert isinstance(caught.value.causes[1], requests.exceptions.HTTPError)
+    assert post.call_count == 1
+
+
+def test_multiple_active_groups_after_a_failed_create_is_not_outcome_unknown(service):
+    error, create_error = _lost(
+        service, after=[_created_group(), _created_group(group_id="other")]
+    )
+
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "multiple_active_groups"
+    assert error.cause is create_error
+
+
+def test_unparseable_201_body_takes_the_lost_response_path(service):
+    api = AssignApi(after=[_created_group()])
+    result, post = _assign(
+        service, api, _response(201, {"unexpected": True}), "p", 100, "30d", {"cli": 30}
+    )
+
+    assert result.outcome == "created_response_lost"
+    assert post.call_count == 1
+
+
+def test_create_error_is_not_wrapped_when_the_outcome_is_an_error(service):
+    create_error = requests.exceptions.HTTPError(
+        "403 Forbidden", response=_response(403)
+    )
+    error, _ = _lost(service, after=[], create_error=create_error)
+
+    assert error.cause is create_error
+    assert error.cause.response.status_code == 403

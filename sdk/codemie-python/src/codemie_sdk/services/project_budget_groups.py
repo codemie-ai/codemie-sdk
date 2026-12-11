@@ -5,6 +5,7 @@ from urllib.parse import quote
 import requests
 
 from ..models.project_budget import (
+    ProjectBudgetAssignResult,
     ProjectBudgetError,
     ProjectBudgetGroup,
     ProjectBudgetGroupList,
@@ -13,10 +14,35 @@ from ..models.project_budget import (
 )
 from ..utils import ApiRequestHandler, TokenSource
 from .project import ProjectService
-from .project_budget_rules import active_group
+from .project_budget_rules import (
+    active_group,
+    resolve_split,
+    validate_assign,
+)
 
 _GROUPS_PATH = "/v1/admin/project-budget-groups"
 _BUDGETS_PATH = "/v1/admin/project-budgets"
+
+
+def _already_has_budget(
+    project_name: str, cause: BaseException | None = None
+) -> ProjectBudgetError:
+    return ProjectBudgetError(
+        "already_has_budget",
+        f"project already has a budget: {project_name}. Increase, decrease and set total are "
+        "not yet available in this SDK, and phase-1 assign refuses an existing group",
+        project=project_name,
+        cause=cause,
+    )
+
+
+def _is_conflict(error: BaseException) -> bool:
+    """True for an ``HTTPError`` whose response status is 409."""
+    return (
+        isinstance(error, requests.exceptions.HTTPError)
+        and error.response is not None
+        and error.response.status_code == 409
+    )
 
 
 class ProjectBudgetGroupsService:
@@ -92,8 +118,130 @@ class ProjectBudgetGroupsService:
             wrap_response=False,
         )
 
-    def _resolve(self, project_name: str) -> ProjectBudgetGroup:
-        """Check the project exists, then pick its single active group.
+    def assign(
+        self,
+        project_name: str,
+        total_amount: float,
+        budget_duration: str,
+        categories: dict[str, float] | None = None,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> ProjectBudgetAssignResult:
+        """Create the budget group of a project from a total, a duration and percentages.
+
+        Percentages only, no amounts. An unnamed remainder goes to ``platform``; no split means
+        100% ``platform``. Order: local validation (zero HTTP calls on failure), project
+        existence check, active group check (an existing group is refused), then ONE create POST.
+        The POST is never retried. When it fails for any reason other than 409, the groups are
+        read once to tell what happened (see the ``outcome`` of the result, or the error kind).
+
+        Args:
+            project_name: The project to give a budget.
+            total_amount: Total budget, positive and finite.
+            budget_duration: Period matching ``^\\d+[smhd]$``, for example ``"30d"``.
+            categories: Optional ``{category: percentage}``.
+            name: Group name; defaults to the project name.
+            description: Optional description; left out of the request unless given.
+
+        Returns:
+            ``ProjectBudgetAssignResult`` with ``outcome`` ``created``, ``created_response_lost``
+            (the create failed but the group is there) or ``different_budget_exists`` (the create
+            failed and another active group is there).
+
+        Raises:
+            ProjectBudgetError: ``invalid_request``, ``project_not_found``,
+                ``already_has_budget`` (an active group, or 409 on create),
+                ``multiple_active_groups``, ``not_found_at_read_time`` (failed create, nothing
+                there, may still land) or ``outcome_unknown`` (failed create and failed read;
+                ``causes`` holds both). A failed create is ``cause``.
+            requests.exceptions.HTTPError: Failures before the create (403, feature off, ...),
+                unchanged.
+        """
+        validate_assign(total_amount, budget_duration)
+        split = resolve_split(categories)
+        self._ensure_project(project_name)
+        if self._find_active(self._read_groups(project_name), project_name) is not None:
+            raise _already_has_budget(project_name)
+
+        group_name = name if name is not None else project_name
+        body: dict = {
+            "project_name": project_name,
+            "name": group_name,
+            "total_amount": total_amount,
+            "budget_duration": budget_duration,
+            "categories": {category: {"pct": pct} for category, pct in split.items()},
+        }
+        if description is not None:
+            body["description"] = description
+
+        try:
+            created = self._api.post(
+                _GROUPS_PATH, dict, json_data=body, wrap_response=False
+            )
+            return ProjectBudgetAssignResult(
+                group=ProjectBudgetGroup.model_validate(created), outcome="created"
+            )
+        except Exception as create_error:  # noqa: BLE001 - every failure takes the read path
+            if _is_conflict(create_error):
+                raise _already_has_budget(project_name, create_error) from create_error
+            return self._settle_failed_create(
+                project_name,
+                create_error,
+                name=group_name,
+                total_amount=total_amount,
+                budget_duration=budget_duration,
+                categories=set(split),
+            )
+
+    def _settle_failed_create(
+        self,
+        project_name: str,
+        create_error: Exception,
+        *,
+        name: str,
+        total_amount: float,
+        budget_duration: str,
+        categories: set[str],
+    ) -> ProjectBudgetAssignResult:
+        """One read of the groups after a failed create; never posts again."""
+        try:
+            groups = self._read_groups(project_name)
+        except Exception as read_error:  # noqa: BLE001
+            raise ProjectBudgetError(
+                "outcome_unknown",
+                f"outcome unknown for project {project_name}",
+                project=project_name,
+                cause=create_error,
+                causes=[create_error, read_error],
+            ) from create_error
+
+        try:
+            group = self._find_active(groups, project_name)
+        except ProjectBudgetError as error:
+            raise ProjectBudgetError(
+                error.kind, str(error), project=project_name, cause=create_error
+            ) from create_error
+        if group is None:
+            raise ProjectBudgetError(
+                "not_found_at_read_time",
+                f"not found at read time, may still land: {project_name}",
+                project=project_name,
+                cause=create_error,
+            ) from create_error
+
+        matches = (
+            group.name == name
+            and group.total_amount == total_amount
+            and group.budget_duration == budget_duration
+            and {c.category for c in group.categories} == categories
+        )
+        return ProjectBudgetAssignResult(
+            group=group,
+            outcome="created_response_lost" if matches else "different_budget_exists",
+        )
+
+    def _ensure_project(self, project_name: str) -> None:
+        """Check the name is not blank, then that the project exists.
 
         A 404 on the project detail read (``HTTPError`` whose ``response.status_code`` is 404)
         becomes ``ProjectBudgetError(kind="project_not_found")`` and no group call is made.
@@ -114,10 +262,30 @@ class ProjectBudgetGroupsService:
                     cause=error,
                 ) from error
             raise
-        groups = ProjectBudgetGroupList.model_validate(
-            self.list_by_project(project_name)
-        )
+
+    def _read_groups(self, project_name: str) -> ProjectBudgetGroupList:
+        """One read of the group list (removed groups included), as models."""
+        return ProjectBudgetGroupList.model_validate(self.list_by_project(project_name))
+
+    @staticmethod
+    def _find_active(
+        groups: ProjectBudgetGroupList, project_name: str
+    ) -> ProjectBudgetGroup | None:
+        """The single active group, or None when there is none (not an error here).
+
+        Two or more active groups raise ``multiple_active_groups`` through ``active_group``.
+        """
+        if not any(group.deleted_at is None for group in groups.items):
+            return None
         return active_group(groups.items, project_name)
+
+    def _resolve(self, project_name: str) -> ProjectBudgetGroup:
+        """Check the project exists, then pick its single active group.
+
+        ``no_budget`` when none; see ``_ensure_project`` for the existence check.
+        """
+        self._ensure_project(project_name)
+        return active_group(self._read_groups(project_name).items, project_name)
 
     def list_by_project(self, project_name: str) -> dict:
         """List project budget groups for a given project.
