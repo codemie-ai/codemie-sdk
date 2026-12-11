@@ -317,6 +317,18 @@ from .models.project import (
     SpendingWidgetData,
     SpendingWidgetRow,
 )
+from .models.project_budget import (
+    ProjectBudgetActionResult,
+    ProjectBudgetAssignResult,
+    ProjectBudgetCategory,
+    ProjectBudgetCategoryName,
+    ProjectBudgetError,
+    ProjectBudgetErrorKind,
+    ProjectBudgetGroup,
+    ProjectBudgetGroupList,
+    ProjectBudgetMember,
+    ProjectBudgetMembersResponse,
+)
 from .services.export import ExportService
 from .models.hosted_application import (
     HostedApplication,
@@ -615,6 +627,16 @@ __all__ = [
     "SpendingWidgetColumn",
     "SpendingWidgetData",
     "SpendingWidgetRow",
+    "ProjectBudgetActionResult",
+    "ProjectBudgetAssignResult",
+    "ProjectBudgetCategory",
+    "ProjectBudgetCategoryName",
+    "ProjectBudgetError",
+    "ProjectBudgetErrorKind",
+    "ProjectBudgetGroup",
+    "ProjectBudgetGroupList",
+    "ProjectBudgetMember",
+    "ProjectBudgetMembersResponse",
     "ExportService",
     "MarketplaceStatusFilter",
     "MarketplaceGateResult",

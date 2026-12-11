@@ -1,0 +1,149 @@
+# Copyright 2026 EPAM Systems, Inc. ("EPAM")
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+
+"""Unit tests for project budget split rules and the active-group pick."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from codemie_sdk.models.project_budget import ProjectBudgetError, ProjectBudgetGroup
+from codemie_sdk.services.project_budget_rules import (
+    active_group,
+    resolve_split,
+    validate_assign,
+)
+
+CASES_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "shared-test-cases"
+    / "project-budget-split.json"
+)
+
+
+def _num(value):
+    """JSON cannot hold NaN: the case table writes it as the string "NaN"."""
+    return float("nan") if value == "NaN" else value
+
+
+CASES = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+
+
+def test_case_table_is_not_empty():
+    assert len(CASES) > 0
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_shared_split_case(case):
+    categories = (
+        {k: _num(v) for k, v in case["categories"].items()}
+        if case["categories"]
+        else None
+    )
+
+    def run():
+        validate_assign(_num(case["total"]), case["duration"])
+        return resolve_split(categories)
+
+    expect = case["expect"]
+    if "split" in expect:
+        assert run() == expect["split"]
+    else:
+        with pytest.raises(ProjectBudgetError) as info:
+            run()
+        assert info.value.kind == "invalid_request"
+        assert expect["error"] in str(info.value)
+
+
+def _group(group_id, deleted_at=None):
+    return {
+        "group_id": group_id,
+        "project_name": "demo",
+        "name": group_id,
+        "budget_duration": "30d",
+        "total_amount": 100,
+        "created_by": "someone",
+        "deleted_at": deleted_at,
+        "categories": [],
+    }
+
+
+def test_active_group_empty_list_reports_no_budget_naming_project():
+    with pytest.raises(ProjectBudgetError) as info:
+        active_group([], "demo")
+    assert info.value.kind == "no_budget"
+    assert info.value.project == "demo"
+    assert "project has no budget" in str(info.value)
+    assert "demo" in str(info.value)
+
+
+def test_active_group_all_removed_reports_no_budget():
+    with pytest.raises(ProjectBudgetError) as info:
+        active_group([_group("a", "2026-01-01T00:00:00Z")], "demo")
+    assert info.value.kind == "no_budget"
+
+
+def test_active_group_returns_the_one_active_item_among_removed():
+    active = _group("b")
+    result = active_group(
+        [
+            _group("a", "2026-01-01T00:00:00Z"),
+            active,
+            _group("c", "2026-02-01T00:00:00Z"),
+        ],
+        "demo",
+    )
+    assert result is active
+
+
+def test_active_group_treats_absent_deleted_at_as_active():
+    active = _group("a")
+    del active["deleted_at"]
+    assert active_group([active], "demo") is active
+
+
+def test_active_group_rejects_two_active_groups():
+    with pytest.raises(ProjectBudgetError) as info:
+        active_group([_group("a"), _group("b")], "demo")
+    assert info.value.kind == "multiple_active_groups"
+    assert info.value.project == "demo"
+    assert "2 active budget groups (expected one)" in str(info.value)
+
+
+def test_active_group_accepts_group_models():
+    removed = ProjectBudgetGroup.model_validate(_group("a", "2026-01-01T00:00:00Z"))
+    active = ProjectBudgetGroup.model_validate(_group("b"))
+    assert active_group([removed, active], "demo") is active
+
+
+def test_project_budget_error_defaults_and_fields():
+    err = ProjectBudgetError(kind="project_not_found", project="demo")
+    assert isinstance(err, Exception)
+    assert err.kind == "project_not_found"
+    assert err.project == "demo"
+    assert err.cause is None
+    assert err.causes == []
+    cause = RuntimeError("boom")
+    err = ProjectBudgetError(
+        kind="outcome_unknown", message="x", cause=cause, causes=[cause]
+    )
+    assert err.cause is cause
+    assert err.causes == [cause]
+    assert "x" in str(err)
+
+
+def test_project_budget_error_is_importable_from_package():
+    import codemie_sdk
+
+    assert codemie_sdk.ProjectBudgetError is ProjectBudgetError
