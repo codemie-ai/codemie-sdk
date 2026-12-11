@@ -12,6 +12,7 @@ import {
   IdempotencyConflictError,
   InvalidRequestError,
   ServiceBusyError,
+  ServiceUnavailableError,
   UnsupportedArtifactError,
   UploadTooLargeError,
   ValidationTimeoutError,
@@ -670,6 +671,15 @@ describe("HostedApplicationService uploads and waits", () => {
       await jest.advanceTimersByTimeAsync(1_000);
       expect(await done).toBe(true);
       expect(api.get).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops at once on a 503 without Retry-After", async () => {
+      api.get.mockRejectedValueOnce(hostedFailure("SOMETHING", 503));
+
+      const err = await service.waitForValidation("app-1", "ver-1", { interval: 5 }).catch((e) => e);
+
+      expect(err).toBeInstanceOf(ServiceUnavailableError);
+      expect(api.get).toHaveBeenCalledTimes(1);
     });
 
     it("repeats a poll that got no answer, a 502 or a 504, then returns", async () => {

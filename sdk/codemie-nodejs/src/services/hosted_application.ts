@@ -7,13 +7,10 @@ import { ApiError } from "../exceptions/exceptions";
 import {
   type AnyHostedError,
   HostedAppError,
-  HostedAppNotFoundError,
   InvalidRequestError,
-  NoLiveVersionError,
   NotManagerError,
   ServiceBusyError,
   UnsupportedArtifactError,
-  VersionNotDownloadableError,
   UploadTooLargeError,
   ValidationTimeoutError,
   toHostedError,
@@ -61,7 +58,6 @@ import {
   IF_MATCH_HEADER,
   RETRYABLE_VALIDATION_CODES,
   UPLOAD_GENERATION_HEADER,
-  canWriteApp,
   hostedPath,
   managesApp,
   parseContentDisposition,
@@ -390,7 +386,7 @@ export class HostedApplicationService {
    * Polling continues while the version is queued or validating, or failed with a retryable code and fewer
    * than 3 retries. The report is read for `awaiting_configuration`, `failed` and `rejected`. Each read waits
    * at most 30 seconds and never past the deadline. Until the deadline, a read that fails in passing is
-   * repeated after `interval`: a busy service (429/503, after `max(interval, retry-after)`), a gateway error
+   * repeated after `interval`: a busy service (429, or 503 with `Retry-After`, after `max(interval, retry-after)`), a gateway error
    * (502/504), or no answer at all (a dropped connection or a timeout). A missing version and every other
    * error propagate. Past the deadline it raises `ValidationTimeoutError`, with the last such failure as its
    * `cause`.
@@ -441,16 +437,18 @@ export class HostedApplicationService {
   /**
    * Stream the original artifact of a version (the live one when `versionId` is omitted).
    *
-   * `connect_timeout` (seconds, default 10) bounds the wait for the response; `idle_timeout` (seconds,
-   * default 60) destroys the stream with an error when no bytes arrive for that long. A refused 404 is
-   * classified with at most two reads, see `classifyDownloadNotFound`.
+   * `connect_timeout` (seconds, default 30) bounds the wait for the response; `idle_timeout` (seconds,
+   * default 60) destroys the stream with an error when no bytes arrive for that long. A refusal is mapped
+   * from the server's code: `NoLiveVersionError` (NO_LIVE_VERSION), `VersionNotDownloadableError`
+   * (VERSION_NOT_DOWNLOADABLE), `OriginalMissingError` (ORIGINAL_MISSING); any other 404 is a plain
+   * `HostedAppNotFoundError`. No extra reads are made.
    */
   async downloadOriginal(
     appId: string,
     versionId?: string,
     options: { connect_timeout?: number; idle_timeout?: number } = {},
   ): Promise<HostedApplicationDownload> {
-    const { connect_timeout = 10, idle_timeout = 60 } = options;
+    const { connect_timeout = 30, idle_timeout = 60 } = options;
     const path =
       versionId === undefined
         ? hostedPath(appId, "original")
@@ -460,11 +458,7 @@ export class HostedApplicationService {
       result = await this.api.getStream(path, { timeout: connect_timeout * 1000 });
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
-      const mapped = toHostedError(err);
-      if (mapped instanceof HostedAppNotFoundError) {
-        throw await this.classifyDownloadNotFound(appId, versionId, mapped, err);
-      }
-      throw mapped;
+      throw toHostedError(err);
     }
     const { headers } = result;
     const length = headers["content-length"];
@@ -474,52 +468,6 @@ export class HostedApplicationService {
       content_type: headers["content-type"] ?? "",
       content_length: length !== undefined && /^\d+$/.test(length.trim()) ? Number(length) : undefined,
     };
-  }
-
-  /**
-   * Name why a download got a 404: no readable application, a caller without the `write` ability, no live
-   * version, or a version that cannot be downloaded. A failed lookup keeps the plain 404.
-   */
-  private async classifyDownloadNotFound(
-    appId: string,
-    versionId: string | undefined,
-    notFound: HostedAppNotFoundError,
-    original: ApiError,
-  ): Promise<HostedAppNotFoundError> {
-    const options = {
-      code: notFound.code,
-      details: notFound.details,
-      statusCode: 404,
-      response: notFound.response,
-      body: notFound.body,
-      request: notFound.request,
-      headers: notFound.headers,
-      retryAfter: notFound.retryAfter,
-      cause: original,
-    };
-    try {
-      const app = await this.getApplication(appId);
-      if (!canWriteApp(app)) {
-        return new NotManagerError("Only a manager of the application can download its original", options);
-      }
-      if (versionId === undefined && app.has_active_version === false) {
-        return new NoLiveVersionError("The application has no live version", options);
-      }
-      const id = versionId ?? app.active_version_id ?? undefined;
-      if (id !== undefined) {
-        const version = await this.getVersion(appId, id);
-        if (
-          ["failed", "canceled", "rejected"].includes(version.validation_state) ||
-          version.security_state === "blocked" ||
-          version.can_download === false
-        ) {
-          return new VersionNotDownloadableError("The version cannot be downloaded", options);
-        }
-      }
-    } catch {
-      // A failed lookup (the app read included) leaves the download's own 404.
-    }
-    return new HostedAppNotFoundError(notFound.message, options);
   }
 
   /** Send the artifact bytes of a started version; the target comes from `startVersion`. */
@@ -837,7 +785,7 @@ function stillValidating(version: HostedApplicationVersion): boolean {
 }
 
 /**
- * True for a read worth repeating while a wait lasts: a busy service (429/503), a gateway error (502/504),
+ * True for a read worth repeating while a wait lasts: a busy service (429, or 503 with `Retry-After`), a gateway error (502/504),
  * or no answer at all. The transport reports a dropped connection or a timeout as 500 without headers, so
  * a real 500 answer is not repeated.
  */

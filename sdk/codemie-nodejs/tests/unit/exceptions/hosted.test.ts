@@ -10,10 +10,12 @@ import {
   InvalidRequestError,
   NoLiveVersionError,
   NotManagerError,
+  OriginalMissingError,
   RequestRejectedError,
   RevisionConflictError,
   RevisionRequiredError,
   ServiceBusyError,
+  ServiceUnavailableError,
   UnsupportedArtifactError,
   UploadTooLargeError,
   ValidationTimeoutError,
@@ -40,6 +42,9 @@ describe("toHostedError", () => {
     ["ACCOUNT_NOT_SUPPORTED", 403, AccountNotSupportedError],
     ["AUTHENTICATION_REQUIRED", 401, AuthenticationRequiredError],
     ["NOT_FOUND", 404, HostedAppNotFoundError],
+    ["NO_LIVE_VERSION", 404, NoLiveVersionError],
+    ["VERSION_NOT_DOWNLOADABLE", 404, VersionNotDownloadableError],
+    ["ORIGINAL_MISSING", 404, OriginalMissingError],
     ["VALIDATION_IMMUTABLE", 409, VersionStateError],
     ["UPLOAD_TOO_LARGE", 413, UploadTooLargeError],
     ["CSRF_REJECTED", 403, RequestRejectedError],
@@ -56,6 +61,7 @@ describe("toHostedError", () => {
     expect(err.code).toBe(code);
     expect(err.message).toBe(`backend says ${code}`);
     expect(err.statusCode).toBe(status);
+    expect(err.name).toBe(cls.name);
   });
 
   it("exposes fields on INVALID_REQUEST", () => {
@@ -69,6 +75,42 @@ describe("toHostedError", () => {
     const err = toHostedError(src);
     expect(err).toBeInstanceOf(ServiceBusyError);
     expect(err.retryAfter).toBe(5);
+  });
+
+  it("maps a 503 with retryAfter to ServiceBusyError", () => {
+    const err = toHostedError(new ApiError("busy", 503, undefined, undefined, undefined, undefined, 5));
+    expect(err).toBeInstanceOf(ServiceBusyError);
+    expect(err.retryAfter).toBe(5);
+  });
+
+  it.each([
+    ["no header", hostedFailure("SOMETHING", 503)],
+    ["a lowercase unparsable header", new ApiError("down", 503, undefined, undefined, undefined, { "retry-after": "soon" }, undefined)],
+    ["a bare 503", new ApiError("down", 503)],
+  ])("maps a 503 with %s to ServiceUnavailableError, not busy", (_name, src) => {
+    const err = toHostedError(src);
+    expect(err).toBeInstanceOf(ServiceUnavailableError);
+    expect(err).not.toBeInstanceOf(ServiceBusyError);
+    expect(err).toBeInstanceOf(HostedAppError);
+    expect(err.name).toBe("ServiceUnavailableError");
+    expect(err.retryAfter).toBeUndefined();
+  });
+
+  it.each(["STORAGE_UNAVAILABLE", "CONTENT_UNAVAILABLE"])(
+    "keeps a coded 503 %s without Retry-After busy",
+    (code) => {
+      expect(toHostedError(hostedFailure(code, 503))).toBeInstanceOf(ServiceBusyError);
+    },
+  );
+
+  it("keeps a 429 without Retry-After busy", () => {
+    expect(toHostedError(new ApiError("busy", 429))).toBeInstanceOf(ServiceBusyError);
+  });
+
+  it("keeps a dropped connection (500 without headers) outside the new class", () => {
+    const err = toHostedError(new ApiError("connect ECONNRESET", 500));
+    expect(err).not.toBeInstanceOf(ServiceUnavailableError);
+    expect(err.constructor).toBe(HostedAppError);
   });
 
   it("keeps per-creator limit codes as a plain HostedAppError", () => {
@@ -98,6 +140,7 @@ describe("toHostedError", () => {
     expect(new NotManagerError("x")).toBeInstanceOf(NotFoundError);
     expect(new VersionNotDownloadableError("x")).toBeInstanceOf(HostedAppNotFoundError);
     expect(new NoLiveVersionError("x")).toBeInstanceOf(HostedAppNotFoundError);
+    expect(new OriginalMissingError("x")).toBeInstanceOf(HostedAppNotFoundError);
     expect(new HostedAppError("m", { code: "LIMITS_UNAVAILABLE" }).code).toBe("LIMITS_UNAVAILABLE");
   });
 });

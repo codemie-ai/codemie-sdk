@@ -1,18 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { Readable } from "node:stream";
-import { NotFoundError } from "../../../src/exceptions/exceptions";
 import {
   AccountNotSupportedError,
   HostedAppNotFoundError,
   NoLiveVersionError,
-  NotManagerError,
+  OriginalMissingError,
   ServiceBusyError,
+  ServiceUnavailableError,
   VersionNotDownloadableError,
 } from "../../../src/exceptions/hosted";
-import type {
-  HostedApplication,
-  HostedApplicationVersion,
-} from "../../../src/models/hosted_application";
 import { HostedApplicationService } from "../../../src/services/hosted_application";
 import { parseContentDisposition } from "../../../src/utils/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
@@ -23,34 +19,6 @@ jest.mock("../../../src/utils/http", () => ({
 }));
 
 const BASE = "/v1/hosted-applications";
-
-const managed: HostedApplication = {
-  id: "app-1",
-  name: "Demo",
-  shared: false,
-  is_global: false,
-  categories: [],
-  user_abilities: ["read", "write"],
-  can_share: true,
-  can_moderate: false,
-  suspended: false,
-  has_active_version: true,
-  active_version_id: "ver-live",
-  has_cover: false,
-  revision: 3,
-  etag: "app-etag-3",
-};
-
-const goodVersion: HostedApplicationVersion = {
-  id: "ver-1",
-  sequence: 1,
-  validation_state: "passed",
-  can_preview: true,
-  can_activate: true,
-  requested_configuration: {},
-  etag: "version-etag",
-  can_download: true,
-};
 
 function reply(headers: Record<string, string>, stream: Readable = Readable.from(["x"])) {
   return { stream, status: 200, headers };
@@ -137,7 +105,7 @@ describe("HostedApplicationService.downloadOriginal", () => {
       const [path, options] = streamMock().mock.calls[0] as [string, Record<string, unknown>];
       expect(path).toBe(`${BASE}/app%201/versions/ver%2F1/original`);
       expect(JSON.stringify(options.headers ?? {})).not.toMatch(/idempotency|x-codemie-client/i);
-      expect(options.timeout).toBe(10_000);
+      expect(options.timeout).toBe(30_000);
     });
 
     it("uses the live route without a version and leaves a bad length undefined", async () => {
@@ -150,6 +118,12 @@ describe("HostedApplicationService.downloadOriginal", () => {
       expect(streamMock().mock.calls[0][0]).toBe(`${BASE}/app-1/original`);
       expect(download.content_length).toBeUndefined();
       expect(download.filename).toBeNull();
+    });
+
+    it("waits 30 seconds for the response by default", async () => {
+      streamMock().mockResolvedValue(reply({ "content-type": "text/html" }));
+      await service.downloadOriginal("app-1");
+      expect(streamMock().mock.calls[0][1].timeout).toBe(30_000);
     });
 
     it("honours connect_timeout as the response timeout", async () => {
@@ -252,107 +226,48 @@ describe("HostedApplicationService.downloadOriginal", () => {
     });
   });
 
-  describe("404 classifier", () => {
-    const original = hostedNotFound(`${BASE}/app-1/original`);
-    beforeEach(() => {
-      streamMock().mockRejectedValue(original);
-    });
-
-    it("names an application that cannot be read", async () => {
-      getMock().mockRejectedValue(hostedNotFound(`${BASE}/app-1/original`));
-      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
-      expect(err).toBeInstanceOf(HostedAppNotFoundError);
-      expect(err).not.toBeInstanceOf(NotManagerError);
-      expect(getMock()).toHaveBeenCalledTimes(1);
-    });
-
-    it("names a caller whose abilities lack write as not a manager", async () => {
-      getMock().mockResolvedValue({ ...managed, user_abilities: ["read"] });
-      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
-      expect(err).toBeInstanceOf(NotManagerError);
-      expect(err.statusCode).toBe(404);
-      expect(err.cause).toBe(original);
-      expect(getMock()).toHaveBeenCalledTimes(1);
-    });
-
-    it("classifies a writer further even when the app read has no etag", async () => {
-      getMock()
-        .mockResolvedValueOnce({ ...managed, etag: undefined })
-        .mockResolvedValueOnce(goodVersion);
-      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
-      expect(err).toBeInstanceOf(HostedAppNotFoundError);
-      expect(err).not.toBeInstanceOf(NotManagerError);
-      expect(getMock()).toHaveBeenCalledTimes(2);
-    });
-
-    it("carries the 404's body, request and retry delay onto the classified error", async () => {
-      const body = { error: { message: "Not found", details: { code: "NOT_FOUND" } } };
-      const request = { method: "GET", path: `${BASE}/app-1/original` };
-      streamMock().mockRejectedValue(
-        new NotFoundError("Resource", `${BASE}/app-1/original`, {
-          message: "Not found",
-          response: body,
-          body,
-          request,
-          headers: { "retry-after": "7" },
-          retryAfter: 7,
-        }),
-      );
-      getMock().mockRejectedValue(hostedNotFound(`${BASE}/app-1/original`));
+  describe("503 refusals", () => {
+    it("maps a 503 without Retry-After to ServiceUnavailableError", async () => {
+      streamMock().mockRejectedValue(hostedFailure("SOMETHING", 503));
       const err = await service.downloadOriginal("app-1").catch((e) => e);
-      expect(err).toBeInstanceOf(HostedAppNotFoundError);
-      expect(err.retryAfter).toBe(7);
-      expect(err.body).toEqual(body);
-      expect(err.request).toEqual(request);
-      expect(err.headers).toEqual({ "retry-after": "7" });
+      expect(err).toBeInstanceOf(ServiceUnavailableError);
+      expect(err).not.toBeInstanceOf(ServiceBusyError);
     });
 
-    it("names a missing live version", async () => {
-      getMock().mockResolvedValue({ ...managed, has_active_version: false, active_version_id: undefined });
+    it("reports a slow DOWNLOADS_BUSY (429) as busy, not as a timeout", async () => {
+      streamMock().mockRejectedValue(hostedFailure("DOWNLOADS_BUSY", 429));
       const err = await service.downloadOriginal("app-1").catch((e) => e);
-      expect(err).toBeInstanceOf(NoLiveVersionError);
-      expect(err.cause).toBe(original);
-      expect(getMock()).toHaveBeenCalledTimes(1);
+      expect(err).toBeInstanceOf(ServiceBusyError);
+      expect(err.code).toBe("DOWNLOADS_BUSY");
     });
+  });
 
+  describe("coded 404 refusals", () => {
     it.each([
-      ["failed", { validation_state: "failed" }],
-      ["canceled", { validation_state: "canceled" }],
-      ["rejected", { validation_state: "rejected" }],
-      ["blocked", { security_state: "blocked" }],
-      ["can_download false", { can_download: false }],
-    ])("names a version that is not downloadable (%s)", async (_name, patch) => {
-      getMock().mockResolvedValueOnce(managed).mockResolvedValueOnce({ ...goodVersion, ...patch });
+      ["NO_LIVE_VERSION", NoLiveVersionError],
+      ["VERSION_NOT_DOWNLOADABLE", VersionNotDownloadableError],
+      ["ORIGINAL_MISSING", OriginalMissingError],
+    ])("raises the specific class for %s with one request", async (code, cls) => {
+      streamMock().mockRejectedValue(hostedFailure(code, 404));
       const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
-      expect(err).toBeInstanceOf(VersionNotDownloadableError);
-      expect(err.cause).toBe(original);
-      expect(getMock()).toHaveBeenCalledTimes(2);
-      expect(getMock().mock.calls[1][0]).toBe(`${BASE}/app-1/versions/ver-1`);
-    });
-
-    it("checks the active version on the live route", async () => {
-      getMock()
-        .mockResolvedValueOnce(managed)
-        .mockResolvedValueOnce({ ...goodVersion, can_download: false });
-      await expect(service.downloadOriginal("app-1")).rejects.toBeInstanceOf(
-        VersionNotDownloadableError,
-      );
-      expect(getMock().mock.calls[1][0]).toBe(`${BASE}/app-1/versions/ver-live`);
-    });
-
-    it("falls back to the plain 404 with the download error as cause when nothing matches", async () => {
-      getMock().mockResolvedValueOnce(managed).mockResolvedValueOnce(goodVersion);
-      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
+      expect(err).toBeInstanceOf(cls);
       expect(err).toBeInstanceOf(HostedAppNotFoundError);
-      expect(err.cause).toBe(original);
-      expect(err.statusCode).toBe(404);
+      expect(err.code).toBe(code);
+      expect(err.message).toBe(`backend says ${code}`);
+      expect(streamMock()).toHaveBeenCalledTimes(1);
+      expect(getMock()).not.toHaveBeenCalled();
     });
 
-    it("keeps the download 404 as cause when a lookup fails", async () => {
-      getMock().mockResolvedValueOnce(managed).mockRejectedValueOnce(hostedFailure("STORAGE_UNAVAILABLE", 503));
-      const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
-      expect(err).toBeInstanceOf(HostedAppNotFoundError);
-      expect(err.cause).toBe(original);
+    it("keeps a plain not-found for an unknown or missing code, without extra reads", async () => {
+      streamMock().mockRejectedValueOnce(hostedFailure("SOMETHING_NEW", 404));
+      const unknown = await service.downloadOriginal("app-1").catch((e) => e);
+      expect(unknown.constructor).toBe(HostedAppNotFoundError);
+
+      streamMock().mockRejectedValueOnce(hostedNotFound(`${BASE}/app-1/original`));
+      const bare = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);
+      expect(bare.constructor).toBe(HostedAppNotFoundError);
+      expect(getMock()).not.toHaveBeenCalled();
+      expect(streamMock()).toHaveBeenCalledTimes(2);
     });
   });
 });
