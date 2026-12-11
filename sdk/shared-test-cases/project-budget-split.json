@@ -1,0 +1,149 @@
+[
+  {
+    "name": "no split gives everything to platform",
+    "categories": null,
+    "total": 2000,
+    "duration": "30d",
+    "expect": { "split": { "platform": 100 } }
+  },
+  {
+    "name": "empty split gives everything to platform",
+    "categories": {},
+    "total": 2000,
+    "duration": "30d",
+    "expect": { "split": { "platform": 100 } }
+  },
+  {
+    "name": "cli 30 leaves platform 70",
+    "categories": { "cli": 30 },
+    "total": 2000,
+    "duration": "30d",
+    "expect": { "split": { "platform": 70, "cli": 30 } }
+  },
+  {
+    "name": "two named categories leave the remainder to platform",
+    "categories": { "cli": 30, "premium_models": 20 },
+    "total": 500,
+    "duration": "8h",
+    "expect": { "split": { "platform": 50, "cli": 30, "premium_models": 20 } }
+  },
+  {
+    "name": "platform named with cli sums to 100",
+    "categories": { "platform": 60, "cli": 40 },
+    "total": 100,
+    "duration": "3600s",
+    "expect": { "split": { "platform": 60, "cli": 40 } }
+  },
+  {
+    "name": "all three named sum to 100",
+    "categories": { "platform": 50, "cli": 30, "premium_models": 20 },
+    "total": 100,
+    "duration": "15m",
+    "expect": { "split": { "platform": 50, "cli": 30, "premium_models": 20 } }
+  },
+  {
+    "name": "sum off by 0.2 is within tolerance",
+    "categories": { "platform": 70.2, "cli": 30 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "split": { "platform": 70.2, "cli": 30 } }
+  },
+  {
+    "name": "unknown category is rejected",
+    "categories": { "gpu": 10 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "unknown category" }
+  },
+  {
+    "name": "negative percentage is rejected",
+    "categories": { "cli": -1 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "between 0 and 100" }
+  },
+  {
+    "name": "percentage over 100 is rejected",
+    "categories": { "cli": 101 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "between 0 and 100" }
+  },
+  {
+    "name": "NaN percentage is rejected (the string NaN stands for NaN)",
+    "categories": { "cli": "NaN" },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "must be finite" }
+  },
+  {
+    "name": "cli 100 leaves nothing for platform",
+    "categories": { "cli": 100 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "nothing left for platform" }
+  },
+  {
+    "name": "cli and premium models at 100 leave nothing for platform",
+    "categories": { "cli": 60, "premium_models": 40 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "nothing left for platform" }
+  },
+  {
+    "name": "platform 0 with cli 100 is rejected",
+    "categories": { "platform": 0, "cli": 100 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "platform must be greater than 0" }
+  },
+  {
+    "name": "named platform with sum off 100 is rejected",
+    "categories": { "platform": 50, "cli": 30 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "must sum to 100" }
+  },
+  {
+    "name": "three named summing 99 are rejected",
+    "categories": { "platform": 50, "cli": 30, "premium_models": 19 },
+    "total": 100,
+    "duration": "30d",
+    "expect": { "error": "must sum to 100" }
+  },
+  {
+    "name": "total 0 is rejected",
+    "categories": null,
+    "total": 0,
+    "duration": "30d",
+    "expect": { "error": "total must be positive" }
+  },
+  {
+    "name": "negative total is rejected",
+    "categories": null,
+    "total": -5,
+    "duration": "30d",
+    "expect": { "error": "total must be positive" }
+  },
+  {
+    "name": "NaN total is rejected (the string NaN stands for NaN)",
+    "categories": null,
+    "total": "NaN",
+    "duration": "30d",
+    "expect": { "error": "must be finite" }
+  },
+  {
+    "name": "duration without a unit is rejected",
+    "categories": null,
+    "total": 100,
+    "duration": "30",
+    "expect": { "error": "duration must match" }
+  },
+  {
+    "name": "duration with an unknown unit is rejected",
+    "categories": null,
+    "total": 100,
+    "duration": "30w",
+    "expect": { "error": "duration must match" }
+  }
+]
