@@ -204,7 +204,10 @@ class CodeMieClient:
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
         self.project_budget_groups = ProjectBudgetGroupsService(
-            self._api_domain, _token_source, verify_ssl=self._verify_ssl
+            self._api_domain,
+            _token_source,
+            verify_ssl=self._verify_ssl,
+            project_service=self.projects,
         )
         self.a2a = A2AService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl

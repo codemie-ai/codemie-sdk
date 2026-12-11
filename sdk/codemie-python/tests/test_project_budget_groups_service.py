@@ -1,0 +1,327 @@
+# Copyright 2026 EPAM Systems, Inc. ("EPAM")
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Unit tests for the typed project budget reads and remove."""
+
+from datetime import UTC, datetime
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
+
+from codemie_sdk.models.project_budget import (
+    ProjectBudgetError,
+    ProjectBudgetGroup,
+    ProjectBudgetMember,
+)
+from codemie_sdk.services.project import ProjectService
+from codemie_sdk.services.project_budget_groups import ProjectBudgetGroupsService
+
+_API = "https://api.example.com"
+_GROUPS = f"{_API}/v1/admin/project-budget-groups"
+
+_DETAIL = dict(
+    name="p",
+    project_type="shared",
+    created_by="u",
+    created_at=datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
+    user_count=0,
+    admin_count=0,
+    members=[],
+)
+
+
+def _category(budget_id: str, category: str) -> dict:
+    return dict(
+        budget_id=budget_id,
+        category=category,
+        max_budget=10.0,
+        soft_budget=8.0,
+        budget_duration="30d",
+        member_count=1,
+        allocated_member_budget_total=5.0,
+    )
+
+
+def _group(group_id="g-1", deleted_at=None, categories=None) -> dict:
+    return dict(
+        group_id=group_id,
+        project_name="p",
+        name="p",
+        budget_duration="30d",
+        total_amount=100.0,
+        created_by="u",
+        deleted_at=deleted_at,
+        categories=categories
+        if categories is not None
+        else [_category("b-platform", "platform"), _category("b-cli", "cli")],
+    )
+
+
+def _member(user_id: str, budget_id: str, sync_status=None) -> dict:
+    return dict(
+        user_id=user_id,
+        allocation_mode="auto",
+        allocated_soft_budget=1.0,
+        allocated_max_budget=2.0,
+        sync_status=sync_status,
+        budget_id=budget_id,
+    )
+
+
+def _response(status: int, body=None) -> MagicMock:
+    response = MagicMock()
+    response.status_code = status
+    response.content = b"" if body is None else b"{}"
+    response.json.return_value = body
+    if status >= 400:
+        response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            f"{status} error", response=response
+        )
+    return response
+
+
+class Api:
+    """Routes patched requests.get by URL and records every call."""
+
+    def __init__(self, detail=200, groups=None, members=None, groups_status=200):
+        self.detail = detail
+        self.groups = groups if groups is not None else [_group()]
+        self.members = members or {}
+        self.groups_status = groups_status
+        self.gets: list[tuple[str, dict | None]] = []
+
+    def get(self, url, **kwargs):
+        self.gets.append((url, kwargs.get("params")))
+        if "/v1/projects/" in url:
+            return _response(self.detail, _DETAIL)
+        if url == _GROUPS:
+            return _response(
+                self.groups_status, {"items": self.groups, "total": len(self.groups)}
+            )
+        budget_id = url.split("/project-budgets/")[1].removesuffix("/members")
+        return _response(200, {"data": self.members.get(budget_id, [])})
+
+    def group_calls(self):
+        return [call for call in self.gets if call[0].startswith(_GROUPS)]
+
+
+@pytest.fixture
+def service() -> ProjectBudgetGroupsService:
+    return ProjectBudgetGroupsService(_API, "token")
+
+
+def _patched(api: Api):
+    return patch("codemie_sdk.utils.http.requests.get", side_effect=api.get)
+
+
+def test_constructor_keeps_three_positional_arguments_and_builds_a_project_service():
+    service = ProjectBudgetGroupsService(_API, "token", True)
+    assert isinstance(service._projects, ProjectService)
+
+
+def test_constructor_accepts_a_project_service():
+    projects = ProjectService(_API, "token")
+    service = ProjectBudgetGroupsService(_API, "token", project_service=projects)
+    assert service._projects is projects
+
+
+def test_get_budget_returns_the_active_group_as_a_model(service):
+    api = Api(groups=[_group("g-old", deleted_at="2026-01-02T00:00:00"), _group()])
+    with _patched(api):
+        group = service.get_budget("p")
+
+    assert isinstance(group, ProjectBudgetGroup)
+    assert group.group_id == "g-1"
+    assert [c.category for c in group.categories] == ["platform", "cli"]
+    assert api.group_calls() == [(_GROUPS, {"project_name": "p"})]
+
+
+def test_unknown_project_is_project_not_found_and_makes_no_group_call(service):
+    api = Api(detail=404)
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_budget("ghost")
+
+    assert caught.value.kind == "project_not_found"
+    assert caught.value.project == "ghost"
+    assert "ghost" in str(caught.value)
+    assert api.group_calls() == []
+    assert isinstance(caught.value.cause, requests.exceptions.HTTPError)
+
+
+@pytest.mark.parametrize("name", ["", "   ", None])
+def test_blank_project_name_is_invalid_request_with_zero_calls(service, name):
+    api = Api()
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_budget(name)
+
+    assert caught.value.kind == "invalid_request"
+    assert api.gets == []
+
+
+@pytest.mark.parametrize("method", ["get_budget", "get_members", "remove"])
+def test_every_typed_method_rejects_a_blank_name_locally(service, method):
+    api = Api()
+    with (
+        _patched(api),
+        patch("codemie_sdk.utils.http.requests.delete") as delete,
+        pytest.raises(ProjectBudgetError) as caught,
+    ):
+        getattr(service, method)("")
+
+    assert caught.value.kind == "invalid_request"
+    assert api.gets == []
+    delete.assert_not_called()
+
+
+def test_list_with_only_a_removed_group_is_no_budget(service):
+    api = Api(groups=[_group(deleted_at="2026-01-02T00:00:00")])
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_budget("p")
+
+    assert caught.value.kind == "no_budget"
+    assert "p" in str(caught.value)
+
+
+def test_two_active_groups_is_multiple_active_groups(service):
+    api = Api(groups=[_group("g-1"), _group("g-2")])
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_budget("p")
+
+    assert caught.value.kind == "multiple_active_groups"
+
+
+@pytest.mark.parametrize("name", ["a/b", "a?b", "a#b", "a b", "a/b?c#d e"])
+def test_names_reach_the_wire_encoded_for_detail_path_and_group_query(service, name):
+    api = Api()
+    with _patched(api):
+        service.get_budget(name)
+
+    detail_url, _ = api.gets[0]
+    assert detail_url.startswith(f"{_API}/v1/projects/")
+    path = detail_url.removeprefix(f"{_API}/v1/projects/")
+    assert "/" not in path and "?" not in path and "#" not in path and " " not in path
+    # the group list receives the raw value as a params entry; requests encodes it
+    assert api.group_calls() == [(_GROUPS, {"project_name": name})]
+
+
+def test_group_list_query_is_encoded_by_requests():
+    prepared = requests.Request(
+        "GET", _GROUPS, params={"project_name": "a/b?c#d e"}
+    ).prepare()
+    assert prepared.url == f"{_GROUPS}?project_name=a%2Fb%3Fc%23d+e"
+
+
+def test_403_from_the_list_propagates_unchanged(service):
+    api = Api(groups_status=403)
+    with _patched(api), pytest.raises(requests.exceptions.HTTPError) as caught:
+        service.get_budget("p")
+
+    assert caught.value.response.status_code == 403
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_non_404_detail_errors_propagate_unchanged_and_skip_the_group_call(
+    service, status
+):
+    api = Api(detail=status)
+    with _patched(api), pytest.raises(requests.exceptions.HTTPError) as caught:
+        service.get_budget("p")
+
+    assert caught.value.response.status_code == status
+    assert api.group_calls() == []
+
+
+def test_get_members_reads_each_category_in_order_and_keeps_failed_rows(service):
+    api = Api(
+        members={
+            "b-platform": [_member("u1", "b-platform"), _member("u2", "b-platform")],
+            "b-cli": [_member("u3", "b-cli", sync_status="FAILED")],
+        }
+    )
+    with _patched(api):
+        members = service.get_members("p")
+
+    assert all(isinstance(m, ProjectBudgetMember) for m in members)
+    assert [m.user_id for m in members] == ["u1", "u2", "u3"]
+    assert members[2].sync_status == "FAILED"
+    member_urls = [url for url, _ in api.gets if url.endswith("/members")]
+    assert member_urls == [
+        f"{_API}/v1/admin/project-budgets/b-platform/members",
+        f"{_API}/v1/admin/project-budgets/b-cli/members",
+    ]
+
+
+def test_get_members_of_a_removed_only_project_is_no_budget(service):
+    api = Api(groups=[_group(deleted_at="2026-01-02T00:00:00")])
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_members("p")
+
+    assert caught.value.kind == "no_budget"
+    assert [u for u, _ in api.gets if u.endswith("/members")] == []
+
+
+def test_remove_deletes_the_active_group_by_encoded_id_and_returns_none(service):
+    api = Api(groups=[_group("g/1?x#y z")])
+    with (
+        _patched(api),
+        patch(
+            "codemie_sdk.utils.http.requests.delete", return_value=_response(204)
+        ) as delete,
+    ):
+        result = service.remove("p")
+
+    assert result is None
+    assert delete.call_count == 1
+    assert delete.call_args.kwargs["url"] == f"{_GROUPS}/g%2F1%3Fx%23y%20z"
+
+
+def test_remove_403_propagates_unchanged(service):
+    api = Api()
+    with (
+        _patched(api),
+        patch("codemie_sdk.utils.http.requests.delete", return_value=_response(403)),
+        pytest.raises(requests.exceptions.HTTPError) as caught,
+    ):
+        service.remove("p")
+
+    assert caught.value.response.status_code == 403
+
+
+def test_remove_then_list_with_the_removed_group_then_get_budget_is_no_budget(service):
+    api = Api(groups=[_group("g-1")])
+    with (
+        _patched(api),
+        patch(
+            "codemie_sdk.utils.http.requests.delete", return_value=_response(204)
+        ) as delete,
+    ):
+        assert service.get_budget("p").group_id == "g-1"
+        service.remove("p")
+        # the platform keeps the removed group in the list, with deleted_at set
+        api.groups = [_group("g-1", deleted_at="2026-02-01T00:00:00")]
+        with pytest.raises(ProjectBudgetError) as caught:
+            service.get_budget("p")
+
+    assert delete.call_count == 1
+    assert caught.value.kind == "no_budget"
+
+
+def test_raw_methods_are_untouched(service):
+    api = Api()
+    with _patched(api):
+        raw = service.list_by_project("p")
+    assert raw["total"] == 1
+    assert raw["items"][0]["group_id"] == "g-1"
+    assert api.gets == [(_GROUPS, {"project_name": "p"})]
