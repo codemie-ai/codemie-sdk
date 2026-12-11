@@ -14,6 +14,8 @@
 
 """Scheduler models for the CodeMie SDK."""
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -89,3 +91,102 @@ class SchedulerListResponse(BaseModel):
 
     items: list[SchedulerListItem]
     pagination: SchedulerPagination
+
+
+class SchedulerRunNowResponse(BaseModel):
+    """The manual run that ``POST /v1/schedulers/{scheduler_id}/run`` started."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str
+    status: str
+    trigger: str
+    started_at: str = Field(alias="startedAt")
+
+
+class SchedulerRunListItem(BaseModel):
+    """One row of the scheduler run history."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str
+    scheduler: dict[str, str]
+    resource: SchedulerResourceRef
+    project: SchedulerProjectRef
+    status: str
+    trigger: str
+    started_at: str = Field(alias="startedAt")
+    finished_at: str | None = Field(default=None, alias="finishedAt")
+    duration_ms: int | None = Field(default=None, alias="durationMs")
+    execution_id: str | None = Field(default=None, alias="executionId")
+    error: dict[str, Any] | None = None
+
+
+class SchedulerRunListResponse(BaseModel):
+    """Paginated scheduler run history."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    items: list[SchedulerRunListItem]
+    pagination: SchedulerPagination
+
+
+class SchedulerRunConfig(BaseModel):
+    """The schedule a run was started under."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    cron: str
+    human_readable_schedule: str = Field(alias="humanReadableSchedule")
+    timezone: str
+
+
+class SchedulerRunResult(BaseModel):
+    """The result of a run, when the run has one to show."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    available: bool
+    content: Any | None = None
+
+
+class SchedulerRunLogEntry(BaseModel):
+    """One log line of a run."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str | None = None
+    timestamp: str
+    level: str
+    message: str
+    step: str | None = None
+
+
+class SchedulerRunDetail(BaseModel):
+    """One scheduler run with its input, result and logs."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    id: str
+    scheduler: dict[str, str]
+    resource: SchedulerResourceRef
+    project: SchedulerProjectRef
+    status: str
+    trigger: str
+    started_at: str = Field(alias="startedAt")
+    finished_at: str | None = Field(default=None, alias="finishedAt")
+    duration_ms: int | None = Field(default=None, alias="durationMs")
+    execution_id: str | None = Field(default=None, alias="executionId")
+    scheduler_config: SchedulerRunConfig | None = Field(
+        default=None, alias="schedulerConfig"
+    )
+    input: dict[str, Any] | None = None
+    result: SchedulerRunResult
+    logs: list[SchedulerRunLogEntry]
+    conversation_id: str | None = Field(default=None, alias="conversationId")
+    resource_execution_id: str | None = Field(default=None, alias="resourceExecutionId")
+    workflow_execution_id: str | None = Field(default=None, alias="workflowExecutionId")
+    error: dict[str, Any] | None = None
+    input_tokens: int | None = Field(default=None, alias="inputTokens")
+    output_tokens: int | None = Field(default=None, alias="outputTokens")
+    execution_cost: float | None = Field(default=None, alias="executionCost")

@@ -16,6 +16,9 @@
 
 from ..models.scheduler import SchedulerListResponse
 from ..models.scheduler import SchedulerListItem
+from ..models.scheduler import SchedulerRunDetail
+from ..models.scheduler import SchedulerRunListResponse
+from ..models.scheduler import SchedulerRunNowResponse
 from ..utils import ApiRequestHandler, TokenSource
 
 
@@ -86,5 +89,81 @@ class SchedulerService:
             f"/v1/schedulers/{scheduler_id}",
             SchedulerListItem,
             json_data={"isEnabled": is_enabled},
+            wrap_response=False,
+        )
+
+    def run(self, scheduler_id: str) -> SchedulerRunNowResponse:
+        """Start a manual run of a scheduler now, in addition to its schedule.
+
+        Calls ``POST /v1/schedulers/{scheduler_id}/run``. The API answers 202 with the
+        queued run; the trigger engine then executes it like a scheduled run.
+
+        Args:
+            scheduler_id: ID of the scheduler to run
+
+        Returns:
+            SchedulerRunNowResponse with the run id, status, trigger and start time
+
+        Raises:
+            HTTPError: If the request fails, e.g. 404 for a scheduler the caller
+                cannot run, or 409 when it is disabled or already running
+        """
+        return self._api.post(
+            f"/v1/schedulers/{scheduler_id}/run",
+            SchedulerRunNowResponse,
+            wrap_response=False,
+        )
+
+    def list_runs(
+        self,
+        scheduler_id: str | None = None,
+        page: int = 0,
+        per_page: int = 10,
+    ) -> SchedulerRunListResponse:
+        """List scheduler runs, newest first.
+
+        Calls ``GET /v1/scheduler-runs``. The scheduler filter is sent as
+        ``schedulerId`` and the page size as ``pageSize``, the names the API defines.
+
+        Args:
+            scheduler_id: Optional scheduler to list the runs of. ``None`` omits the
+                parameter, which lists the runs of every scheduler.
+            page: Page number (0-indexed)
+            per_page: Items per page (1 to 100)
+
+        Returns:
+            SchedulerRunListResponse with the run rows and pagination info
+
+        Raises:
+            HTTPError: If the request fails
+        """
+        params: dict[str, str | int] = {"page": page, "pageSize": per_page}
+        if scheduler_id is not None:
+            params["schedulerId"] = scheduler_id
+
+        return self._api.get(
+            "/v1/scheduler-runs",
+            SchedulerRunListResponse,
+            params=params,
+            wrap_response=False,
+        )
+
+    def get_run(self, run_id: str) -> SchedulerRunDetail:
+        """Get one scheduler run with its input, result and logs.
+
+        Calls ``GET /v1/scheduler-runs/{run_id}``.
+
+        Args:
+            run_id: ID of the run
+
+        Returns:
+            SchedulerRunDetail of the run
+
+        Raises:
+            HTTPError: If the request fails
+        """
+        return self._api.get(
+            f"/v1/scheduler-runs/{run_id}",
+            SchedulerRunDetail,
             wrap_response=False,
         )

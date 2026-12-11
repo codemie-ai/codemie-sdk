@@ -99,3 +99,121 @@ def test_update_sends_is_enabled_and_parses_the_item():
     assert kwargs["json"] == {"isEnabled": False}
     assert result.id == "scheduler-1"
     assert result.is_enabled is False
+
+
+_RUN_ROW = {
+    "id": "run-1",
+    "scheduler": {"id": "scheduler-1", "name": "Nightly run"},
+    "resource": {"id": "assistant-1", "name": "Helper", "type": "Assistant"},
+    "project": {"id": "demo", "name": "demo"},
+    "status": "completed",
+    "trigger": "manual",
+    "startedAt": "2026-01-01T00:00:00+00:00",
+    "finishedAt": "2026-01-01T00:00:02+00:00",
+    "durationMs": 2000,
+    "executionId": None,
+    "error": None,
+}
+
+
+def _accepted_response(body: dict) -> MagicMock:
+    response = _ok_response(body)
+    response.status_code = 202
+    return response
+
+
+def test_run_posts_to_the_scheduler_run_route_and_parses_the_run():
+    body = {
+        "id": "run-1",
+        "status": "running",
+        "trigger": "manual",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+    }
+    with patch("codemie_sdk.utils.http.requests.post") as post:
+        post.return_value = _accepted_response(body)
+        result = _service().run("scheduler-1")
+
+    kwargs = post.call_args.kwargs
+    assert kwargs["url"] == "https://api.example.com/v1/schedulers/scheduler-1/run"
+    assert kwargs["json"] is None
+    assert result.id == "run-1"
+    assert result.status == "running"
+    assert result.trigger == "manual"
+    assert result.started_at == "2026-01-01T00:00:00+00:00"
+
+
+def test_list_runs_sends_api_parameter_names_and_omits_scheduler_id_by_default():
+    body = {
+        "items": [],
+        "pagination": {"page": 0, "per_page": 10, "total": 0, "pages": 0},
+    }
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        _service().list_runs(page=1, per_page=20)
+
+    kwargs = get.call_args.kwargs
+    assert kwargs["url"] == "https://api.example.com/v1/scheduler-runs"
+    assert kwargs["params"] == {"page": 1, "pageSize": 20}
+
+
+def test_list_runs_sends_scheduler_id_and_parses_items():
+    body = {
+        "items": [_RUN_ROW],
+        "pagination": {"page": 0, "per_page": 10, "total": 1, "pages": 1},
+    }
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        result = _service().list_runs(scheduler_id="scheduler-1")
+
+    assert get.call_args.kwargs["params"] == {
+        "page": 0,
+        "pageSize": 10,
+        "schedulerId": "scheduler-1",
+    }
+    run = result.items[0]
+    assert run.id == "run-1"
+    assert run.trigger == "manual"
+    assert run.duration_ms == 2000
+    assert run.finished_at == "2026-01-01T00:00:02+00:00"
+    assert run.resource.type == "Assistant"
+    assert result.pagination.total == 1
+
+
+def test_get_run_reads_the_run_route_and_parses_logs_and_input():
+    body = {
+        **_RUN_ROW,
+        "schedulerConfig": {
+            "cron": "0 * * * *",
+            "humanReadableSchedule": "Every hour",
+            "timezone": "UTC",
+        },
+        "input": {"task": "Do it", "triggeredBy": {"id": "user-1", "name": "User"}},
+        "result": {"available": False, "content": None},
+        "logs": [
+            {
+                "timestamp": "2026-01-01T00:00:00+00:00",
+                "level": "INFO",
+                "message": "Run started",
+            },
+            {
+                "timestamp": "2026-01-01T00:00:02+00:00",
+                "level": "INFO",
+                "message": "Run completed",
+            },
+        ],
+        "conversationId": "conversation-1",
+        "workflowExecutionId": None,
+    }
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(body)
+        result = _service().get_run("run-1")
+
+    assert (
+        get.call_args.kwargs["url"] == "https://api.example.com/v1/scheduler-runs/run-1"
+    )
+    assert result.status == "completed"
+    assert result.input["triggeredBy"]["id"] == "user-1"
+    assert [entry.message for entry in result.logs] == ["Run started", "Run completed"]
+    assert result.conversation_id == "conversation-1"
+    assert result.workflow_execution_id is None
+    assert result.scheduler_config.human_readable_schedule == "Every hour"
