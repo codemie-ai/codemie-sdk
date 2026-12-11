@@ -111,3 +111,92 @@ def test_budget_category_is_omitted_when_empty(service, empty):
     params = _list(service, budget_category=empty)
 
     assert "budget_category" not in params
+
+
+def test_include_spending_is_sent_only_when_true(service):
+    assert "include_spending" not in _list(service)
+    assert "include_spending" not in _list(service, include_spending=False)
+    assert _list(service, include_spending=True)["include_spending"] is True
+
+
+def _list_page(service, page):
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = page
+    with patch("codemie_sdk.utils.http.requests.get", return_value=response):
+        return service.list_projects(include_spending=True)
+
+
+def _row(**extra):
+    return {
+        "name": "p",
+        "project_type": "shared",
+        "user_count": 1,
+        "admin_count": 1,
+        **extra,
+    }
+
+
+def _page(*rows):
+    return {
+        "data": list(rows),
+        "pagination": {"total": len(rows), "page": 0, "per_page": 20},
+    }
+
+
+def test_list_parses_the_spending_summary_with_its_flags(service):
+    row = _row(
+        spending={
+            "current_spending": 12.5,
+            "budget_limit": 50.0,
+            "total_percent": 25.0,
+            "spend_unavailable": False,
+            "spend_partial": True,
+            "spend_missing_amount": 3.0,
+        }
+    )
+
+    item = _list_page(service, _page(row)).data[0]
+
+    assert item.spending.current_spending == 12.5
+    assert item.spending.budget_limit == 50.0
+    assert item.spending.total_percent == 25.0
+    assert item.spending.spend_partial is True
+    assert item.spending.spend_unavailable is False
+    assert item.spending.spend_missing_amount == 3.0
+
+
+def test_list_keeps_absent_sections_as_none(service):
+    item = _list_page(service, _page(_row())).data[0]
+
+    assert item.spending is None
+    assert item.budgets is None
+
+
+def test_list_keeps_an_empty_budgets_list_distinct_from_absent(service):
+    item = _list_page(service, _page(_row(budgets=[]))).data[0]
+
+    assert item.budgets == []
+
+
+def test_list_parses_budget_spend_flags(service):
+    budget = {
+        "budget_id": "b1",
+        "name": "n",
+        "budget_category": "platform",
+        "soft_budget": 1.0,
+        "max_budget": 2.0,
+        "budget_duration": "30d",
+        "member_count": 1,
+        "allocated_member_budget_total": 0.0,
+        "current_spending": 0.5,
+        "spend_partial": True,
+        "spend_missing_amount": 1.5,
+    }
+
+    item = _list_page(service, _page(_row(budgets=[budget]))).data[0]
+
+    assert item.budgets[0].current_spending == 0.5
+    assert item.budgets[0].spend_partial is True
+    assert item.budgets[0].spend_unavailable is False
+    assert item.budgets[0].spend_missing_amount == 1.5

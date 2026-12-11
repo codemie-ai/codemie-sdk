@@ -43,10 +43,83 @@ class ProjectMember(BaseModel):
     date: datetime | None = None
 
 
-class ProjectBudgetItem(BaseModel):
-    """Budget assigned to a project (present when include_budgets=true)."""
+class SpendAnnotations(BaseModel):
+    """Flags that say how far a spend figure can be trusted.
+
+    A figure cannot say by itself that it is truncated or dimension-incomplete.
+    ``spend_missing_amount`` stays None while ``spend_partial`` is set when the
+    missing amount itself is unknown.
+    """
 
     model_config = ConfigDict(extra="ignore")
+
+    spend_unavailable: bool = False
+    spend_partial: bool = False
+    spend_missing_amount: float | None = None
+
+
+class ProjectSpendingSummary(SpendAnnotations):
+    """Compact spending summary (list rows with include_spending=true)."""
+
+    current_spending: float | None = None
+    budget_limit: float | None = None
+    total_percent: float | None = None
+
+
+class ProjectSpendingDetail(SpendAnnotations):
+    """Full spending detail (project detail with include_spending=true)."""
+
+    current_spending: float | None = None
+    budget_reset_at: datetime | None = None
+    time_until_reset: str | None = None
+    budget_limit: float | None = None
+    total: float | None = None
+
+
+class SpendingWidgetColumn(BaseModel):
+    """Column description of the spending widget table."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    label: str
+    type: str
+    format: str | None = None
+    description: str = ""
+
+
+class SpendingWidgetRow(SpendAnnotations):
+    """One budget row of the spending widget."""
+
+    budget_id: str
+    budget_category: str | None = None
+    is_assigned: bool = True
+    current_spending: float | None = None
+    budget_reset_at: datetime | None = None
+    time_until_reset: str | None = None
+    budget_limit: float | None = None
+    total: float | None = None
+
+
+class SpendingWidgetData(BaseModel):
+    """Columns and rows of the spending widget."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    columns: list[SpendingWidgetColumn]
+    rows: list[SpendingWidgetRow]
+
+
+class ProjectSpendingWidget(BaseModel):
+    """Spending widget of the project detail."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: SpendingWidgetData
+
+
+class ProjectBudgetItem(SpendAnnotations):
+    """Budget assigned to a project (present when include_budgets=true)."""
 
     budget_id: str
     name: str
@@ -77,8 +150,8 @@ class ProjectListItem(BaseModel):
     counters: ProjectCounters | None = None
     cost_center_id: UUID | None = None
     cost_center_name: str | None = None
-    spending: float | None = None
-    budgets: list[ProjectBudgetItem] | None = []
+    spending: ProjectSpendingSummary | None = None
+    budgets: list[ProjectBudgetItem] | None = None
     chargeback_enabled: bool = False
     chargeback_attribution: str = "project"
     cli_analytics_enabled: bool | None = None
@@ -132,6 +205,8 @@ class ProjectDetailResponse(BaseModel):
         description="Model the project's assistants and chats start on",
     )
     cli_analytics_enabled: bool | None = None
+    spending: ProjectSpendingDetail | None = None
+    spending_widget: ProjectSpendingWidget | None = None
 
 
 class ProjectCreateRequest(BaseModel):

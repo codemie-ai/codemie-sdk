@@ -15,6 +15,7 @@
 """Project management service for the CodeMie SDK."""
 
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -116,6 +117,7 @@ class ProjectService:
         sort_order: Literal["asc", "desc"] = "asc",
         cost_center_ids: list[UUID] | None = None,
         budget_category: str | None = None,
+        include_spending: bool = False,
     ) -> PaginatedProjectListResponse:
         """List projects visible to current user with pagination and search.
 
@@ -135,6 +137,10 @@ class ProjectService:
                 True, each project's budget summaries are also limited to this category.
                 Omitted when None or empty. The server answers 422 for an unknown
                 category and 400 when budget enforcement is off.
+            include_spending: Add a spending summary to each project row. Sent only when
+                True: the server computes spend once per reset period for every row, up
+                to 100 projects per page. A row without ``spending`` means it was not
+                provided (no access or budget management off), not zero.
 
         Returns:
             PaginatedProjectListResponse with projects and pagination info
@@ -152,6 +158,8 @@ class ProjectService:
             "sort_order": sort_order,
         }
 
+        if include_spending:
+            params["include_spending"] = True
         if search is not None:
             params["search"] = search
         if sort_by is not None:
@@ -177,11 +185,15 @@ class ProjectService:
     def get_project_detail(
         self,
         project_name: str,
+        include_spending: bool = False,
     ) -> ProjectDetailResponse:
         """Get project detail with member list.
 
         Args:
             project_name: Project name
+            include_spending: Add ``spending`` and ``spending_widget`` to the detail.
+                Sent only when True. Both stay None when the server does not provide
+                them (no access or budget management off).
 
         Returns:
             ProjectDetailResponse with project details and member list
@@ -190,8 +202,9 @@ class ProjectService:
             HTTPException: If project not found or user doesn't have access (404)
         """
         return self._api.get(
-            f"/v1/projects/{project_name}",
+            f"/v1/projects/{quote(project_name, safe='')}",
             response_model=ProjectDetailResponse,
+            params={"include_spending": True} if include_spending else None,
         )
 
     def project_exists(self, project_name: str) -> bool:
