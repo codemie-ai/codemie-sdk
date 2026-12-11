@@ -208,10 +208,31 @@ def test_enriched_user_endpoint_passes_paging_and_top_n(method, path):
     assert kwargs["url"] == f"{_API}{path}"
     assert kwargs["params"] == {
         "projects": "project-1",
-        "page": 0,
         "per_page": 10,
         "top_n": 3,
     }
+
+
+@pytest.mark.parametrize("method, path", ENRICHED_ENDPOINTS)
+def test_enriched_user_endpoint_sends_no_paging_unless_it_is_set(method, path):
+    service = AnalyticsService(_API, "token")
+    params = CliEnrichedUserQueryParams(projects="project-1")
+
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(_TABULAR_BODY)
+        getattr(service, method)(params)
+
+    assert get.call_args.kwargs["params"] == {"projects": "project-1"}
+
+
+def test_enriched_user_params_keep_the_backend_page_size_limits():
+    with pytest.raises(ValidationError):
+        CliEnrichedUserQueryParams(per_page=1001)
+    with pytest.raises(ValidationError):
+        CliEnrichedUserQueryParams(per_page=0)
+    with pytest.raises(ValidationError):
+        CliEnrichedUserQueryParams(page=-1)
+    assert CliEnrichedUserQueryParams(per_page=1000, page=0).per_page == 1000
 
 
 @pytest.mark.parametrize("method, path", ENRICHED_ENDPOINTS)

@@ -222,10 +222,12 @@ class HostedUsageQueryParams(AnalyticsQueryParams):
 class CliEnrichedUserQueryParams(PaginatedAnalyticsQueryParams):
     """Query parameters of the CLI Insights user enrichment widgets.
 
-    The backend page size is 50 by default and up to 1000; ``top_n`` limits the
-    result to the first N rows.
+    ``page`` and ``per_page`` are sent only when set, so the backend defaults apply
+    (page 0, 50 rows per page, up to 1000); ``top_n`` limits the result to the first N rows.
     """
 
+    page: int | None = Field(None, ge=0, description="Zero-indexed page number")
+    per_page: int | None = Field(None, ge=1, le=1000, description="Items per page")
     top_n: int | None = Field(None, description="Limit results to the top N rows")
 
 
