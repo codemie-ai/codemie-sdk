@@ -54,6 +54,7 @@ class MCPConfigsService:
         page: int = 0,
         per_page: int = 20,
         search: str | None = None,
+        sort_by_usage: Literal["asc", "desc"] | None = None,
     ) -> list[MCPConfigResponse]:
         """List global MCP configuration entries.
 
@@ -61,11 +62,16 @@ class MCPConfigsService:
             page: 0-indexed page number.
             per_page: Items per page (max 100).
             search: Optional search string.
+            sort_by_usage: ``"desc"`` or ``"asc"`` orders by linked assistants + skills +
+                workflows, ties by name. Honoured for admins and maintainers only; other
+                users get name order.
 
         Returns:
             List of MCPConfigResponse.
         """
-        return self.list_page(page=page, per_page=per_page, search=search).configs
+        return self.list_page(
+            page=page, per_page=per_page, search=search, sort_by_usage=sort_by_usage
+        ).configs
 
     def list_page(
         self,
@@ -93,6 +99,8 @@ class MCPConfigsService:
 
         Returns:
             MCPConfigListResponse with ``configs``, ``total``, ``page`` and ``per_page``.
+            The linked counts on the returned configs are None for users who are not
+            admins or maintainers, and when counting fails.
         """
         params: dict = {"page": page, "per_page": per_page}
         if search:
@@ -164,6 +172,16 @@ class MCPConfigsService:
 
         Returns:
             The response body, e.g. ``{"status": "deleted", "id": config_id}``.
+
+        Raises:
+            requests.HTTPError: With status 409 when an enabled assistant, skill or
+                workflow still uses the configuration (custom copies count as users).
+                This surfaces as ``requests.HTTPError``, not ``ApiError``; read
+                ``e.response.status_code`` and ``e.response.json()``. The body is
+                ``{"error": {"message": ..., "details": {...}, "help": ...}}``, where
+                ``details`` holds the per-type counts of linked assets:
+                ``linked_assistants_count``, ``linked_skills_count`` and
+                ``linked_workflows_count``.
         """
         return self._api.delete(
             f"/v1/mcp-configs/{config_id}",

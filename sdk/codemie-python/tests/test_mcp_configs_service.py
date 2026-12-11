@@ -14,9 +14,11 @@
 
 """Unit tests for the global MCP configs service (list, clone, update, delete)."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from codemie_sdk.models.mcp_config import (
     MCPConfigCloneRequest,
@@ -64,6 +66,22 @@ class TestList:
             "per_page": 100,
             "search": "server-a",
         }
+
+    def test_sort_by_usage_is_sent(self, service):
+        body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            service.list(sort_by_usage="desc")
+
+        assert get.call_args.kwargs["params"]["sort_by_usage"] == "desc"
+
+    def test_sort_by_usage_unset_is_not_sent(self, service):
+        body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            service.list()
+
+        assert get.call_args.kwargs["params"] == {"page": 0, "per_page": 20}
 
     def test_empty_page_returns_empty_list(self, service):
         body = {"configs": [], "total": 0, "page": 0, "per_page": 20}
@@ -129,8 +147,78 @@ class TestDelete:
         assert delete.call_args.kwargs["url"].endswith("/v1/mcp-configs/cfg-1")
         assert result == {"status": "deleted", "id": "cfg-1"}
 
+    def test_conflict_reaches_caller_as_http_error(self, service):
+        body = {
+            "error": {
+                "message": "Cannot delete MCP configuration in use: Assistants 2, Skills 1, Workflows 0",
+                "details": {
+                    "linked_assistants_count": 2,
+                    "linked_skills_count": 1,
+                    "linked_workflows_count": 0,
+                },
+                "help": "Remove this MCP server from all assistants, skills and workflows before deleting",
+            }
+        }
+        response = requests.Response()
+        response.status_code = 409
+        response._content = json.dumps(body).encode()
+        with patch("codemie_sdk.utils.http.requests.delete") as delete:
+            delete.return_value = response
+            with pytest.raises(requests.HTTPError) as exc:
+                service.delete("cfg-1")
+
+        assert exc.value.response.status_code == 409
+        assert exc.value.response.json() == body
+        assert exc.value.response.json()["error"]["details"] == {
+            "linked_assistants_count": 2,
+            "linked_skills_count": 1,
+            "linked_workflows_count": 0,
+        }
+
 
 class TestLinkedCounts:
+    def test_usage_count_from_old_backend_is_still_parsed(self):
+        with pytest.warns(DeprecationWarning, match="linked_assistants_count"):
+            config = MCPConfigResponse.model_validate(dict(_CONFIG, usage_count=7))
+            assert config.usage_count == 7
+
+    def test_usage_count_defaults_to_zero_on_new_backend(self):
+        config = MCPConfigResponse.model_validate(_CONFIG)
+        with pytest.warns(DeprecationWarning, match="linked_assistants_count"):
+            assert config.usage_count == 0
+
+    def test_counts_parse_from_response_body(self, service):
+        body = dict(
+            _CONFIG,
+            linked_assistants_count=3,
+            linked_skills_count=0,
+            linked_workflows_count=2,
+        )
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            result = service.get("cfg-1")
+
+        assert (
+            result.linked_assistants_count,
+            result.linked_skills_count,
+            result.linked_workflows_count,
+        ) == (3, 0, 2)
+
+    def test_explicit_null_counts_are_none(self, service):
+        body = dict(
+            _CONFIG,
+            linked_assistants_count=None,
+            linked_skills_count=None,
+            linked_workflows_count=None,
+        )
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok(body)
+            result = service.get("cfg-1")
+
+        assert result.linked_assistants_count is None
+        assert result.linked_skills_count is None
+        assert result.linked_workflows_count is None
+
     def test_counts_are_read_from_the_response(self):
         parsed = MCPConfigResponse(
             **_CONFIG,
@@ -191,5 +279,7 @@ class TestListPage:
         with patch.object(service, "list_page", return_value=page) as list_page:
             result = service.list(page=0, per_page=5, search="server")
 
-        list_page.assert_called_once_with(page=0, per_page=5, search="server")
+        list_page.assert_called_once_with(
+            page=0, per_page=5, search="server", sort_by_usage=None
+        )
         assert [c.id for c in result] == ["cfg-1"]
