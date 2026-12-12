@@ -22,6 +22,7 @@ from codemie_sdk.models.admin import (
     AdminLLMModel,
     GlobalDefaultLLMModel,
     LLMModelStatusBulkItem,
+    LLMModelRetireResult,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
     WorkflowMcpRowsResyncResponse,
@@ -121,7 +122,7 @@ class TestSetStatus:
     def test_rejects_an_unknown_status_before_sending(self, service):
         with patch("codemie_sdk.utils.http.requests.put") as put:
             with pytest.raises(ValueError):
-                service.set_llm_model_status("model-a", "retired")
+                service.set_llm_model_status("model-a", "preview")
 
         put.assert_not_called()
 
@@ -169,6 +170,50 @@ class TestBulkSetStatuses:
         assert (result.total, result.succeeded, result.failed) == (2, 1, 1)
         assert result.results[1].success is False
         assert "missing" in result.results[1].error
+
+
+class TestRetireModel:
+    _RESULT = {
+        "assistants_updated": 2,
+        "assistant_configurations_updated": 3,
+        "workflows_updated": 1,
+        "workflows_skipped": 1,
+    }
+
+    def test_posts_the_target_and_reads_the_counts(self, service):
+        body = {"message": "Successfully retired model", "data": self._RESULT}
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = _ok(body)
+            result = service.retire_llm_model("model-a", "model-b")
+
+        assert post.call_args.kwargs["url"].endswith("/v1/admin/llm/model-a/retire")
+        assert post.call_args.kwargs["json"] == {"target_model": "model-b"}
+        assert isinstance(result, LLMModelRetireResult)
+        assert result.assistants_updated == 2
+        assert result.assistant_configurations_updated == 3
+        assert (result.workflows_updated, result.workflows_skipped) == (1, 1)
+
+    def test_encodes_the_base_name_in_the_path(self, service):
+        with patch("codemie_sdk.utils.http.requests.post") as post:
+            post.return_value = _ok({"data": self._RESULT})
+            service.retire_llm_model("a/b", "model-b")
+
+        assert post.call_args.kwargs["url"].endswith("/v1/admin/llm/a%2Fb/retire")
+
+    def test_retired_status_is_an_enum_value(self):
+        model = AdminLLMModel.model_validate({**_ADMIN_MODEL, "status": "retired"})
+
+        assert model.status is ModelStatus.RETIRED
+
+    def test_status_requests_can_carry_retired(self, service):
+        body = {"data": {"base_name": "model-a", "status": "retired"}}
+        with patch("codemie_sdk.utils.http.requests.put") as put:
+            put.return_value = _ok(body)
+            service.set_llm_model_status("model-a", ModelStatus.RETIRED)
+
+        assert put.call_args.kwargs["json"] == {"status": "retired"}
+        item = LLMModelStatusBulkItem(base_name="model-a", status=ModelStatus.RETIRED)
+        assert item.model_dump() == {"base_name": "model-a", "status": "retired"}
 
 
 class TestGlobalDefault:

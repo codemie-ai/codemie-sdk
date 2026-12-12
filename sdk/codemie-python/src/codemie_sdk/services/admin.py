@@ -11,6 +11,7 @@ from ..models.admin import (
     ApplicationsListResponse,
     GlobalDefaultLLMModel,
     LLMModelStatusBulkItem,
+    LLMModelRetireResult,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
     LocalUserCreateRequest,
@@ -193,6 +194,28 @@ class AdminService:
             "/v1/admin/llm/status/bulk",
             LLMModelStatusBulkResult,
             json_data={"updates": [item.model_dump() for item in updates]},
+        )
+
+    def retire_llm_model(
+        self, base_name: str, target_model: str
+    ) -> LLMModelRetireResult:
+        """Retire a Deprecated model and move its assets to a replacement model.
+
+        Assistants, assistant configurations and workflows that use the model are
+        moved to ``target_model``, and the model status becomes ``retired``, in one
+        transaction. A retired model's status cannot be changed afterwards.
+
+        Args:
+            base_name: Base name of a Deprecated chat model
+            target_model: Base name of an Enabled chat model that receives the assets
+
+        Returns:
+            How many assistants, configurations and workflows were moved or skipped
+        """
+        return self._api.post(
+            f"/v1/admin/llm/{quote(base_name, safe='')}/retire",
+            LLMModelRetireResult,
+            json_data={"target_model": target_model},
         )
 
     def get_global_default_llm_model(self) -> GlobalDefaultLLMModel:
