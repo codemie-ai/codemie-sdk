@@ -218,6 +218,19 @@ class AdminService:
             json_data={"target_model": target_model},
         )
 
+    def reload_llm_models(self) -> str | None:
+        """Reload the models from the LLM proxy without restarting the platform.
+
+        Makes models added to or removed from the proxy known to the platform. Admins
+        only. Each platform instance keeps its own model list, so one call reloads the
+        instance that served it.
+
+        Returns:
+            The message of the response, None when it carries none
+        """
+        response = self._api.get("/v1/admin/llm/reload", dict, wrap_response=False)
+        return (response or {}).get("message")
+
     def get_global_default_llm_model(self) -> GlobalDefaultLLMModel:
         """Get the global default model: the saved choice and the effective one."""
         return self._api.get(

@@ -216,6 +216,23 @@ class TestRetireModel:
         assert item.model_dump() == {"base_name": "model-a", "status": "retired"}
 
 
+class TestReloadModels:
+    def test_gets_the_reload_path_and_returns_the_message(self, service):
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok({"message": "Models reloaded"})
+            result = service.reload_llm_models()
+
+        assert get.call_args.kwargs["url"].endswith("/v1/admin/llm/reload")
+        assert result == "Models reloaded"
+
+    def test_returns_none_when_the_response_has_no_message(self, service):
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = _ok({})
+            result = service.reload_llm_models()
+
+        assert result is None
+
+
 class TestGlobalDefault:
     def test_get_reads_the_unwrapped_body(self, service):
         with patch("codemie_sdk.utils.http.requests.get") as get:
