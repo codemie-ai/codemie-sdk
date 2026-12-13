@@ -411,6 +411,7 @@ class Assistant(AssistantBase):
     headroom_config: HeadroomConfig | None = None
     interactive_enabled: bool = False
     enable_image_generation: bool | None = False
+    image_generation_model: str | None = None
     file_attachment_enabled: bool | None = None
     disabled_context_tools: list[str] = Field(default_factory=list)
     nested_assistants: list[NestedAssistant] | None = Field(
@@ -461,6 +462,7 @@ class AssistantRequestBase(AssistantBase):
     # None (not sent) on requests so an update never resets the stored flag.
     interactive_enabled: bool | None = None
     enable_image_generation: bool | None = None
+    image_generation_model: str | None = None
     file_attachment_enabled: bool | None = None
     disabled_context_tools: list[str] | None = None
 
@@ -575,6 +577,7 @@ class AssistantVersion(BaseModel):
     description: str | None = None
     system_prompt: str
     llm_model_type: str | None = None
+    image_generation_model: str | None = None
     temperature: float | None = None
     top_p: float | None = None
     context: list[Context] = Field(default_factory=list)
