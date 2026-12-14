@@ -72,8 +72,8 @@ def _already_has_budget(
 ) -> ProjectBudgetError:
     return ProjectBudgetError(
         "already_has_budget",
-        f"project already has a budget: {project_name}. Increase, decrease and set total are "
-        "not yet available in this SDK, and phase-1 assign refuses an existing group",
+        f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
+        "Increase, decrease and set total are not yet available in this SDK.",
         project=project_name,
         cause=cause,
     )
