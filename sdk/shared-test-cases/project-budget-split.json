@@ -476,5 +476,19 @@
     "expect": {
       "error": "must be finite"
     }
+  },
+  {
+    "name": "a huge total is accepted and keeps its split",
+    "categories": {
+      "cli": 30
+    },
+    "total": 1000000000000000000000,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
   }
 ]

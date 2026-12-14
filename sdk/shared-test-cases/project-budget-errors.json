@@ -1,0 +1,287 @@
+[
+  {
+    "name": "budget-off 403 is unavailable",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Feature not available",
+        "details": "Budget management is not enabled for this customer.",
+        "help": "Contact your system administrator to enable the 'features:budgetManagement' component."
+      }
+    },
+    "expect": {
+      "kind": "unavailable",
+      "status": 403,
+      "reason": "Feature not available: Budget management is not enabled for this customer."
+    }
+  },
+  {
+    "name": "budget-off wording is matched case-insensitively",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "FEATURE NOT AVAILABLE",
+        "details": "budget MANAGEMENT is off",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unavailable",
+      "status": 403,
+      "reason": "FEATURE NOT AVAILABLE: budget MANAGEMENT is off"
+    }
+  },
+  {
+    "name": "403 on the project list is not remapped",
+    "call": "list",
+    "filter": false,
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Feature not available",
+        "details": "Budget management is not enabled for this customer.",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "role denial naming the project is access_denied",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Access denied",
+        "details": "You do not have permission to access project budgets for 'demo'.",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Access denied: You do not have permission to access project budgets for 'demo'."
+    }
+  },
+  {
+    "name": "maintainer-only denial is access_denied",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Access denied",
+        "details": "This action requires maintainer privileges.",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Access denied: This action requires maintainer privileges."
+    }
+  },
+  {
+    "name": "another feature's feature-not-available 403 is access_denied",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Feature not available",
+        "details": "Project service is not enabled for this customer.",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Feature not available: Project service is not enabled for this customer."
+    }
+  },
+  {
+    "name": "403 with only a message keeps the message as reason",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "Access denied",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Access denied"
+    }
+  },
+  {
+    "name": "403 with a non-JSON body keeps the text as reason",
+    "call": "typed",
+    "status": 403,
+    "body_text": "Forbidden",
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Forbidden"
+    }
+  },
+  {
+    "name": "403 with an unexpected JSON shape is access_denied",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "detail": "Not allowed"
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason_contains": "Not allowed"
+    }
+  },
+  {
+    "name": "enforcement 400 with a filter is unavailable",
+    "call": "list",
+    "filter": true,
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Project budget filtering requires budget enforcement provider configuration",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unavailable",
+      "status": 400,
+      "reason": "Project budget filtering requires budget enforcement provider configuration"
+    }
+  },
+  {
+    "name": "enforcement 400 with a category filter is unavailable",
+    "call": "list",
+    "filter": true,
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Project budget filtering requires budget enforcement provider configuration",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unavailable",
+      "status": 400,
+      "reason": "Project budget filtering requires budget enforcement provider configuration"
+    }
+  },
+  {
+    "name": "enforcement 400 without a filter is unmapped",
+    "call": "list",
+    "filter": false,
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Project budget filtering requires budget enforcement provider configuration",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "other 400 with a filter is unmapped",
+    "call": "list",
+    "filter": true,
+    "status": 400,
+    "body": {
+      "error": {
+        "message": "Invalid sort_by value",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "401 is unmapped",
+    "call": "typed",
+    "status": 401,
+    "body": {
+      "error": {
+        "message": "Not authenticated",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "404 on the existence read is project_not_found",
+    "call": "existence_read",
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "Project not found",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "project_not_found"
+    }
+  },
+  {
+    "name": "404 on a group read is unmapped",
+    "call": "group_read",
+    "status": 404,
+    "body": {
+      "error": {
+        "message": "Project budget group not found",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "409 is unmapped",
+    "call": "typed",
+    "status": 409,
+    "body": {
+      "error": {
+        "message": "Budget name 'demo/cli' already in use",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  },
+  {
+    "name": "500 is unmapped",
+    "call": "typed",
+    "status": 500,
+    "body": {
+      "error": {
+        "message": "Internal error",
+        "details": null,
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "unmapped"
+    }
+  }
+]
