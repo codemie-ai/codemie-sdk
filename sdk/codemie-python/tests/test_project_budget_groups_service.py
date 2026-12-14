@@ -27,6 +27,7 @@ from codemie_sdk.models.project_budget import (
     ProjectBudgetGroup,
     ProjectBudgetMember,
 )
+from codemie_sdk.client.client import CodeMieClient
 from codemie_sdk.services.project import ProjectService
 from codemie_sdk.services.project_budget_groups import ProjectBudgetGroupsService
 
@@ -126,6 +127,30 @@ def service() -> ProjectBudgetGroupsService:
 
 def _patched(api: Api):
     return patch("codemie_sdk.utils.http.requests.get", side_effect=api.get)
+
+
+def test_client_exposes_the_budget_groups_service():
+    with patch("codemie_sdk.client.client.KeycloakCredentials") as credentials:
+        credentials.return_value.get_token.return_value = "t"
+        client = CodeMieClient(
+            auth_server_url="https://auth.example.com",
+            auth_realm_name="realm",
+            codemie_api_domain=_API,
+            auth_client_id="id",
+            auth_client_secret="secret",
+        )
+    assert isinstance(client.project_budget_groups, ProjectBudgetGroupsService)
+
+
+def test_already_has_budget_message_names_increase_decrease_and_set_total(service):
+    api = AssignApi(before=[_group("live")])
+    error, post = _assign(
+        service, api, _response(201, _created_group()), "p", **_ASSIGN
+    )
+    assert error.kind == "already_has_budget"
+    for phrase in ("increase", "decrease", "set total"):
+        assert phrase in str(error).lower()
+    post.assert_not_called()
 
 
 def test_constructor_keeps_three_positional_arguments_and_builds_a_project_service():

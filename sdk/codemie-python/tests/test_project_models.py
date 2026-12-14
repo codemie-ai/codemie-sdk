@@ -187,7 +187,7 @@ class TestSpendFlagsNull:
         assert not row.spend_unavailable
         assert not row.spend_partial
 
-    def test_absent_spend_flags_stay_false(self):
+    def test_absent_spend_flags_are_not_set(self):
         row = ProjectSpendingSummary.model_validate({})
-        assert row.spend_unavailable is False
-        assert row.spend_partial is False
+        assert row.spend_unavailable is None
+        assert row.spend_partial is None
