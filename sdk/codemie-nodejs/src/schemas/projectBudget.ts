@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { z } from 'zod'
+import { z } from "zod";
 
 // Loose objects keep fields the SDK does not model, so a newer platform does not lose data.
 
@@ -28,7 +28,7 @@ export const ProjectBudgetCategorySchema = z.looseObject({
   provider_sync_status: z.string().nullish(),
   budget_reset_at: z.string().nullish(),
   created_at: z.string().nullish(),
-})
+});
 
 export const ProjectBudgetGroupSchema = z.looseObject({
   group_id: z.string(),
@@ -45,12 +45,12 @@ export const ProjectBudgetGroupSchema = z.looseObject({
   notification_owner_email: z.string().nullish(),
   soft_limit_notify_once: z.boolean().optional(),
   soft_limit_notification_enabled: z.boolean().optional(),
-})
+});
 
 export const ProjectBudgetGroupListSchema = z.looseObject({
   items: z.array(ProjectBudgetGroupSchema),
-  total: z.number().optional(),
-})
+  total: z.number().default(0),
+});
 
 export const ProjectBudgetMemberSchema = z.looseObject({
   user_id: z.string(),
@@ -59,11 +59,11 @@ export const ProjectBudgetMemberSchema = z.looseObject({
   allocated_max_budget: z.number(),
   sync_status: z.string().nullable(),
   budget_id: z.string().nullish(),
-})
+});
 
 export const ProjectBudgetMembersResponseSchema = z.looseObject({
   data: z.array(ProjectBudgetMemberSchema),
-})
+});
 
 /** Response of the reset and rebalance actions: the group as the platform now holds it. */
-export const ProjectBudgetActionResponseSchema = ProjectBudgetGroupSchema
+export const ProjectBudgetActionResponseSchema = ProjectBudgetGroupSchema;

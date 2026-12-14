@@ -74,25 +74,38 @@ export interface ProjectBudgetMembersResponse {
 
 export type ProjectBudgetErrorKind =
   | "invalid_request"
-  | "project_not_found"
   | "no_budget"
   | "already_has_budget"
   | "multiple_active_groups"
   | "not_found_at_read_time"
-  | "outcome_unknown";
+  | "outcome_unknown"
+  | "unavailable"
+  | "access_denied";
 
 export interface ProjectBudgetErrorOptions {
   project?: string;
   cause?: unknown;
   causes?: unknown[];
+  status?: number;
+  reason?: string;
+  /** true or false when the project's ungrouped budgets were checked; undefined when the check could not decide. */
+  has_ungrouped_budgets?: boolean;
 }
 
-/** Error raised by the project budget operations; `kind` is the only discriminator. */
+/**
+ * Error raised by the project budget operations; `kind` is the only discriminator.
+ * `reason` is the platform's own text (its message, then its details) for the kinds mapped from
+ * an HTTP answer. `has_ungrouped_budgets` is undefined when the check for budgets outside any
+ * group could not decide, which is not the same as false.
+ */
 export class ProjectBudgetError extends Error {
   readonly kind: ProjectBudgetErrorKind;
   readonly project?: string;
   readonly cause?: unknown;
   readonly causes?: unknown[];
+  readonly status?: number;
+  readonly reason?: string;
+  readonly has_ungrouped_budgets?: boolean;
 
   constructor(
     kind: ProjectBudgetErrorKind,
@@ -105,6 +118,9 @@ export class ProjectBudgetError extends Error {
     this.project = options.project;
     this.cause = options.cause;
     this.causes = options.causes;
+    this.status = options.status;
+    this.reason = options.reason;
+    this.has_ungrouped_budgets = options.has_ungrouped_budgets;
     Object.setPrototypeOf(this, ProjectBudgetError.prototype);
   }
 }
