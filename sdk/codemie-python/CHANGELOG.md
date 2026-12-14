@@ -16,7 +16,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 
 ### Added
 
-- `include_spending` on `list_projects` and `get_project_detail`. It is off by default: the platform computes spend once per reset period for each project on the page, up to 100 projects. A `spending` section that is `None` means "not provided". It cannot be told apart from "no access" or "budget management is off".
+- `include_spending` on `list_projects` and `get_project_detail`. It is off by default. When it is set, each project row on the page asks the platform for a spending summary. A `spending` section that is `None` means "not provided". It cannot be told apart from "no access" or "budget management is off".
 - `ProjectDetailResponse.spending` and `.spending_widget`. New models, exported from `codemie_sdk`: `ProjectSpendingSummary`, `ProjectSpendingDetail`, `ProjectSpendingWidget`, `SpendingWidgetColumn`, `SpendingWidgetRow`, `SpendingWidgetData`, `SpendAnnotations`.
 - Typed methods on `ProjectBudgetGroupsService` (`client.project_budget_groups`), which address a project by name with the caller's own token:
   - `get_budget(project_name)` returns the active budget group.
@@ -34,7 +34,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - Other `ProjectService` methods still build unencoded `/v1/projects/{name}...` paths: `get_project_detail` (so `project_exists` too), `update_project`, `delete_project`, the allowed-models calls, the user model override calls, `transfer_ownership`, the user assignment calls and the CSV import calls. A project name with a reserved character fails there as before. The typed `project_budget_groups` methods encode the name.
 - The SDK sets no request timeout on the budget calls, and the latency of `reset` and `rebalance` is unmeasured. A timed-out reset or rebalance POST propagates as the API error without a read-back, although the action may have been applied.
 - A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with the message "project has budgets outside any budget group" and the platform reason, and `has_ungrouped_budgets` set to true. Any other failure except a 403 keeps its type and status, with a note appended to its message. A 403 is unchanged.
-- Any 409 on the `assign` create is reported as "already has a budget", because the platform gives no code to tell conflicts apart.
-- Every budget action reads the whole group history of the project until the platform offers an active-only filter.
+- A 409 on the `assign` create is reported as `already_has_budget`.
+- Every budget action reads the project's full group list, removed groups included, and picks the active one. The SDK sends no active-only filter.
 - Increase, decrease and set total are not available.
 - `assign` makes one extra project-list read before the create when the project has no active group. A budget outside any group whose category the request names is refused before the create (`already_has_budget`, `has_ungrouped_budgets` true), so no create is sent.
