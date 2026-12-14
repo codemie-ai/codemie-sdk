@@ -198,5 +198,5 @@ def test_list_parses_budget_spend_flags(service):
 
     assert item.budgets[0].current_spending == 0.5
     assert item.budgets[0].spend_partial is True
-    assert item.budgets[0].spend_unavailable is False
+    assert item.budgets[0].spend_unavailable is None
     assert item.budgets[0].spend_missing_amount == 1.5
