@@ -3,7 +3,10 @@ import { KeycloakCredentials } from "../../../src/auth/credentials";
 import { CodeMieClient } from "../../../src/client/client";
 import { ApiError, NotFoundError } from "../../../src/exceptions";
 import { ProjectBudgetError } from "../../../src/models/projectBudget";
-import { ProjectBudgetGroupService } from "../../../src/services/projectBudgetGroups";
+import {
+  type ProjectBudgetAssignInput,
+  ProjectBudgetGroupService,
+} from "../../../src/services/projectBudgetGroups";
 import { ApiRequestHandler } from "../../../src/utils/http";
 
 jest.mock("../../../src/utils/http", () => ({
@@ -1163,6 +1166,101 @@ describe("ProjectBudgetGroupService", () => {
       api.get.mockRejectedValue(zodFailure);
 
       expect(await caught(service.getBudget("p"))).toBe(zodFailure);
+    });
+  });
+
+  describe("assign with amounts", () => {
+    const noCalls = () => {
+      expect(api.get).not.toHaveBeenCalled();
+      expect(api.post).not.toHaveBeenCalled();
+    };
+
+    it("posts the sum as total and the percentages, with no amount fields", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      const result = await service.assign("p", {
+        budget_duration: "30d",
+        category_amounts: { platform: 1400, cli: 600 },
+      });
+
+      expect(result.outcome).toBe("created");
+      expect(api.post).toHaveBeenCalledTimes(1);
+      const body = api.post.mock.calls[0][1];
+      expect(body).toEqual({
+        project_name: "p",
+        name: "p",
+        total_amount: 2000,
+        budget_duration: "30d",
+        categories: { platform: { pct: 70 }, cli: { pct: 30 } },
+      });
+      expect(body).not.toHaveProperty("category_amounts");
+    });
+
+    it("keeps a given total that matches the sum", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      await service.assign("p", {
+        total_amount: 2000,
+        budget_duration: "30d",
+        category_amounts: { platform: 1400, cli: 600 },
+      });
+
+      expect(api.post.mock.calls[0][1]).toMatchObject({ total_amount: 2000 });
+    });
+
+    it("rejects a given total that differs from the sum before any HTTP call", async () => {
+      const err = await caught(
+        service.assign("p", {
+          total_amount: 1500,
+          budget_duration: "30d",
+          category_amounts: { platform: 1000, cli: 600 },
+        }),
+      );
+
+      expect(err.kind).toBe("invalid_request");
+      expect(err.message).toContain("does not match the sum");
+      noCalls();
+    });
+
+    it.each([
+      ["platform left out", { cli: 500 }, "nothing left for platform"],
+      ["a zero amount", { platform: 100, cli: 0 }, "must be positive"],
+      ["a negative amount", { platform: 100, cli: -5 }, "must be positive"],
+      ["a NaN amount", { platform: Number.NaN, cli: 10 }, "must be finite"],
+      ["an infinite amount", { platform: Number.POSITIVE_INFINITY }, "must be finite"],
+      ["an unknown category", { platform: 100, gpu: 10 }, "unknown category"],
+    ])("rejects %s before any HTTP call", async (_label, amounts, message) => {
+      const err = await caught(
+        service.assign("p", { budget_duration: "30d", category_amounts: amounts }),
+      );
+
+      expect(err.kind).toBe("invalid_request");
+      expect(err.message).toContain(message);
+      noCalls();
+    });
+
+    it("rejects amounts together with percentages before any HTTP call", async () => {
+      const err = await caught(
+        service.assign("p", {
+          budget_duration: "30d",
+          categories: { cli: 30 },
+          category_amounts: { platform: 1400, cli: 600 },
+        }),
+      );
+
+      expect(err.message).toContain("mutually exclusive");
+      noCalls();
+    });
+
+    it("needs a total when no amounts are given", async () => {
+      const err = await caught(
+        service.assign("p", { budget_duration: "30d" } as unknown as ProjectBudgetAssignInput),
+      );
+
+      expect(err.kind).toBe("invalid_request");
+      noCalls();
     });
   });
 

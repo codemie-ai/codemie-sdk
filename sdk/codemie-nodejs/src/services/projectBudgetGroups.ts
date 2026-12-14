@@ -28,7 +28,7 @@ import {
   ProjectBudgetMembersResponseSchema,
 } from "../schemas/projectBudget";
 import { ApiRequestHandler } from "../utils/http";
-import { activeGroup, resolveSplit, validateAssign } from "../utils/projectBudgetRules";
+import { activeGroup, resolveAssign } from "../utils/projectBudgetRules";
 import { ProjectService } from "./project";
 import { mapBudgetError } from "./projectBudgetErrors";
 
@@ -42,10 +42,16 @@ const enc = (v: string): string => {
 
 /** Input of `assign`: a total, a duration and optional percentages; no amounts. */
 export interface ProjectBudgetAssignInput {
-  total_amount: number;
+  /** Total budget. May be left out only with `category_amounts`, where the total is their sum. */
+  total_amount?: number;
   budget_duration: string;
-  /** Percentage per category; an unnamed remainder goes to `platform`. */
+  /** Percentage per category; an unnamed remainder goes to `platform`. Not with `category_amounts`. */
   categories?: ProjectBudgetSplit;
+  /**
+   * Amount per category. The total is their sum, and `platform` must be named, since an unnamed
+   * part of the total would otherwise be left for it. Not with `categories`.
+   */
+  category_amounts?: ProjectBudgetSplit;
   /** Group name; defaults to the project name. */
   name?: string;
   /** Optional description; omitted from the request unless given. */
@@ -246,8 +252,12 @@ export class ProjectBudgetGroupService {
     project: string,
     input: ProjectBudgetAssignInput,
   ): Promise<ProjectBudgetAssignResult> {
-    validateAssign(input.total_amount, input.budget_duration);
-    const split = resolveSplit(input.categories);
+    const { total, split } = resolveAssign(
+      input.total_amount,
+      input.budget_duration,
+      input.categories,
+      input.category_amounts,
+    );
     ensureProjectName(project);
     const name = input.name ?? project;
 
@@ -271,7 +281,7 @@ export class ProjectBudgetGroupService {
     const body: Record<string, unknown> = {
       project_name: project,
       name,
-      total_amount: input.total_amount,
+      total_amount: total,
       budget_duration: input.budget_duration,
       categories,
     };
@@ -294,7 +304,7 @@ export class ProjectBudgetGroupService {
       }
       return this.settleFailedCreate(project, createError, {
         name,
-        total_amount: input.total_amount,
+        total_amount: total,
         budget_duration: input.budget_duration,
         categories: requested,
       });
