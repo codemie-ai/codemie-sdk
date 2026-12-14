@@ -171,12 +171,19 @@ def test_resolve_amounts_sums_the_amounts_into_the_total():
     )
 
 
-@pytest.mark.parametrize("total", [2000, 1999.99, 2000.01])
-def test_resolve_amounts_refuses_a_given_total(total):
+def test_resolve_amounts_keeps_a_given_total_equal_to_the_sum():
+    assert resolve_amounts({"platform": 1400, "cli": 600}, 2000) == (
+        2000,
+        {"platform": 70.0, "cli": 30.0},
+    )
+
+
+@pytest.mark.parametrize("total", [1999.99, 2000.01])
+def test_resolve_amounts_refuses_a_given_total_that_differs_from_the_sum(total):
     with pytest.raises(ProjectBudgetError) as caught:
         resolve_amounts({"platform": 1400, "cli": 600}, total)
     assert caught.value.kind == "invalid_request"
-    assert "leave total_amount out" in str(caught.value)
+    assert "does not match the sum" in str(caught.value)
 
 
 def test_a_non_numeric_amount_is_not_finite():

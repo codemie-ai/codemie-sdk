@@ -236,8 +236,8 @@ class ProjectBudgetGroupsService:
         """Create the budget group of a project from a total, a duration and a split.
 
         The split is either percentages (``categories``) or amounts (``category_amounts``), never
-        both. With amounts the total is their sum: pass ``total_amount`` as None. A given total is
-        refused with ``invalid_request``, even when it equals the sum. Platform must be named among the amounts. An unnamed
+        both. With amounts the total is their sum: pass ``total_amount`` as None, or the sum. Any other given
+        total is refused with ``invalid_request``. Platform must be named among the amounts. An unnamed
         remainder of percentages goes to ``platform``; no split means 100% ``platform``. Order:
         local validation (zero HTTP calls on failure), project existence check, active group check
         (an existing group is refused), then, only when no group is active, one project-list read

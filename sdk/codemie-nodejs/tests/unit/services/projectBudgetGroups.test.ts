@@ -1141,17 +1141,32 @@ describe("ProjectBudgetGroupService", () => {
       expect(body).not.toHaveProperty("category_amounts");
     });
 
-    it.each([2000, 1500])("refuses a given total of %i before any HTTP call", async (total) => {
+    it("keeps a given total that equals the sum of the amounts", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      await service.assign("p", {
+        total_amount: 2000,
+        budget_duration: "30d",
+        category_amounts: { platform: 1400, cli: 600 },
+      });
+
+      expect(api.post.mock.calls[0][1]).toMatchObject({ total_amount: 2000 });
+    });
+
+    it("refuses a given total that differs from the sum, showing both numbers, before any HTTP call", async () => {
       const err = await caught(
         service.assign("p", {
-          total_amount: total,
+          total_amount: 1500,
           budget_duration: "30d",
           category_amounts: { platform: 1400, cli: 600 },
         }),
       );
 
       expect(err.kind).toBe("invalid_request");
-      expect(err.message).toContain("leave total_amount out");
+      expect(err.message).toContain("1500");
+      expect(err.message).toContain("2000");
+      expect(err.message).toContain("does not match the sum");
       noCalls();
     });
 

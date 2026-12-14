@@ -100,7 +100,7 @@ def resolve_amounts(
     """Resolve per-category amounts into the total and a percentage split.
 
     The total is the sum of the amounts, rounded to 9 decimals. A total given with amounts is
-    refused, so the total has one source. Platform must be named, because the total is the sum:
+    accepted only when it equals that sum. Platform must be named, because the total is the sum:
     an unnamed platform would get nothing.
 
     Raises:
@@ -119,7 +119,10 @@ def resolve_amounts(
     if total is not None:
         if not _is_finite(total):
             raise _invalid("total must be finite")
-        raise _invalid("total is the sum of category_amounts: leave total_amount out")
+        if _round9(total - amount_sum) != 0:
+            raise _invalid(
+                f"total {_fmt(total)} does not match the sum of the amounts {_fmt(amount_sum)}"
+            )
     if "platform" not in amounts:
         raise _invalid(
             "nothing left for platform: name platform among the amounts, the total is their sum"

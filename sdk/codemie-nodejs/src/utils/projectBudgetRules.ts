@@ -83,7 +83,7 @@ export function resolveSplit(categories?: Record<string, number> | null): Record
 
 /**
  * Resolve a split given as percentages or as amounts (not both). Amounts are the only source of
- * the total: it is their sum. A total given with amounts is refused, so the total has one source.
+ * the total: it is their sum. A total given with amounts is accepted only when it equals that sum.
  * Each amount becomes a percentage of the sum, then goes through `resolveSplit`, so the same
  * rules apply. An empty amount map is treated as absent by the caller.
  */
@@ -116,7 +116,9 @@ export function resolveAmounts(
     if (typeof totalAmount !== "number" || !Number.isFinite(totalAmount)) {
       throw invalid("total must be finite");
     }
-    throw invalid("total is the sum of category_amounts: leave total_amount out");
+    if (round9(totalAmount - total) !== 0) {
+      throw invalid(`total ${totalAmount} does not match the sum of the amounts ${total}`);
+    }
   }
   if (!("platform" in categoryAmounts)) {
     throw invalid(

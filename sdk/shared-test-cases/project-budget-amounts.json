@@ -36,7 +36,7 @@
     }
   },
   {
-    "name": "a total given with amounts is refused even when it matches the sum",
+    "name": "a total equal to the sum of the amounts is kept",
     "total": 2000,
     "categories": null,
     "category_amounts": {
@@ -45,7 +45,11 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "leave total_amount out"
+      "total": 2000,
+      "split": {
+        "platform": 70.0,
+        "cli": 30.0
+      }
     }
   },
   {
@@ -162,7 +166,7 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "leave total_amount out"
+      "error": "does not match the sum"
     }
   },
   {
@@ -175,7 +179,7 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "leave total_amount out"
+      "error": "does not match the sum"
     }
   },
   {
@@ -224,7 +228,7 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "leave total_amount out"
+      "error": "does not match the sum"
     }
   },
   {
