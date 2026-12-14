@@ -2,18 +2,15 @@
 
 Changes to the `codemie-sdk` npm package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-This file is kept by hand. `docs/RELEASING.md` does not say that a release reads it.
-
 ## Unreleased (intended for 0.2.0)
 
-The package is below 1.0, so the breaking changes below ship in a minor version. The base version in `package.json` is still 0.1.0; raise it when you start the 0.2.0 line, as `docs/RELEASING.md` describes.
+The package is below 1.0, so the breaking changes below ship in a minor version.
 
 ### Breaking
 
 - `ProjectListItem.spending` is now a `ProjectSpendingSummary` object (`current_spending`, `budget_limit`, `total_percent`, `spend_unavailable`, `spend_partial`, `spend_missing_amount`). It was typed as a number, which did not match the platform response.
 - The top-level `ProjectListItem.current_spending` is removed. The platform list item has no such field; read `spending.current_spending`.
 - `ProjectBudgetItem` gains the optional spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
-
 - `listProjects` with `has_assigned_budgets` or `budget_category` throws a `ProjectBudgetError` (`kind: "unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
 
 ### Added

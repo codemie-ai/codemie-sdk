@@ -151,7 +151,7 @@ export class ProjectBudgetGroupService {
 
   private async readMembers(group: ProjectBudgetGroup): Promise<ProjectBudgetMember[]> {
     const rows: ProjectBudgetMember[] = [];
-    for (const category of group.categories ?? []) {
+    for (const category of group.categories) {
       const response = ProjectBudgetMembersResponseSchema.parse(
         await this.api.get<unknown>(`${BUDGETS_PATH}/${enc(category.budget_id)}/members`),
       );

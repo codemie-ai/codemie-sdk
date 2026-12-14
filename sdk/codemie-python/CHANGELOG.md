@@ -2,11 +2,9 @@
 
 Changes to the `codemie-sdk-python` package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-This file is kept by hand. `docs/RELEASING.md` does not say that a release reads it.
-
 ## Unreleased (intended for 0.2.0)
 
-The package is below 1.0, so the breaking changes below ship in a minor version. The base version in `pyproject.toml` is still 0.1.0; raise it when you start the 0.2.0 line, as `docs/RELEASING.md` describes.
+The package is below 1.0, so the breaking changes below ship in a minor version.
 
 ### Breaking
 
@@ -14,7 +12,6 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - `ProjectListItem.budgets` defaults to `None` when the platform omits it. It defaulted to `[]`, which looked the same as "no budgets".
 - `ProjectBudgetItem` gains the spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
 - `get_project_detail` and `project_exists` percent-encode the project name in the request path. Names with `/`, `?`, `#` or a space used to produce a wrong URL. A name that already contains an escape such as `%20` is now encoded again.
-
 - `list_projects` with `has_assigned_budgets=True` or `budget_category` raises `ProjectBudgetError` (`kind="unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
 - The spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount` on the project spend models default to `None` when the platform omits them. They defaulted to `False`. The cost center and user models keep `False`.
 
