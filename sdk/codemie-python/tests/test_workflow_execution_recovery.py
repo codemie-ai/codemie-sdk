@@ -148,5 +148,18 @@ def test_abort_puts_to_abort_endpoint(status):
     api = MagicMock()
     api.put.return_value = {"execution_id": "x1", "overall_status": status}
     result = WorkflowExecutionService(api, "wf-1").abort("x1")
-    api.put.assert_called_once_with("/v1/workflows/wf-1/executions/x1/abort", dict)
+    api.put.assert_called_once_with(
+        "/v1/workflows/wf-1/executions/x1/abort", dict, json_data={}
+    )
     assert result == {"execution_id": "x1", "overall_status": status}
+
+
+@pytest.mark.parametrize("status", ["NEEDS_TRIAGE", "RECOVERING"])
+def test_abort_through_real_handler_sends_request_and_parses_body(status):
+    body = {"execution_id": "x1", "overall_status": status}
+    with patch("requests.put", return_value=_response(200, body)) as put:
+        result = _service().abort("x1")
+    assert put.call_args.kwargs["url"].endswith(
+        "/v1/workflows/wf-1/executions/x1/abort"
+    )
+    assert result == body
