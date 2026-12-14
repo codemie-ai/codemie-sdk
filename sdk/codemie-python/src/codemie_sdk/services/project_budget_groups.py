@@ -121,7 +121,7 @@ class ProjectBudgetGroupsService:
             api_domain: Base URL for the CodeMie API
             token: Authentication token
             verify_ssl: Whether to verify SSL certificates
-            project_service: Service used for the project existence check of the typed
+            project_service: Service used for the project-list read of the typed
                 methods; built from the same arguments when omitted
         """
         self._api = ApiRequestHandler(api_domain, token, verify_ssl)
@@ -333,7 +333,10 @@ class ProjectBudgetGroupsService:
                 "invalid_request", "project name must be a non-empty string"
             )
         try:
-            self._projects.get_project_detail(project_name)
+            self._api.get(
+                f"/v1/projects/{quote(project_name, safe='')}",
+                response_model=requests.Response,
+            )
         except requests.exceptions.HTTPError as error:
             if error.response is not None and error.response.status_code == 404:
                 raise NotFoundError("Project", project_name) from error

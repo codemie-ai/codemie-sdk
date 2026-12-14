@@ -15,7 +15,6 @@
 """Project management service for the CodeMie SDK."""
 
 from typing import Literal
-from urllib.parse import quote
 from uuid import UUID
 
 import requests
@@ -214,7 +213,7 @@ class ProjectService:
             HTTPException: If project not found or user doesn't have access (404)
         """
         return self._api.get(
-            f"/v1/projects/{quote(project_name, safe='')}",
+            f"/v1/projects/{project_name}",
             response_model=ProjectDetailResponse,
             params={"include_spending": True} if include_spending else None,
         )

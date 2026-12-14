@@ -684,6 +684,14 @@ describe("ProjectBudgetGroupService", () => {
         expect(api.get).toHaveBeenCalledWith(GROUPS, { project_name: name });
       },
     );
+
+    it("encodes a name with a space and a slash in the detail path", async () => {
+      routeGets([group("live")]);
+
+      await service.getBudget("team a/b");
+
+      expect(api.get.mock.calls[0][0]).toBe("/v1/projects/team%20a%2Fb");
+    });
   });
 
   describe("budgets outside any group", () => {

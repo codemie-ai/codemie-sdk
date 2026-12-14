@@ -62,10 +62,10 @@ def test_project_exists_raises_on_connection_error(service):
 
 
 _NAMES = [
-    ("a/b", "a%2Fb"),
-    ("a?b", "a%3Fb"),
-    ("a#b", "a%23b"),
-    ("a b", "a%20b"),
+    ("a/b", "a/b"),
+    ("a?b", "a?b"),
+    ("a#b", "a#b"),
+    ("a b", "a b"),
 ]
 
 
@@ -73,28 +73,24 @@ def _called_url(call):
     return call.kwargs["url"]
 
 
-@pytest.mark.parametrize(("name", "encoded"), _NAMES)
-def test_get_project_detail_encodes_the_name_in_the_path(service, name, encoded):
+@pytest.mark.parametrize(("name", "path"), _NAMES)
+def test_get_project_detail_sends_the_name_unencoded(service, name, path):
     with patch(
         "codemie_sdk.utils.http.requests.get", return_value=_response(200)
     ) as get:
         service.get_project_detail(name)
 
-    assert (
-        _called_url(get.call_args) == f"https://api.example.com/v1/projects/{encoded}"
-    )
+    assert _called_url(get.call_args) == f"https://api.example.com/v1/projects/{path}"
 
 
-@pytest.mark.parametrize(("name", "encoded"), _NAMES)
-def test_project_exists_encodes_the_name_in_the_path(service, name, encoded):
+@pytest.mark.parametrize(("name", "path"), _NAMES)
+def test_project_exists_sends_the_name_unencoded(service, name, path):
     with patch(
         "codemie_sdk.utils.http.requests.get", return_value=_response(200)
     ) as get:
         assert service.project_exists(name) is True
 
-    assert (
-        _called_url(get.call_args) == f"https://api.example.com/v1/projects/{encoded}"
-    )
+    assert _called_url(get.call_args) == f"https://api.example.com/v1/projects/{path}"
 
 
 def test_get_project_detail_sends_include_spending_only_when_true(service):

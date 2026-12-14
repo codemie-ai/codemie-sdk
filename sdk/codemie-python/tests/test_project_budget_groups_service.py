@@ -253,6 +253,16 @@ def test_names_reach_the_wire_encoded_for_detail_path_and_group_query(service, n
     assert api.group_calls() == [(_GROUPS, {"project_name": name})]
 
 
+def test_typed_method_encodes_a_name_with_a_space_and_a_slash_in_the_detail_path(
+    service,
+):
+    api = Api()
+    with _patched(api):
+        service.get_budget("team a/b")
+
+    assert api.gets[0][0] == f"{_API}/v1/projects/team%20a%2Fb"
+
+
 def test_group_list_query_is_encoded_by_requests():
     prepared = requests.Request(
         "GET", _GROUPS, params={"project_name": "a/b?c#d e"}
