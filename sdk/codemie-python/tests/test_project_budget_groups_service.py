@@ -225,15 +225,18 @@ def test_group_list_query_is_encoded_by_requests():
     assert prepared.url == f"{_GROUPS}?project_name=a%2Fb%3Fc%23d+e"
 
 
-def test_403_from_the_list_propagates_unchanged(service):
+def test_403_from_the_list_is_access_denied_with_the_status_and_cause(service):
     api = Api(groups_status=403)
-    with _patched(api), pytest.raises(requests.exceptions.HTTPError) as caught:
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
         service.get_budget("p")
 
-    assert caught.value.response.status_code == 403
+    assert caught.value.kind == "access_denied"
+    assert caught.value.status == 403
+    assert caught.value.project == "p"
+    assert isinstance(caught.value.cause, requests.exceptions.HTTPError)
 
 
-@pytest.mark.parametrize("status", [401, 403, 500])
+@pytest.mark.parametrize("status", [401, 500])
 def test_non_404_detail_errors_propagate_unchanged_and_skip_the_group_call(
     service, status
 ):
@@ -242,6 +245,16 @@ def test_non_404_detail_errors_propagate_unchanged_and_skip_the_group_call(
         service.get_budget("p")
 
     assert caught.value.response.status_code == status
+    assert api.group_calls() == []
+
+
+def test_403_on_the_project_read_is_access_denied_with_zero_group_calls(service):
+    api = Api(detail=403)
+    with _patched(api), pytest.raises(ProjectBudgetError) as caught:
+        service.get_budget("p")
+
+    assert caught.value.kind == "access_denied"
+    assert caught.value.status == 403
     assert api.group_calls() == []
 
 
@@ -289,16 +302,18 @@ def test_remove_deletes_the_active_group_by_encoded_id_and_returns_none(service)
     assert delete.call_args.kwargs["url"] == f"{_GROUPS}/g%2F1%3Fx%23y%20z"
 
 
-def test_remove_403_propagates_unchanged(service):
+def test_remove_403_is_access_denied(service):
     api = Api()
     with (
         _patched(api),
         patch("codemie_sdk.utils.http.requests.delete", return_value=_response(403)),
-        pytest.raises(requests.exceptions.HTTPError) as caught,
+        pytest.raises(ProjectBudgetError) as caught,
     ):
         service.remove("p")
 
-    assert caught.value.response.status_code == 403
+    assert caught.value.kind == "access_denied"
+    assert caught.value.status == 403
+    assert caught.value.project == "p"
 
 
 def test_remove_then_list_with_the_removed_group_then_get_budget_is_no_budget(service):
@@ -709,7 +724,7 @@ def test_create_error_is_kept_as_the_cause_when_the_outcome_is_an_error(service)
     assert error.cause.response.status_code == 502
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+@pytest.mark.parametrize("status", [400, 401, 404, 422])
 def test_a_create_refused_with_4xx_propagates_the_platform_error_with_no_read(
     service, status
 ):
@@ -723,14 +738,17 @@ def test_a_create_refused_with_4xx_propagates_the_platform_error_with_no_read(
     assert len(api.group_calls()) == 1  # only the pre-create read, none after it
 
 
-def test_a_create_refused_by_the_http_layer_surfaces_the_http_error(service):
+def test_a_create_refused_with_403_is_access_denied_with_no_read(service):
     api = AssignApi(after=[_created_group()])
-    error, post = _assign(service, api, _response(403), "p", **_ASSIGN)
+    refusal = requests.exceptions.HTTPError("403", response=_response(403))
+    error, post = _assign(service, api, refusal, "p", **_ASSIGN)
 
-    assert isinstance(error, requests.exceptions.HTTPError)
-    assert error.response.status_code == 403
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "access_denied"
+    assert error.status == 403
+    assert error.cause is refusal
     assert post.call_count == 1
-    assert len(api.group_calls()) == 1
+    assert len(api.group_calls()) == 1  # only the pre-create read, none after it
 
 
 def test_assign_remove_assign_again_then_get_budget_returns_the_new_group(service):
@@ -948,12 +966,15 @@ def test_action_without_a_budget_is_no_budget_and_makes_no_post(service, action)
 
 
 @pytest.mark.parametrize("action", _ACTIONS)
-def test_action_post_error_propagates_unchanged_with_no_member_read(service, action):
+def test_action_post_403_is_access_denied_with_no_member_read(service, action):
     post_error = requests.exceptions.HTTPError("403 Forbidden", response=_response(403))
     api = ActionApi()
     error, post = _act(service, api, action, post_error)
 
-    assert error is post_error
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "access_denied"
+    assert error.status == 403
+    assert error.cause is post_error
     assert post.call_count == 1
     assert api.member_urls() == []
 

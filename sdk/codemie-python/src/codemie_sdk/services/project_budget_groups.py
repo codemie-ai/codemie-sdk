@@ -1,5 +1,7 @@
 """Project budget groups service for the CodeMie SDK."""
 
+import functools
+from typing import Any, Callable, TypeVar
 from urllib.parse import quote
 
 import requests
@@ -16,6 +18,7 @@ from ..models.project_budget import (
 )
 from ..utils import ApiRequestHandler, TokenSource
 from .project import ProjectService
+from .project_budget_errors import map_typed_error
 from .project_budget_rules import (
     active_group,
     resolve_split,
@@ -24,6 +27,28 @@ from .project_budget_rules import (
 
 _GROUPS_PATH = "/v1/admin/project-budget-groups"
 _BUDGETS_PATH = "/v1/admin/project-budgets"
+
+_Method = TypeVar("_Method", bound=Callable[..., Any])
+
+
+def _maps_platform_errors(method: _Method) -> _Method:
+    """Translate a platform 403 of a typed call into ``unavailable`` or ``access_denied``."""
+
+    @functools.wraps(method)
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return method(self, *args, **kwargs)
+        except ProjectBudgetError:
+            raise
+        except requests.exceptions.HTTPError as error:
+            mapped = map_typed_error(error)
+            if mapped is None:
+                raise
+            project = args[0] if args else kwargs.get("project_name")
+            mapped.project = project if isinstance(project, str) else None
+            raise mapped from error
+
+    return wrapper  # type: ignore[return-value]
 
 
 def _already_has_budget(
@@ -80,6 +105,7 @@ class ProjectBudgetGroupsService:
             api_domain, token, verify_ssl
         )
 
+    @_maps_platform_errors
     def get_budget(self, project_name: str) -> ProjectBudgetGroup:
         """Get the active budget group of a project.
 
@@ -91,6 +117,7 @@ class ProjectBudgetGroupsService:
         """
         return self._resolve(project_name)
 
+    @_maps_platform_errors
     def get_members(self, project_name: str) -> list[ProjectBudgetMember]:
         """Get the members of every category budget of the active group.
 
@@ -103,6 +130,7 @@ class ProjectBudgetGroupsService:
         """
         return self._read_members(self._resolve(project_name))
 
+    @_maps_platform_errors
     def reset(self, project_name: str) -> ProjectBudgetActionResult:
         """Reset the spend counters of the active budget group, then read its members.
 
@@ -125,6 +153,7 @@ class ProjectBudgetGroupsService:
         """
         return self._act(project_name, "reset")
 
+    @_maps_platform_errors
     def rebalance(self, project_name: str) -> ProjectBudgetActionResult:
         """Rebalance the member allocations of the active budget group, then read its members.
 
@@ -176,6 +205,7 @@ class ProjectBudgetGroupsService:
             members.extend(ProjectBudgetMembersResponse.model_validate(response).data)
         return members
 
+    @_maps_platform_errors
     def remove(self, project_name: str) -> None:
         """Remove (soft-delete) the active budget group of a project.
 
@@ -193,6 +223,7 @@ class ProjectBudgetGroupsService:
             wrap_response=False,
         )
 
+    @_maps_platform_errors
     def assign(
         self,
         project_name: str,

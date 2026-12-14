@@ -44,6 +44,7 @@ from ..models.project import (
     UserModelOverrideResponse,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
+from .project_budget_errors import map_list_error
 
 
 class ProjectService:
@@ -175,12 +176,20 @@ class ProjectService:
                 self._cost_center_id(item) for item in cost_center_ids
             ]
 
-        return self._api.get(
-            "/v1/projects",
-            response_model=PaginatedProjectListResponse,
-            params=params,
-            wrap_response=False,
-        )
+        try:
+            return self._api.get(
+                "/v1/projects",
+                response_model=PaginatedProjectListResponse,
+                params=params,
+                wrap_response=False,
+            )
+        except requests.exceptions.HTTPError as error:
+            mapped = map_list_error(
+                error, filtered=bool(has_assigned_budgets or budget_category)
+            )
+            if mapped is None:
+                raise
+            raise mapped from error
 
     def get_project_detail(
         self,
