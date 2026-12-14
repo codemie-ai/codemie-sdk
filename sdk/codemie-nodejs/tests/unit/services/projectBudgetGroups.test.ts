@@ -936,16 +936,16 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.has_ungrouped_budgets).toBe(false);
     });
 
-    it("searches by the display name when the project has one", async () => {
-      routeWithList([], listPage([row("p", [])]), {
-        name: "p",
-        display_name: "Project P",
-        members: [],
-      });
+    it.each([
+      ["a display name", { name: "p", display_name: "Project P", members: [] }],
+      ["no display name", { name: "p", display_name: null, members: [] }],
+    ])("searches the technical name for a project with %s", async (_label, detail) => {
+      routeWithList([], listPage([row("p", [])]), detail);
 
       await caught(service.getBudget("p"));
 
-      expect(listReads()[0][1]).toMatchObject({ search: "Project P" });
+      expect(listReads()).toHaveLength(1);
+      expect(listReads()[0][1]).toMatchObject({ search: "p" });
     });
 
     it("matches the project by exact name, not by another row of the page", async () => {
@@ -1001,6 +1001,86 @@ describe("ProjectBudgetGroupService", () => {
 
       expect(result.group_id).toBe("live");
       expect(listReads()).toHaveLength(0);
+    });
+
+    it.each(Object.keys(methods))(
+      "%s keeps the plain message and a false flag when the project has no budgets",
+      async (method) => {
+        routeWithList([], listPage([row("p", [])]));
+
+        const err = await caught(methods[method](service));
+
+        expect(err.kind).toBe("no_budget");
+        expect(err.message).toBe("project has no budget: p");
+        expect(err.has_ungrouped_budgets).toBe(false);
+        expect(listReads()).toHaveLength(1);
+        expect(api.delete).not.toHaveBeenCalled();
+        expect(api.post).not.toHaveBeenCalled();
+      },
+    );
+
+    const unsetAnswers: Array<[string, unknown]> = [
+      ["the project not on the page", listPage([row("other", [budget("cli")])])],
+      ["budgets absent from the row", listPage([row("p", undefined)])],
+      ["a rejected read", new ApiError("server error", 500)],
+      ["a malformed body", { items: [] }],
+      ["a connection error", new Error("connect ECONNREFUSED 127.0.0.1:443")],
+      ["a timeout", new Error("timeout of 1000ms exceeded")],
+    ];
+    it.each(
+      Object.keys(methods).flatMap((method) =>
+        unsetAnswers.map(([label, answer]) => [method, label, answer]),
+      ) as Array<[string, string, unknown]>,
+    )(
+      "%s leaves the flag unset on %s, keeps the plain no_budget and makes no write",
+      async (method, _label, answer) => {
+        routeWithList([], answer);
+
+        const err = await caught(methods[method](service));
+
+        expect(err.kind).toBe("no_budget");
+        expect(err.message).toBe("project has no budget: p");
+        expect(err.has_ungrouped_budgets).toBeUndefined();
+        expect(err.cause).toBeUndefined();
+        expect(api.delete).not.toHaveBeenCalled();
+        expect(api.post).not.toHaveBeenCalled();
+      },
+    );
+
+    it("mocked remove then assign again is not blocked by ungrouped budgets", async () => {
+      let items: unknown[] = [];
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", display_name: null, members: [] };
+        if (url === GROUPS) return { items, total: items.length };
+        if (url === PROJECTS) {
+          const live = (items as Array<{ deleted_at?: string; categories: { category: string }[] }>)
+            .filter((g) => !g.deleted_at);
+          return listPage([row("p", live.flatMap((g) => g.categories.map((c) => budget(c.category))))]);
+        }
+        throw new Error(`unexpected GET ${url}`);
+      });
+      api.post.mockImplementation(async () => {
+        const created = group(`g${items.length}`, { name: "p" });
+        items = [...items, created];
+        return created;
+      });
+      api.delete.mockImplementation(async () => {
+        items = items.map((g) => ({ ...(g as object), deleted_at: "2026-12-14T00:00:00Z" }));
+      });
+      const input = { total_amount: 100, budget_duration: "30d", categories: { cli: 30 } };
+
+      const first = await service.assign("p", input);
+      await service.remove("p");
+      const err = await caught(service.getBudget("p"));
+      const second = await service.assign("p", input);
+
+      expect(first.outcome).toBe("created");
+      expect(err.kind).toBe("no_budget");
+      expect(err.has_ungrouped_budgets).toBe(false);
+      expect(second.outcome).toBe("created");
+      expect(api.post).toHaveBeenCalledTimes(2);
+      expect(api.delete).toHaveBeenCalledTimes(1);
+      expect(listReads()).toHaveLength(3);
     });
   });
 
