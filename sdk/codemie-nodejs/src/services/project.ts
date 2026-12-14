@@ -62,7 +62,7 @@ export class ProjectService {
     } catch (error) {
       throw mapProjectListError(
         error,
-        options.has_assigned_budgets === true || options.budget_category != null,
+        options.has_assigned_budgets === true || Boolean(options.budget_category),
       );
     }
   }
@@ -79,7 +79,7 @@ export class ProjectService {
     if (options.search !== undefined) params.search = options.search;
     if (options.sort_by !== undefined) params.sort_by = options.sort_by;
     if (options.include_spending) params.include_spending = flag(true);
-    if (options.budget_category !== undefined) params.budget_category = options.budget_category;
+    if (options.budget_category) params.budget_category = options.budget_category;
 
     const ids = options.cost_center_ids;
     if (ids?.length) {

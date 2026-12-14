@@ -196,6 +196,16 @@ describe("ProjectService", () => {
       expect(err.kind).toBe("unavailable");
     });
 
+    it("treats an empty budget_category as no filter: not sent, and its 400 is not mapped", async () => {
+      const refused = new ApiError("refused", 400, ENFORCEMENT_OFF);
+      api.get.mockRejectedValue(refused);
+
+      const err = await service.listProjects({ budget_category: "" as unknown as "cli" }).catch((e) => e);
+
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty("budget_category");
+      expect(err).toBe(refused);
+    });
+
     it("leaves the enforcement 400 of an unfiltered call unchanged", async () => {
       const refused = new ApiError("refused", 400, ENFORCEMENT_OFF);
       api.get.mockRejectedValue(refused);
