@@ -30,7 +30,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 ### Known limitations
 
 - The SDK sets no request timeout on the budget calls, and the latency of `reset` and `rebalance` is unmeasured. A timed-out reset or rebalance POST propagates as the API error without a read-back, although the action may have been applied.
-- A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with a note in its message. Any other failure except a 403 keeps its type and status, with the note appended to its message and `has_ungrouped_budgets` set to true. A 403 is unchanged.
+- A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with the message "project has budgets outside any budget group" and the platform reason, and `has_ungrouped_budgets` set to true. Any other failure except a 403 keeps its type and status, with a note appended to its message. A 403 is unchanged.
 - Any 409 on the `assign` create is reported as "already has a budget", because the platform gives no code to tell conflicts apart.
 - Every budget action reads the whole group history of the project until the platform offers an active-only filter.
 - Increase, decrease and set total are not available.

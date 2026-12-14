@@ -66,25 +66,23 @@ const alreadyHasBudget = (
   project: string,
   cause?: unknown,
   ungrouped = false,
-): ProjectBudgetError =>
-  new ProjectBudgetError(
-    "already_has_budget",
-    `project already has a budget: ${project}. Assign refuses a project that already has a budget. Increase, decrease and set total are not yet available in this SDK.${ungrouped ? ` ${UNGROUPED_NOTE}` : ""}`,
-    {
-      project,
-      cause,
-      status: cause instanceof ApiError ? cause.statusCode : undefined,
-      reason: cause instanceof ApiError ? reasonOf(cause) : undefined,
-      has_ungrouped_budgets: ungrouped ? true : undefined,
-    },
-  );
-
-/** Appends the note to a failed create's message and flags it; the error keeps its class, status and body. */
-const addUngroupedNote = (error: Error): void => {
-  Object.assign(error, {
-    message: `${error.message} ${UNGROUPED_NOTE}`,
-    has_ungrouped_budgets: true,
+): ProjectBudgetError => {
+  const reason = cause instanceof ApiError ? reasonOf(cause) : undefined;
+  const message = ungrouped
+    ? `project has budgets outside any budget group: ${project}${reason ? `. ${reason}` : ""}`
+    : `project already has a budget: ${project}. Assign refuses a project that already has a budget. Increase, decrease and set total are not yet available in this SDK.`;
+  return new ProjectBudgetError("already_has_budget", message, {
+    project,
+    cause,
+    status: cause instanceof ApiError ? cause.statusCode : undefined,
+    reason,
+    has_ungrouped_budgets: ungrouped ? true : undefined,
   });
+};
+
+/** Appends the note to a failed create's message; the error keeps its class, status and body. */
+const addUngroupedNote = (error: Error): void => {
+  error.message = `${error.message} ${UNGROUPED_NOTE}`;
 };
 
 const ungroupedMessage = (project: string): string =>
@@ -190,9 +188,10 @@ export class ProjectBudgetGroupService {
    * `already_has_budget` and `has_ungrouped_budgets` true. The POST is never retried and never
    * reconciled: a 409 is `already_has_budget`, a 403 maps to `unavailable` or `access_denied`, and
    * any other failure is thrown as it arrived, even when the group may have been created. When
-   * budgets outside a group were listed, a 409 is `already_has_budget` with the note added to its
-   * message, and any other failure except a 403 keeps its class and status, with the note appended
-   * to its message and `has_ungrouped_budgets` set to true.
+   * budgets outside a group were listed, a 409 is `already_has_budget` with the message "project has
+   * budgets outside any budget group" and the platform reason, and `has_ungrouped_budgets` set to
+   * true. Any other failure except a 403 keeps its class and status, with the note appended to its
+   * message.
    */
   async assign(project: string, input: ProjectBudgetAssignInput): Promise<ProjectBudgetGroup> {
     return this.guard(project, () => this.createGroup(project, input));

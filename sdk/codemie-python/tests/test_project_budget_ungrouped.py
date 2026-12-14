@@ -300,7 +300,7 @@ def test_a_5xx_create_with_budgets_outside_any_group_keeps_its_type_and_adds_the
     assert type(error) is requests.exceptions.HTTPError
     assert error.response.status_code == 500
     assert str(error) == f"500 error {_NOTE}"
-    assert error.has_ungrouped_budgets is True
+    assert not hasattr(error, "has_ungrouped_budgets")
     assert platform_reason(error) == "boom: d"
     assert post.call_count == 1
 
@@ -330,16 +330,14 @@ def _listed_outside_a_group():
     return _response(200, _list_page([_budget_item("p", "premium_models")]))
 
 
-def test_a_409_with_budgets_outside_any_group_keeps_its_kind_and_adds_the_note():
+def test_a_409_with_budgets_outside_any_group_keeps_its_kind_and_names_the_budgets():
     error, post = _failed_assign(
         _listed_outside_a_group(), _response(409, {"error": {"message": "exists"}})
     )
     assert isinstance(error, ProjectBudgetError)
     assert error.kind == "already_has_budget"
-    assert str(error) == (
-        "project already has a budget: p. Assign refuses a project that already has a budget. "
-        "Increase, decrease and set total are not yet available in this SDK. " + _NOTE
-    )
+    assert str(error) == "project has budgets outside any budget group: p. exists"
+    assert "Increase" not in str(error)
     assert error.status == 409
     assert error.reason == "exists"
     assert error.has_ungrouped_budgets is True
@@ -366,7 +364,7 @@ def test_a_400_with_budgets_outside_any_group_keeps_its_type_and_adds_the_note()
     assert type(error) is requests.exceptions.HTTPError
     assert error.response.status_code == 400
     assert str(error) == f"400 error {_NOTE}"
-    assert error.has_ungrouped_budgets is True
+    assert not hasattr(error, "has_ungrouped_budgets")
     assert platform_reason(error) == "bad name"
     assert post.call_count == 1
 
@@ -387,7 +385,7 @@ def test_a_network_failure_with_budgets_outside_any_group_keeps_its_type_and_add
     assert error is failure
     assert type(error) is type(failure)
     assert str(error) == f"{original} {_NOTE}"
-    assert error.has_ungrouped_budgets is True
+    assert not hasattr(error, "has_ungrouped_budgets")
     assert post.call_count == 1
 
 

@@ -71,27 +71,30 @@ _UNGROUPED_NOTE = "The project also has per-category budgets outside any group."
 def _already_has_budget(
     project_name: str, cause: BaseException | None = None, *, ungrouped: bool = False
 ) -> ProjectBudgetError:
-    message = (
-        f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
-        "Increase, decrease and set total are not yet available in this SDK."
-    )
+    reason = platform_reason(cause) if cause is not None else None
     if ungrouped:
-        message = f"{message} {_UNGROUPED_NOTE}"
+        message = f"project has budgets outside any budget group: {project_name}"
+        if reason:
+            message = f"{message}. {reason}"
+    else:
+        message = (
+            f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
+            "Increase, decrease and set total are not yet available in this SDK."
+        )
     return ProjectBudgetError(
         "already_has_budget",
         message,
         project=project_name,
         cause=cause,
         status=_status_of(cause) if cause is not None else None,
-        reason=platform_reason(cause) if cause is not None else None,
+        reason=reason,
         has_ungrouped_budgets=True if ungrouped else None,
     )
 
 
 def _add_ungrouped_note(error: BaseException) -> None:
-    """Append the note to a failed create's text and flag it; the error keeps its type and status."""
+    """Append the note to a failed create's text; the error keeps its type, status and attributes."""
     error.args = (f"{error} {_UNGROUPED_NOTE}",)
-    error.has_ungrouped_budgets = True
 
 
 def _no_budget(
@@ -264,9 +267,9 @@ class ProjectBudgetGroupsService:
         The POST is never retried or read back. A 409 is ``already_has_budget``. Any other failure
         of the POST is raised as it arrived (a 403 as ``unavailable`` or ``access_denied``, as in
         ``get_budget``), even when the group may have been created. When budgets outside a group
-        were listed, a 409 is ``already_has_budget`` with the note added to its message, and any
-        other failure except a 403 keeps its type and status, with the note appended to its message
-        and ``has_ungrouped_budgets`` set to True.
+        were listed, a 409 is ``already_has_budget`` with the message "project has budgets outside
+        any budget group" and the platform reason, and ``has_ungrouped_budgets`` set to True. Any
+        other failure except a 403 keeps its type and status, with the note appended to its message.
 
         Args:
             project_name: The project to give a budget.
@@ -286,7 +289,7 @@ class ProjectBudgetGroupsService:
                 nothing is created), ``multiple_active_groups``. A 403 is ``unavailable`` or
                 ``access_denied``, as in ``get_budget``.
             requests.exceptions.HTTPError: Failures before the create, and a create that failed
-                with any other status, unchanged apart from the note described above.
+                with any other status, unchanged apart from the note appended to its message.
         """
         if categories and category_amounts:
             raise ProjectBudgetError(

@@ -1010,7 +1010,7 @@ describe("ProjectBudgetGroupService", () => {
     const NOTE = "The project also has per-category budgets outside any group.";
     const outside = (categories: Record<string, number>) => ({ ...input, categories });
 
-    it("adds the note to a 409 with budgets outside any group and keeps the kind", async () => {
+    it("names the budgets outside any group in a 409 and keeps the kind", async () => {
       routeAssign([], page([row("p", [budget("cli")])]));
       const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
       api.post.mockRejectedValue(conflict);
@@ -1019,9 +1019,8 @@ describe("ProjectBudgetGroupService", () => {
 
       expect(err).toBeInstanceOf(ProjectBudgetError);
       expect(err.kind).toBe("already_has_budget");
-      expect(err.message).toMatch(
-        /^project already has a budget: p\. Assign refuses .* in this SDK\. The project also has per-category budgets outside any group\.$/,
-      );
+      expect(err.message).toBe("project has budgets outside any budget group: p. exists");
+      expect(err.message).not.toMatch(/Increase/);
       expect(err.status).toBe(409);
       expect(err.reason).toBe("exists");
       expect(err.has_ungrouped_budgets).toBe(true);
@@ -1054,7 +1053,7 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.statusCode).toBe(400);
       expect(reasonOf(err)).toBe("bad name");
       expect(err.message).toBe(`refused ${NOTE}`);
-      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(err.has_ungrouped_budgets).toBeUndefined();
     });
 
     it("keeps a 5xx as its own error, with the platform reason and the note appended", async () => {
@@ -1069,7 +1068,7 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.statusCode).toBe(500);
       expect(reasonOf(err)).toBe("boom: d");
       expect(err.message).toBe(`Server error ${NOTE}`);
-      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(err.has_ungrouped_budgets).toBeUndefined();
       expect(api.post).toHaveBeenCalledTimes(1);
     });
 
@@ -1082,7 +1081,7 @@ describe("ProjectBudgetGroupService", () => {
 
       expect(err).toBe(dropped);
       expect(err.message).toBe(`socket hang up ${NOTE}`);
-      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(err.has_ungrouped_budgets).toBeUndefined();
       expect(api.post).toHaveBeenCalledTimes(1);
     });
 
