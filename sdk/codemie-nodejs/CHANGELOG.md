@@ -1,0 +1,40 @@
+# Changelog
+
+Changes to the `codemie-sdk` npm package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+This file is kept by hand. `docs/RELEASING.md` does not say that a release reads it.
+
+## Unreleased (intended for 0.2.0)
+
+The package is below 1.0, so the breaking changes below ship in a minor version. The base version in `package.json` is still 0.1.0; raise it when you start the 0.2.0 line, as `docs/RELEASING.md` describes.
+
+### Breaking
+
+- `ProjectListItem.spending` is now a `ProjectSpendingSummary` object (`current_spending`, `budget_limit`, `total_percent`, `spend_unavailable`, `spend_partial`, `spend_missing_amount`). It was typed as a number, which did not match the platform response.
+- The top-level `ProjectListItem.current_spending` is removed. The platform list item has no such field; read `spending.current_spending`.
+- `ProjectBudgetItem` gains the optional spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
+
+- `listProjects` with `has_assigned_budgets` or `budget_category` throws a `ProjectBudgetError` (`kind: "unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
+
+### Added
+
+- `listProjects` options `include_spending` and `budget_category` (`platform`, `cli` or `premium_models`). `include_spending` is off by default: the platform computes spend once per reset period for each project on the page, up to 100 projects. A `spending` section that is missing means "not provided". It cannot be told apart from "no access" or "budget management is off".
+- `getProjectDetail(name, { include_spending })`. `ProjectDetail` gains optional `spending` and `spending_widget`. New types: `ProjectSpendingDetail`, `ProjectSpendingWidget`, `SpendingWidgetColumn`, `SpendingWidgetRow`, `SpendingWidgetData`, `SpendAnnotations`.
+- Project budget service `client.projectBudgetGroups`, which addresses a project by name with the caller's own token:
+  - `getBudget(project)` returns the active budget group.
+  - `getMembers(project)` returns the members of every category budget of the group.
+  - `remove(project)` deletes the active group.
+  - `assign(project, { total_amount?, budget_duration, categories?, category_amounts? })`. With `category_amounts` the total is their sum, so `total_amount` must be left out (a given total is `invalid_request`), and platform must be named.
+    Creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
+  - `reset(project)` and `rebalance(project)` return the updated group.
+  - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project` and `cause`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
+  - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged. The SDK makes no role checks.
+
+### Known limitations
+
+- The SDK sets no request timeout on the budget calls, and the latency of `reset` and `rebalance` is unmeasured. A timed-out reset or rebalance POST propagates as the API error without a read-back, although the action may have been applied.
+- A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created.
+- Any 409 on the `assign` create is reported as "already has a budget", because the platform gives no code to tell conflicts apart.
+- Every budget action reads the whole group history of the project until the platform offers an active-only filter.
+- Increase, decrease and set total are not available.
+- `assign` makes one extra project-list read before the create when the project has no active group. A budget outside any group whose category the request names is refused before the create (`already_has_budget`, `has_ungrouped_budgets` true), so no create is sent.

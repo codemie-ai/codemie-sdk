@@ -25,8 +25,8 @@ Squash merge. The PR title becomes the commit subject on `main`, and GitHub adds
 
 | Avoid | Prefer |
 |---|---|
-| `EPMCDME-NNNNN_assistant-versioning` as a branch name | `feat/assistant-versioning` |
-| `EPMCDME-NNNNN: add versioning` as a PR title | `feat(python): add assistant versioning helper` |
+| `PROJ-NNNNN_assistant-versioning` as a branch name | `feat/assistant-versioning` |
+| `PROJ-NNNNN: add versioning` as a PR title | `feat(python): add assistant versioning helper` |
 | A ticket link in the PR body | `Closes #N` for a GitHub issue; maintainers post the PR URL on the ticket (see `.ai-run/guides/project.md`) |
 | Python and Node.js changes for unrelated features in one PR | One focused PR per change |
 

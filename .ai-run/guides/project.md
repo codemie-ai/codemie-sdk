@@ -6,14 +6,14 @@
 |---|---|---|
 | Project name | CodeMie SDK (Python and Node.js client SDKs) | `README.md` |
 | Repository/package | `codemie-ai/codemie-sdk`; packages `codemie-sdk-python` (`sdk/codemie-python`, Python 3.12, Poetry) and `codemie-sdk` (`sdk/codemie-nodejs`, TypeScript, npm) | `sdk/codemie-python/pyproject.toml`, `sdk/codemie-nodejs/package.json` |
-| Project code/key | `EPMCDME` | maintainer decision |
+| Project code/key | `<PROJECT-KEY>` | maintainer decision |
 
 ## Work Item Tracker
 
 | Field | Value |
 |---|---|
 | Provider | Jira for maintainers; GitHub Issues for external contributors |
-| Key/prefix | `EPMCDME`; in examples use only the placeholder `EPMCDME-NNNNN` |
+| Key/prefix | `<PROJECT-KEY>`; in examples use only the placeholder `PROJ-NNNNN` |
 
 > Adapter configuration belongs exclusively in `## Ticket Adapter`. Do not duplicate adapter status or instructions in the Work Item Tracker table.
 
