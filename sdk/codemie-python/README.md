@@ -944,6 +944,38 @@ Issue text comes from the workflow author. Escape it before you render it as HTM
 
 `WorkflowExecution` carries `findings`, `findings_total` and `dropped_count`; `findings_by_state()` groups them by `state_id`; findings without a `state_id` are skipped. Each finding is a `WorkflowFinding`. All fields are optional: `id`, `execution_state_id`, `state_id`, `iteration_key`, `check`, `field`, `expected`, `actual`, `mode`, `message`, `provenance` and `date`. `check` and `mode` are open strings. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
+**Recovery view and resume errors**
+
+A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `None`. The two time fields are `datetime` values. `recovery` is `None` on list responses, on executions in other states and on older backends. `abort` accepts executions in both states.
+
+```python
+import requests
+
+execution = execution_service.get("execution-id")
+if execution.recovery is not None:
+    print(execution.recovery.reason, execution.recovery.attempt)
+
+# Abort an execution that needs triage or is recovering
+execution_service.abort("execution-id")
+
+try:
+    execution_service.resume("execution-id")
+except requests.HTTPError as err:
+    status = err.response.status_code
+    if status == 403:
+        ...  # the caller may not resume this execution
+    elif status == 409:
+        ...  # the execution is not in a state that can be resumed
+    elif status == 503:
+        # Workflow recovery is unavailable ("workflow recovery is unavailable").
+        # The body carries no error code: key on the HTTP status and retry later.
+        ...
+    else:
+        raise
+```
+
+The SDK adds no typed error for these cases. They raise the same `requests.HTTPError` as any other failed call. The error body has the shape `{"error": {"message": ..., "help": ...}}`.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:
