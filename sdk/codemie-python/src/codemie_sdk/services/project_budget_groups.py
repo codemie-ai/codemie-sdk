@@ -228,10 +228,11 @@ class ProjectBudgetGroupsService:
     def assign(
         self,
         project_name: str,
-        total_amount: float | None,
         budget_duration: str,
         categories: dict[str, float] | None = None,
         category_amounts: dict[str, float] | None = None,
+        *,
+        total_amount: float | None = None,
     ) -> ProjectBudgetGroup:
         """Create the budget group of a project from a total, a duration and a split.
 
@@ -251,11 +252,11 @@ class ProjectBudgetGroupsService:
 
         Args:
             project_name: The project to give a budget.
-            total_amount: Total budget, positive and finite; None when ``category_amounts`` is
-                given.
             budget_duration: Budget period, for example ``"30d"``. The platform validates it.
             categories: Optional ``{category: percentage}``.
             category_amounts: Optional ``{category: amount}``, each amount positive and finite.
+            total_amount: Keyword-only. Total budget, positive and finite; leave it out when
+                ``category_amounts`` is given.
 
         Returns:
             ``ProjectBudgetGroup`` of the created budget.

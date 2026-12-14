@@ -266,7 +266,7 @@ def test_assign_refuses_before_the_post_when_a_listed_budget_shares_a_requested_
     platform = Platform(listing=_response(200, _list_page([_budget_item("p", "cli")])))
     _, error, post, _ = _run(
         platform,
-        lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30}),
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
     )
 
     assert error.kind == "already_has_budget"
@@ -282,7 +282,7 @@ def test_assign_proceeds_to_the_post_when_the_listed_budget_is_in_another_catego
     )
     result, error, post, _ = _run(
         platform,
-        lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30}),
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
     )
 
     assert error is None
@@ -302,7 +302,7 @@ def test_a_failed_create_says_so_when_budgets_are_outside_any_group_and_keeps_th
         patch("codemie_sdk.utils.http.requests.post", return_value=failure) as post,
     ):
         with pytest.raises(ProjectBudgetError) as caught:
-            service.assign("p", 100.0, "30d", categories={"cli": 30})
+            service.assign("p", "30d", total_amount=100.0, categories={"cli": 30})
 
     error = caught.value
     assert error.kind == "already_has_budget"
@@ -318,7 +318,7 @@ def test_assign_proceeds_when_the_list_read_fails():
     platform = Platform(listing=requests.exceptions.ConnectionError("down"))
     result, error, post, _ = _run(
         platform,
-        lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30}),
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
     )
 
     assert error is None
@@ -337,7 +337,7 @@ def test_assign_409_stays_plain_already_has_budget_with_no_extra_read():
         patch("codemie_sdk.utils.http.requests.post", post),
     ):
         with pytest.raises(ProjectBudgetError) as caught:
-            service.assign("p", 100.0, "30d", categories={"cli": 30})
+            service.assign("p", "30d", total_amount=100.0, categories={"cli": 30})
 
     assert caught.value.kind == "already_has_budget"
     assert caught.value.has_ungrouped_budgets is None
@@ -368,7 +368,8 @@ def test_mocked_remove_then_assign_again_is_not_blocked_by_ungrouped_budgets():
     platform = Platform(listing=_response(200, _list_page([])))
 
     result, error, post, _ = _run(
-        platform, lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30})
+        platform,
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
     )
     assert error is None
     assert result.group_id == "g-new"
@@ -389,7 +390,8 @@ def test_mocked_remove_then_assign_again_is_not_blocked_by_ungrouped_budgets():
     assert error.has_ungrouped_budgets is False
 
     result, error, post, _ = _run(
-        platform, lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30})
+        platform,
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
     )
     assert error is None
     assert result.group_id == "g-new"

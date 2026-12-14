@@ -118,8 +118,8 @@ def _assign(case: dict):
         try:
             service.assign(
                 "p",
-                total,
                 case["duration"],
+                total_amount=total,
                 categories=categories,
                 category_amounts=amounts,
             )

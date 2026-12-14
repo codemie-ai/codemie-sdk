@@ -433,16 +433,18 @@ def _assign(service, api, outcome, *args, **kwargs):
             return error, post
 
 
-def test_assign_signature_keeps_the_planned_positional_order(service):
+def test_assign_takes_duration_and_splits_positionally_and_the_total_by_keyword(
+    service,
+):
     api = AssignApi()
     result, post = _assign(
         service,
         api,
         _response(201, _created_group()),
         "p",
-        100,
         "30d",
         {"cli": 30},
+        total_amount=100,
     )
     assert result.group_id == "new"
     assert post.call_count == 1
@@ -569,7 +571,13 @@ def test_assign_409_raised_by_the_http_layer_is_detected_from_the_response(servi
 def test_assign_body_carries_pct_per_category_with_remainder_on_platform(service):
     api = AssignApi()
     result, post = _assign(
-        service, api, _response(201, _created_group()), "p", 100, "30d", {"cli": 30}
+        service,
+        api,
+        _response(201, _created_group()),
+        "p",
+        "30d",
+        {"cli": 30},
+        total_amount=100,
     )
 
     assert result.group_id == "new"
@@ -627,7 +635,13 @@ def test_a_failed_post_is_raised_as_it_arrived_with_no_read_after_it(
 def test_unparseable_201_body_is_a_validation_error_with_no_read_after_it(service):
     api = AssignApi(after=[_created_group()])
     error, post = _assign(
-        service, api, _response(201, {"unexpected": True}), "p", 100, "30d", {"cli": 30}
+        service,
+        api,
+        _response(201, {"unexpected": True}),
+        "p",
+        "30d",
+        {"cli": 30},
+        total_amount=100,
     )
 
     assert isinstance(error, ValidationError)
