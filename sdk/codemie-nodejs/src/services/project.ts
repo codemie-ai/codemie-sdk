@@ -20,6 +20,7 @@ import type {
   ProjectUpdateResponse,
 } from "../models/project";
 import { ApiRequestHandler } from "../utils/http";
+import { mapProjectListError } from "./projectBudgetErrors";
 
 const bulkAssignSchema = z
   .array(z.object({ user_id: z.string(), is_project_admin: z.boolean() }))
@@ -56,6 +57,17 @@ export class ProjectService {
 
   /** GET /v1/projects (raw body, no envelope) */
   async listProjects(options: ListProjectsOptions = {}): Promise<PaginatedProjectList> {
+    try {
+      return await this.requestProjects(options);
+    } catch (error) {
+      throw mapProjectListError(
+        error,
+        options.has_assigned_budgets === true || options.budget_category != null,
+      );
+    }
+  }
+
+  private async requestProjects(options: ListProjectsOptions): Promise<PaginatedProjectList> {
     const params: Record<string, unknown> = {
       page: options.page ?? 0,
       per_page: options.per_page ?? 20,

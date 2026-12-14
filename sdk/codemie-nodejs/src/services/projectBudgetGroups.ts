@@ -26,9 +26,10 @@ import {
   ProjectBudgetGroupSchema,
   ProjectBudgetMembersResponseSchema,
 } from "../schemas/projectBudget";
-import { activeGroup, resolveSplit, validateAssign } from "../utils/projectBudgetRules";
 import { ApiRequestHandler } from "../utils/http";
+import { activeGroup, resolveSplit, validateAssign } from "../utils/projectBudgetRules";
 import { ProjectService } from "./project";
+import { mapBudgetError } from "./projectBudgetErrors";
 
 const GROUPS_PATH = "/v1/admin/project-budget-groups";
 const BUDGETS_PATH = "/v1/admin/project-budgets";
@@ -111,7 +112,7 @@ export class ProjectBudgetGroupService {
 
   /** GET /v1/admin/project-budget-groups?project_name=: the active group of the project. */
   async getBudget(project: string): Promise<ProjectBudgetGroup> {
-    return this.resolve(project);
+    return this.guard(project, () => this.resolve(project));
   }
 
   /**
@@ -120,13 +121,15 @@ export class ProjectBudgetGroupService {
    * allocated_max_budget, sync_status and budget_id; `FAILED` sync rows are included.
    */
   async getMembers(project: string): Promise<ProjectBudgetMember[]> {
-    return this.readMembers(await this.resolve(project));
+    return this.guard(project, async () => this.readMembers(await this.resolve(project)));
   }
 
   /** DELETE /v1/admin/project-budget-groups/{group_id} on the active group (soft delete). */
   async remove(project: string): Promise<void> {
-    const group = await this.resolve(project);
-    await this.api.delete<unknown>(`${GROUPS_PATH}/${enc(group.group_id)}`);
+    return this.guard(project, async () => {
+      const group = await this.resolve(project);
+      await this.api.delete<unknown>(`${GROUPS_PATH}/${enc(group.group_id)}`);
+    });
   }
 
   /**
@@ -135,12 +138,12 @@ export class ProjectBudgetGroupService {
    * member read is reported.
    */
   async reset(project: string): Promise<ProjectBudgetActionResult> {
-    return this.act(project, "reset");
+    return this.guard(project, () => this.act(project, "reset"));
   }
 
   /** POST .../{group_id}/rebalance on the active group (no body), then read members, as `reset`. */
   async rebalance(project: string): Promise<ProjectBudgetActionResult> {
-    return this.act(project, "rebalance");
+    return this.guard(project, () => this.act(project, "rebalance"));
   }
 
   /**
@@ -203,6 +206,13 @@ export class ProjectBudgetGroupService {
    * `outcome_unknown` (the read failed too, both errors carried).
    */
   async assign(
+    project: string,
+    input: ProjectBudgetAssignInput,
+  ): Promise<ProjectBudgetAssignResult> {
+    return this.guard(project, () => this.createGroup(project, input));
+  }
+
+  private async createGroup(
     project: string,
     input: ProjectBudgetAssignInput,
   ): Promise<ProjectBudgetAssignResult> {
@@ -327,6 +337,15 @@ export class ProjectBudgetGroupService {
       throw error;
     }
     return activeGroup(await this.readGroups(project), project);
+  }
+
+  /** Maps a platform failure of a public method to a budget error; budget errors pass through. */
+  private async guard<T>(project: string, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      throw mapBudgetError(error, project);
+    }
   }
 
   /** One read of the group list (removed groups included), validated. */

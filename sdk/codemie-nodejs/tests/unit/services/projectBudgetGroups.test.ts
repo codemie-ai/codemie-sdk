@@ -54,6 +54,14 @@ async function caught(promise: Promise<unknown>): Promise<any> {
   throw new Error("expected the call to reject");
 }
 
+/** A 403 that the platform did not tie to budget management is access_denied, with the original as cause. */
+const expectAccessDenied = (err: unknown, denied: unknown): void => {
+  expect(err).toBeInstanceOf(ProjectBudgetError);
+  expect((err as ProjectBudgetError).kind).toBe("access_denied");
+  expect((err as ProjectBudgetError).status).toBe(403);
+  expect((err as ProjectBudgetError).cause).toBe(denied);
+};
+
 describe("ProjectBudgetGroupService", () => {
   const config = { apiDomain: "https://api.example.com", token: "t" };
   let service: ProjectBudgetGroupService;
@@ -124,7 +132,7 @@ describe("ProjectBudgetGroupService", () => {
       expect(callsTo(GROUPS)).toHaveLength(0);
     });
 
-    it("propagates an API 403 from the list unchanged", async () => {
+    it("maps an API 403 from the list to access_denied", async () => {
       const denied = new ApiError("Access denied", 403, { error: { message: "Access denied" } });
       api.get.mockImplementation(async (url: string) => {
         if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
@@ -133,16 +141,16 @@ describe("ProjectBudgetGroupService", () => {
 
       const err = await caught(service.getBudget("p"));
 
-      expect(err).toBe(denied);
+      expectAccessDenied(err, denied);
     });
 
-    it("propagates a non-404 project detail error unchanged", async () => {
+    it("maps a non-404 project detail 403 to access_denied with no group call", async () => {
       const denied = new ApiError("Feature not available", 403);
       routeGets([], denied);
 
       const err = await caught(service.getBudget("p"));
 
-      expect(err).toBe(denied);
+      expectAccessDenied(err, denied);
       expect(callsTo(GROUPS)).toHaveLength(0);
     });
   });
@@ -205,12 +213,12 @@ describe("ProjectBudgetGroupService", () => {
       expect(callsTo(GROUPS)).toHaveLength(0);
     });
 
-    it("propagates an API 403 from the delete unchanged", async () => {
+    it("maps an API 403 from the delete to access_denied", async () => {
       const denied = new ApiError("Access denied", 403);
       routeGets([group("live")]);
       api.delete.mockRejectedValue(denied);
 
-      await expect(service.remove("p")).rejects.toBe(denied);
+      expectAccessDenied(await caught(service.remove("p")), denied);
     });
 
     it("remove, list with only a removed group, then read reports no_budget", async () => {
@@ -524,7 +532,11 @@ describe("ProjectBudgetGroupService", () => {
 
         const err = await caught(service.assign("p", input));
 
-        expect(err).toBe(refusal);
+        if (status === 403) {
+          expectAccessDenied(err, refusal);
+        } else {
+          expect(err).toBe(refusal);
+        }
         expect(postsCount()).toBe(1);
         expect(callsTo(GROUPS)).toHaveLength(1);
       },
@@ -726,14 +738,14 @@ describe("ProjectBudgetGroupService", () => {
       },
     );
 
-    it("propagates a POST error unchanged, with no retry and no member read", async () => {
+    it("maps a POST 403 to access_denied, with no retry and no member read", async () => {
       const denied = new ApiError("Access denied", 403, { error: { message: "Access denied" } });
       routeAll([group("live")]);
       api.post.mockRejectedValue(denied);
 
       const err = await caught(service[action]("p"));
 
-      expect(err).toBe(denied);
+      expectAccessDenied(err, denied);
       expect(api.post).toHaveBeenCalledTimes(1);
       expect(memberCalls()).toEqual([]);
     });
@@ -794,16 +806,19 @@ describe("ProjectBudgetGroupService", () => {
       expect(api.delete).not.toHaveBeenCalled();
     });
 
-    it.each(["", "   ", undefined])("assign(%p) is invalid_request with zero HTTP calls", async (name) => {
-      const err = await caught(
-        service.assign(name as never, { total_amount: 100, budget_duration: "30d" }),
-      );
+    it.each(["", "   ", undefined])(
+      "assign(%p) is invalid_request with zero HTTP calls",
+      async (name) => {
+        const err = await caught(
+          service.assign(name as never, { total_amount: 100, budget_duration: "30d" }),
+        );
 
-      expect(err).toBeInstanceOf(ProjectBudgetError);
-      expect(err.kind).toBe("invalid_request");
-      expect(api.get).not.toHaveBeenCalled();
-      expect(api.post).not.toHaveBeenCalled();
-    });
+        expect(err).toBeInstanceOf(ProjectBudgetError);
+        expect(err.kind).toBe("invalid_request");
+        expect(api.get).not.toHaveBeenCalled();
+        expect(api.post).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe("encoding", () => {
@@ -819,6 +834,98 @@ describe("ProjectBudgetGroupService", () => {
         expect(api.get).toHaveBeenCalledWith(GROUPS, { project_name: name });
       },
     );
+  });
+
+  describe("platform answers on every typed method", () => {
+    const BUDGET_OFF = {
+      error: {
+        message: "Feature not available",
+        details: "Budget management is not enabled for this customer.",
+        help: null,
+      },
+    };
+    const invoke: Record<string, (s: ProjectBudgetGroupService) => Promise<unknown>> = {
+      getBudget: (s) => s.getBudget("p"),
+      getMembers: (s) => s.getMembers("p"),
+      remove: (s) => s.remove("p"),
+      reset: (s) => s.reset("p"),
+      rebalance: (s) => s.rebalance("p"),
+      assign: (s) => s.assign("p", { total_amount: 100, budget_duration: "30d" }),
+    };
+
+    it.each(Object.keys(invoke))(
+      "%s maps a budget-off 403 from the project read to unavailable, with no group call",
+      async (method) => {
+        const denied = new ApiError("Feature not available", 403, BUDGET_OFF);
+        routeGets([], denied);
+
+        const err = await caught(invoke[method](service));
+
+        expect(err).toBeInstanceOf(ProjectBudgetError);
+        expect(err.kind).toBe("unavailable");
+        expect(err.status).toBe(403);
+        expect(err.reason).toBe(
+          "Feature not available: Budget management is not enabled for this customer.",
+        );
+        expect(err.message).toBe(err.reason);
+        expect(err.cause).toBe(denied);
+        expect(callsTo(GROUPS)).toHaveLength(0);
+      },
+    );
+
+    it.each(["getBudget", "getMembers", "remove", "reset", "rebalance", "assign"])(
+      "%s maps a budget-off 403 from the group list to unavailable",
+      async (method) => {
+        const denied = new ApiError("Feature not available", 403, BUDGET_OFF);
+        api.get.mockImplementation(async (url: string) => {
+          if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+          throw denied;
+        });
+
+        const err = await caught(invoke[method](service));
+
+        expect(err.kind).toBe("unavailable");
+        expect(err.cause).toBe(denied);
+      },
+    );
+
+    it.each([401, 500])("%i from a read is not remapped on getBudget", async (status) => {
+      const failure = new ApiError("failed", status, { error: { message: "failed" } });
+      routeGets([], failure);
+
+      expect(await caught(service.getBudget("p"))).toBe(failure);
+    });
+
+    it("a 404 from a group read is not remapped to a budget error", async () => {
+      const missing = new NotFoundError("Resource", "/v1/admin/project-budget-groups");
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", members: [] };
+        throw missing;
+      });
+
+      const err = await caught(service.getBudget("p"));
+
+      expect(err).toBe(missing);
+      expect(err).toBeInstanceOf(NotFoundError);
+    });
+
+    it("a 409 from the create is not remapped and keeps already_has_budget", async () => {
+      const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
+      api.post.mockRejectedValue(conflict);
+      routeGets([]);
+
+      const err = await caught(service.assign("p", { total_amount: 100, budget_duration: "30d" }));
+
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.cause).toBe(conflict);
+    });
+
+    it("a non-API failure is not turned into a budget error", async () => {
+      const zodFailure = new Error("unexpected shape");
+      api.get.mockRejectedValue(zodFailure);
+
+      expect(await caught(service.getBudget("p"))).toBe(zodFailure);
+    });
   });
 
   describe("client wiring", () => {

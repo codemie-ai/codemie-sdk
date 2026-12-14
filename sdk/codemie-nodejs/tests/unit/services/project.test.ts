@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { ProjectService } from "../../../src/services/project";
 import { ApiRequestHandler } from "../../../src/utils/http";
 import { ApiError, NotFoundError } from "../../../src/exceptions";
+import { ProjectBudgetError } from "../../../src/models/projectBudget";
 
 jest.mock("../../../src/utils/http", () => ({
   ApiRequestHandler: jest.fn(),
@@ -16,7 +17,10 @@ describe("ProjectService", () => {
   const users = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ user_id: `u${i}`, is_project_admin: false }));
   const ids = (n: number) =>
-    Array.from({ length: n }, (_, i) => `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-dddddddddddd`);
+    Array.from(
+      { length: n },
+      (_, i) => `${String(i).padStart(8, "0")}-aaaa-bbbb-cccc-dddddddddddd`,
+    );
 
   beforeEach(() => {
     api = {
@@ -162,6 +166,67 @@ describe("ProjectService", () => {
     });
   });
 
+  describe("listProjects budget answers", () => {
+    const ENFORCEMENT_OFF = {
+      error: {
+        message: "Project budget filtering requires budget enforcement provider configuration",
+        details: null,
+        help: null,
+      },
+    };
+
+    it("maps the enforcement 400 of a has_assigned_budgets call to unavailable", async () => {
+      const refused = new ApiError("refused", 400, ENFORCEMENT_OFF);
+      api.get.mockRejectedValue(refused);
+
+      const err = await service.listProjects({ has_assigned_budgets: true }).catch((e) => e);
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("unavailable");
+      expect(err.status).toBe(400);
+      expect(err.reason).toBe(ENFORCEMENT_OFF.error.message);
+      expect(err.cause).toBe(refused);
+    });
+
+    it("maps the enforcement 400 of a budget_category call to unavailable", async () => {
+      api.get.mockRejectedValue(new ApiError("refused", 400, ENFORCEMENT_OFF));
+
+      const err = await service.listProjects({ budget_category: "cli" }).catch((e) => e);
+
+      expect(err.kind).toBe("unavailable");
+    });
+
+    it("leaves the enforcement 400 of an unfiltered call unchanged", async () => {
+      const refused = new ApiError("refused", 400, ENFORCEMENT_OFF);
+      api.get.mockRejectedValue(refused);
+
+      expect(await service.listProjects({}).catch((e) => e)).toBe(refused);
+    });
+
+    it("leaves a filtered 400 with another message unchanged", async () => {
+      const refused = new ApiError("bad sort", 400, { error: { message: "Invalid sort_by" } });
+      api.get.mockRejectedValue(refused);
+
+      expect(await service.listProjects({ has_assigned_budgets: true }).catch((e) => e)).toBe(
+        refused,
+      );
+    });
+
+    it("leaves a 403 on a filtered list unchanged: only enforcement is mapped here", async () => {
+      const denied = new ApiError("Feature not available", 403, {
+        error: {
+          message: "Feature not available",
+          details: "Budget management is not enabled for this customer.",
+        },
+      });
+      api.get.mockRejectedValue(denied);
+
+      expect(await service.listProjects({ has_assigned_budgets: true }).catch((e) => e)).toBe(
+        denied,
+      );
+    });
+  });
+
   describe("listProjects cost_center_ids", () => {
     const id1 = "11111111-1111-4111-8111-111111111111";
     const id2 = "22222222-2222-4222-8222-222222222222";
@@ -301,7 +366,10 @@ describe("ProjectService", () => {
     it("always sends both clear flags", async () => {
       api.patch.mockResolvedValue({ data: { name: "n" } });
 
-      const result = await service.updateProject("p", { display_name: "D", description: undefined });
+      const result = await service.updateProject("p", {
+        display_name: "D",
+        description: undefined,
+      });
 
       expect(api.patch).toHaveBeenCalledWith("/v1/projects/p", {
         display_name: "D",
@@ -424,7 +492,11 @@ describe("ProjectService", () => {
       expect(path).toBe("/v1/projects/p/assignments");
       expect(cfg.params).toEqual({ user_id: ids(100) });
       const query: string = cfg.paramsSerializer(cfg.params);
-      expect(query).toBe(ids(100).map((i) => `user_id=${i}`).join("&"));
+      expect(query).toBe(
+        ids(100)
+          .map((i) => `user_id=${i}`)
+          .join("&"),
+      );
       expect(query).not.toContain("[]");
       expect(result).toEqual({ total: 100 });
     });
@@ -474,13 +546,12 @@ describe("ProjectService", () => {
       await expect(service.projectExists("p")).resolves.toBe(false);
     });
 
-    it.each([
-      new ApiError("unauthorized", 401),
-      new ApiError("boom", 500),
-      new Error("network"),
-    ])("rethrows %s", async (err) => {
-      api.get.mockRejectedValue(err);
-      await expect(service.projectExists("p")).rejects.toBe(err);
-    });
+    it.each([new ApiError("unauthorized", 401), new ApiError("boom", 500), new Error("network")])(
+      "rethrows %s",
+      async (err) => {
+        api.get.mockRejectedValue(err);
+        await expect(service.projectExists("p")).rejects.toBe(err);
+      },
+    );
   });
 });
