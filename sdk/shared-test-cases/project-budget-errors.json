@@ -118,6 +118,23 @@
     }
   },
   {
+    "name": "403 with an empty message keeps the details as reason",
+    "call": "typed",
+    "status": 403,
+    "body": {
+      "error": {
+        "message": "",
+        "details": "Only maintainers can change this budget.",
+        "help": null
+      }
+    },
+    "expect": {
+      "kind": "access_denied",
+      "status": 403,
+      "reason": "Only maintainers can change this budget."
+    }
+  },
+  {
     "name": "403 with a non-JSON body keeps the text as reason",
     "call": "typed",
     "status": 403,

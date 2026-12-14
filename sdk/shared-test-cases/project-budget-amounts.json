@@ -61,7 +61,7 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "nothing left for platform"
+      "error": "name platform among the amounts"
     }
   },
   {
@@ -74,7 +74,7 @@
     },
     "duration": "30d",
     "expect": {
-      "error": "nothing left for platform"
+      "error": "name platform among the amounts"
     }
   },
   {
