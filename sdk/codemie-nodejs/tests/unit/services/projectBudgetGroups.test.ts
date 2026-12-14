@@ -978,6 +978,23 @@ describe("ProjectBudgetGroupService", () => {
       expect(listReads()).toHaveLength(1);
     });
 
+    it("says so when a create fails and budgets exist outside any group, keeping the platform reason", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      const failure = new ApiError("Server error", 500, { error: { message: "boom", details: "d" } });
+      api.post.mockRejectedValue(failure);
+
+      const err = await caught(service.assign("p", { ...input, categories: { premium_models: 20 } }));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).toBe("project has budgets outside any budget group: p");
+      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(err.status).toBe(500);
+      expect(err.reason).toBe("boom: d");
+      expect(err.cause).toBe(failure);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
       ["the list read fails", new ApiError("server error", 500)],
       ["the list body is malformed", { items: [] }],

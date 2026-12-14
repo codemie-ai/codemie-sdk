@@ -70,6 +70,15 @@ def _answer(error: BaseException) -> tuple[requests.Response, int] | None:
     return response, status
 
 
+def platform_reason(error: BaseException) -> str | None:
+    """The platform reason of a failed HTTP call, or None when no response arrived."""
+    answer = _answer(error)
+    if answer is None:
+        return None
+    response, _ = answer
+    return _reason(error, response)
+
+
 def map_typed_error(error: BaseException) -> ProjectBudgetError | None:
     """Map a 403 of a typed budget call: ``unavailable`` for budget-off, else ``access_denied``.
 

@@ -291,6 +291,29 @@ def test_assign_proceeds_to_the_post_when_the_listed_budget_is_in_another_catego
     assert platform.list_calls() == 1
 
 
+def test_a_failed_create_says_so_when_budgets_are_outside_any_group_and_keeps_the_reason():
+    platform = Platform(
+        listing=_response(200, _list_page([_budget_item("p", "premium_models")]))
+    )
+    failure = _response(500, {"error": {"message": "boom", "details": "d"}})
+    service = ProjectBudgetGroupsService(_API, "token")
+    with (
+        patch("codemie_sdk.utils.http.requests.get", side_effect=platform.get),
+        patch("codemie_sdk.utils.http.requests.post", return_value=failure) as post,
+    ):
+        with pytest.raises(ProjectBudgetError) as caught:
+            service.assign("p", 100.0, "30d", categories={"cli": 30})
+
+    error = caught.value
+    assert error.kind == "already_has_budget"
+    assert str(error) == "project has budgets outside any budget group: p"
+    assert error.has_ungrouped_budgets is True
+    assert error.status == 500
+    assert error.reason == "boom: d"
+    assert isinstance(error.cause, requests.exceptions.HTTPError)
+    assert post.call_count == 1
+
+
 def test_assign_proceeds_when_the_list_read_fails():
     platform = Platform(listing=requests.exceptions.ConnectionError("down"))
     result, error, post, _ = _run(

@@ -29,7 +29,7 @@ import {
 import { ApiRequestHandler } from "../utils/http";
 import { activeGroup, resolveAssign } from "../utils/projectBudgetRules";
 import { ProjectService } from "./project";
-import { mapBudgetError } from "./projectBudgetErrors";
+import { mapBudgetError, reasonOf } from "./projectBudgetErrors";
 
 const GROUPS_PATH = "/v1/admin/project-budget-groups";
 const BUDGETS_PATH = "/v1/admin/project-budgets";
@@ -169,7 +169,9 @@ export class ProjectBudgetGroupService {
    * listed budget whose category this request names is refused before the POST with
    * `already_has_budget` and `has_ungrouped_budgets` true. The POST is never retried and never
    * reconciled: a 409 is `already_has_budget`, a 403 maps to `unavailable` or `access_denied`, and
-   * any other failure is thrown as it arrived, even when the group may have been created.
+   * any other failure is thrown as it arrived, even when the group may have been created. When
+   * budgets outside a group were listed, a failure is `already_has_budget` with those budgets named
+   * and the platform reason kept.
    */
   async assign(project: string, input: ProjectBudgetAssignInput): Promise<ProjectBudgetGroup> {
     return this.guard(project, () => this.createGroup(project, input));
@@ -217,6 +219,15 @@ export class ProjectBudgetGroupService {
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 409) {
         throw alreadyHasBudget(project, error);
+      }
+      if (ungrouped?.length && !(error instanceof ApiError && error.statusCode === 403)) {
+        throw new ProjectBudgetError("already_has_budget", ungroupedMessage(project), {
+          project,
+          cause: error,
+          has_ungrouped_budgets: true,
+          status: error instanceof ApiError ? error.statusCode : undefined,
+          reason: error instanceof ApiError ? reasonOf(error) : undefined,
+        });
       }
       throw error;
     }

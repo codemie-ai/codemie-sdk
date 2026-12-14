@@ -31,7 +31,7 @@ from ..models.project_budget import (
 )
 from ..utils import ApiRequestHandler, TokenSource
 from .project import ProjectService
-from .project_budget_errors import map_typed_error
+from .project_budget_errors import map_typed_error, platform_reason
 from .project_budget_rules import (
     active_group,
     resolve_amounts,
@@ -245,7 +245,9 @@ class ProjectBudgetGroupsService:
         the request names), then ONE create POST.
         The POST is never retried or read back. A 409 is ``already_has_budget``. Any other failure
         of the POST is raised as it arrived (a 403 as ``unavailable`` or ``access_denied``, as in
-        ``get_budget``), even when the group may have been created.
+        ``get_budget``), even when the group may have been created. When budgets outside a group
+        were listed, a failure is ``already_has_budget`` with those budgets named and the platform
+        reason kept.
 
         Args:
             project_name: The project to give a budget.
@@ -302,9 +304,19 @@ class ProjectBudgetGroupsService:
             created = self._api.post(
                 _GROUPS_PATH, dict, json_data=body, wrap_response=False
             )
-        except requests.exceptions.HTTPError as error:
+        except Exception as error:  # noqa: BLE001 - every failed create gets the ungrouped note
             if _is_conflict(error):
                 raise _already_has_budget(project_name, error) from error
+            if ungrouped and _status_of(error) != 403:
+                raise ProjectBudgetError(
+                    "already_has_budget",
+                    f"project has budgets outside any budget group: {project_name}",
+                    project=project_name,
+                    cause=error,
+                    status=_status_of(error),
+                    reason=platform_reason(error),
+                    has_ungrouped_budgets=True,
+                ) from error
             raise
         return ProjectBudgetGroup.model_validate(created)
 

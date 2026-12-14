@@ -47,7 +47,7 @@ function bodyText(body: unknown): string | undefined {
 }
 
 /** Read from the response body, never from the SDK's joined message. Undefined when the body is empty. */
-function reasonOf(error: ApiError): string | undefined {
+export function reasonOf(error: ApiError): string | undefined {
   return envelopeReason(error.body) ?? bodyText(error.body);
 }
 
