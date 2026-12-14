@@ -40,7 +40,7 @@ const enc = (v: string): string => {
   return encodeURIComponent(v);
 };
 
-/** Input of `assign`: a total, a duration and optional percentages; no amounts. */
+/** Input of `assign`: a total and a duration, with percentages (`categories`) or amounts (`category_amounts`). */
 export interface ProjectBudgetAssignInput {
   /** Total budget. May be left out only with `category_amounts`, where the total is their sum. */
   total_amount?: number;
@@ -134,8 +134,8 @@ const isDefiniteRefusal = (error: ApiError): boolean =>
 /**
  * Project budget operations. Every call first checks that the project exists, then
  * resolves its single active budget group (removed groups stay in the list with
- * `deleted_at` set). Platform failures (403, feature off, ...) propagate unchanged
- * as the SDK's API error; no role checks are made here.
+ * `deleted_at` set). A platform 403 maps to `unavailable` (budget management is off) or
+ * `access_denied`; other failures propagate unchanged. No role checks are made here.
  */
 export class ProjectBudgetGroupService {
   private api: ApiRequestHandler;
@@ -184,7 +184,7 @@ export class ProjectBudgetGroupService {
 
   /**
    * Resolve (no_budget: no POST), POST the action once, then read members of the categories the
-   * action answered with, one budget at a time. A POST error propagates unchanged; an answer that
+   * action answered with, one budget at a time. A POST error is thrown as is; an answer that
    * cannot be read is `outcome_unknown` (the action may be applied, `cause` holds the parse error). Once the POST
    * has succeeded the action is applied: a member read that fails is NOT a failed action, so the
    * read error is returned as `members_error` (members and failed_members empty; rows read before
@@ -230,16 +230,20 @@ export class ProjectBudgetGroupService {
   }
 
   /**
-   * Create the budget group of a project from a total, a duration and percentages.
+   * Create the budget group of a project from a total, a duration and percentages or amounts.
    *
    * Order: local validation (zero HTTP calls on failure), project existence check, active group
-   * check (an existing group is refused with `already_has_budget`), then ONE create POST. The
-   * POST is never retried. A 409 is `already_has_budget` and any other 4xx answer (400, 403, 422,
-   * feature off) is thrown unchanged as the SDK's API error. When no response arrived or the
-   * platform answered 5xx, the groups are read once to tell what happened: `created_response_lost`
-   * (the active group matches name, total, duration and category keys), `different_budget_exists`
-   * (another active group), or an error `not_found_at_read_time` (nothing there, may still land) /
-   * `outcome_unknown` (the read failed too, both errors carried).
+   * check (an existing group is refused with `already_has_budget`), then, only when no active
+   * group exists, one project-list read for budgets outside any group, then ONE create POST. A
+   * listed budget whose category this request names is refused before the POST with
+   * `already_has_budget` and `has_ungrouped_budgets` true; budgets in other categories do not
+   * block the create. The POST is never retried. A 409 is `already_has_budget`. A 400, 422 or
+   * other 4xx answer (except 409) is thrown as the SDK's API error, and a 403 maps to
+   * `unavailable` or `access_denied`. When no response arrived or the platform answered 5xx, the
+   * groups are read once to tell what happened: `created_response_lost` (the active group matches
+   * name, total, duration and category keys), `different_budget_exists` (another active group), or
+   * an error `not_found_at_read_time` (nothing there, may still land) / `outcome_unknown` (the read
+   * failed too, both errors carried).
    */
   async assign(
     project: string,
@@ -345,6 +349,8 @@ export class ProjectBudgetGroupService {
       throw error;
     }
 
+    // The group answer gives each category's amounts, not the requested percentages, so the
+    // match compares the name, total, duration and the category keys.
     const wanted = new Set(request.categories);
     const have = new Set(group.categories.map((c) => c.category));
     const matches =
