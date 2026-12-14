@@ -7,6 +7,7 @@ from urllib.parse import quote
 import requests
 from pydantic import ValidationError
 
+from ..models.project import ProjectBudgetItem, ProjectDetailResponse
 from ..models.project_budget import (
     ProjectBudgetActionResult,
     ProjectBudgetAssignResult,
@@ -60,6 +61,22 @@ def _already_has_budget(
         "not yet available in this SDK, and phase-1 assign refuses an existing group",
         project=project_name,
         cause=cause,
+    )
+
+
+def _no_budget(
+    project_name: str, has_ungrouped_budgets: bool | None
+) -> ProjectBudgetError:
+    message = (
+        f"project has budgets outside any budget group: {project_name}"
+        if has_ungrouped_budgets
+        else f"project has no budget: {project_name}"
+    )
+    return ProjectBudgetError(
+        "no_budget",
+        message,
+        project=project_name,
+        has_ungrouped_budgets=has_ungrouped_budgets,
     )
 
 
@@ -267,9 +284,17 @@ class ProjectBudgetGroupsService:
         """
         validate_assign(total_amount, budget_duration)
         split = resolve_split(categories)
-        self._ensure_project(project_name)
+        detail = self._ensure_project(project_name)
         if self._find_active(self._read_groups(project_name), project_name) is not None:
             raise _already_has_budget(project_name)
+        ungrouped = self._ungrouped_budgets(project_name, detail)
+        if ungrouped and {budget.budget_category for budget in ungrouped} & set(split):
+            raise ProjectBudgetError(
+                "already_has_budget",
+                f"project has budgets outside any budget group: {project_name}",
+                project=project_name,
+                has_ungrouped_budgets=True,
+            )
 
         group_name = name if name is not None else project_name
         body: dict = {
@@ -351,8 +376,8 @@ class ProjectBudgetGroupsService:
             outcome="created_response_lost" if matches else "different_budget_exists",
         )
 
-    def _ensure_project(self, project_name: str) -> None:
-        """Check the name is not blank, then that the project exists.
+    def _ensure_project(self, project_name: str) -> ProjectDetailResponse:
+        """Check the name is not blank, then that the project exists and return its detail.
 
         A 404 on the project detail read (``HTTPError`` whose ``response.status_code`` is 404)
         becomes ``ProjectBudgetError(kind="project_not_found")`` and no group call is made.
@@ -363,7 +388,7 @@ class ProjectBudgetGroupsService:
                 "invalid_request", "project name must be a non-empty string"
             )
         try:
-            self._projects.get_project_detail(project_name)
+            return self._projects.get_project_detail(project_name)
         except requests.exceptions.HTTPError as error:
             if error.response is not None and error.response.status_code == 404:
                 raise ProjectBudgetError(
@@ -393,10 +418,36 @@ class ProjectBudgetGroupsService:
     def _resolve(self, project_name: str) -> ProjectBudgetGroup:
         """Check the project exists, then pick its single active group.
 
-        ``no_budget`` when none; see ``_ensure_project`` for the existence check.
+        ``no_budget`` when none, with ``has_ungrouped_budgets`` from one project-list read (see
+        ``_ungrouped_budgets``); see ``_ensure_project`` for the existence check.
         """
-        self._ensure_project(project_name)
-        return active_group(self._read_groups(project_name).items, project_name)
+        detail = self._ensure_project(project_name)
+        group = self._find_active(self._read_groups(project_name), project_name)
+        if group is None:
+            budgets = self._ungrouped_budgets(project_name, detail)
+            has_ungrouped = None if budgets is None else len(budgets) > 0
+            raise _no_budget(project_name, has_ungrouped)
+        return group
+
+    def _ungrouped_budgets(
+        self, project_name: str, detail: ProjectDetailResponse
+    ) -> list[ProjectBudgetItem] | None:
+        """The project's listed budgets, from one project-list read, or None when undecidable.
+
+        ``None`` covers a read that failed in any way, a project not on the one page read, and a
+        list without ``budgets`` (budget enforcement off). The error of a failed read is dropped.
+        """
+        search = detail.display_name or detail.name
+        try:
+            page = self._projects.list_projects(
+                search=search, per_page=100, include_budgets=True
+            )
+        except Exception:  # noqa: BLE001 - an unreadable list only leaves the answer undecided
+            return None
+        for item in page.data:
+            if item.name == project_name:
+                return item.budgets
+        return None
 
     def list_by_project(self, project_name: str) -> dict:
         """List project budget groups for a given project.
