@@ -190,6 +190,12 @@ def test_total_tolerance_boundary_is_one_cent(total, accepted):
         assert "does not match the sum" in str(caught.value)
 
 
+def test_a_non_numeric_amount_is_not_finite():
+    with pytest.raises(ProjectBudgetError) as caught:
+        resolve_amounts({"platform": "x"})
+    assert "must be finite" in str(caught.value)
+
+
 def test_huge_finite_amounts_do_not_overflow_the_rounding():
     total, split = resolve_amounts({"platform": 1e300, "cli": 1e300})
     assert split == {"platform": 50.0, "cli": 50.0}

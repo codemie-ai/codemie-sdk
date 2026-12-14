@@ -97,6 +97,20 @@ def test_errors_without_an_answer_are_not_mapped(error):
     assert map_list_error(error, filtered=True) is None
 
 
+def test_a_non_400_on_a_filtered_list_is_not_mapped():
+    forbidden = requests.exceptions.HTTPError(
+        "403",
+        response=_http_error(
+            {
+                "call": "list",
+                "status": 403,
+                "body": {"error": {"message": "Budget enforcement"}},
+            }
+        ).response,
+    )
+    assert map_list_error(forbidden, filtered=True) is None
+
+
 def test_a_non_json_403_without_text_still_maps_to_access_denied():
     response = MagicMock()
     response.status_code = 403

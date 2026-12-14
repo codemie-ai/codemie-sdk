@@ -224,6 +224,17 @@ def test_a_failed_list_read_keeps_the_no_budget_error_and_drops_the_secondary_fa
     assert error.causes == []
 
 
+def test_the_matching_project_is_found_among_other_projects_on_the_page():
+    other = _list_page([_budget_item("x", "cli")])["data"][0] | {"name": "other"}
+    page = _list_page([_budget_item("p", "cli")])
+    page["data"].insert(0, other)
+    platform = Platform(listing=_response(200, page))
+    _, error, _, _ = _run(platform, _ACTIONS["get_budget"])
+
+    assert error.kind == "no_budget"
+    assert error.has_ungrouped_budgets is True
+
+
 def test_an_active_group_makes_no_list_read():
     platform = Platform(
         groups={"items": [_group(categories=[])], "total": 1},
