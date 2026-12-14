@@ -14,6 +14,7 @@
 
 import { ApiError, NotFoundError } from "../exceptions";
 import type { AuthConfig } from "../models/common";
+import type { ProjectBudgetItem, ProjectDetail } from "../models/project";
 import {
   ProjectBudgetError,
   type ProjectBudgetGroup,
@@ -87,6 +88,35 @@ const alreadyHasBudget = (project: string, cause?: unknown): ProjectBudgetError 
     `project already has a budget: ${project}. Increase, decrease and set total are not yet available in this SDK, and phase-1 assign refuses an existing group`,
     { project, cause },
   );
+
+const ungroupedMessage = (project: string): string =>
+  `project has budgets outside any budget group: ${project}`;
+
+/** No active group: the plain message, or the ungrouped one when budgets were found outside any group. */
+const noBudget = (
+  project: string,
+  budgets: ProjectBudgetItem[] | undefined,
+): ProjectBudgetError => {
+  if (budgets === undefined) {
+    return new ProjectBudgetError("no_budget", `project has no budget: ${project}`, { project });
+  }
+  const ungrouped = budgets.length > 0;
+  return new ProjectBudgetError(
+    "no_budget",
+    ungrouped ? ungroupedMessage(project) : `project has no budget: ${project}`,
+    { project, has_ungrouped_budgets: ungrouped },
+  );
+};
+
+const hasActive = (items: ProjectBudgetGroup[], project: string): boolean => {
+  try {
+    activeGroup(items, project);
+    return true;
+  } catch (error) {
+    if (error instanceof ProjectBudgetError && error.kind === "no_budget") return false;
+    throw error;
+  }
+};
 
 /** A 4xx answer other than 409: the platform refused the request, so it has no hidden effect. */
 const isDefiniteRefusal = (error: ApiError): boolean =>
@@ -221,8 +251,17 @@ export class ProjectBudgetGroupService {
     ensureProjectName(project);
     const name = input.name ?? project;
 
-    if (await this.hasActiveGroup(project)) {
+    const detail = await this.readProject(project);
+    if (hasActive(await this.readGroups(project), project)) {
       throw alreadyHasBudget(project);
+    }
+    const requested = Object.keys(split);
+    const ungrouped = await this.ungroupedBudgets(project, detail);
+    if (ungrouped?.some((budget) => requested.includes(budget.budget_category))) {
+      throw new ProjectBudgetError("already_has_budget", ungroupedMessage(project), {
+        project,
+        has_ungrouped_budgets: true,
+      });
     }
 
     const categories: Record<string, { pct: number }> = {};
@@ -257,7 +296,7 @@ export class ProjectBudgetGroupService {
         name,
         total_amount: input.total_amount,
         budget_duration: input.budget_duration,
-        categories: Object.keys(split),
+        categories: requested,
       });
     }
   }
@@ -307,24 +346,11 @@ export class ProjectBudgetGroupService {
     return { group, outcome: matches ? "created_response_lost" : "different_budget_exists" };
   }
 
-  /** Existence check, then whether the project has an active group (no_budget means none). */
-  private async hasActiveGroup(project: string): Promise<boolean> {
-    try {
-      await this.resolve(project);
-      return true;
-    } catch (error) {
-      if (error instanceof ProjectBudgetError && error.kind === "no_budget") {
-        return false;
-      }
-      throw error;
-    }
-  }
-
-  /** Existence check first (no group call for an unknown project), then the active group. */
-  private async resolve(project: string): Promise<ProjectBudgetGroup> {
+  /** Existence check. A 404 here is the project's NotFoundError, and no group call follows it. */
+  private async readProject(project: string): Promise<ProjectDetail> {
     ensureProjectName(project);
     try {
-      await this.projects.getProjectDetail(project);
+      return await this.projects.getProjectDetail(project);
     } catch (error) {
       if (error instanceof NotFoundError) {
         throw new NotFoundError("Project", project, {
@@ -336,7 +362,41 @@ export class ProjectBudgetGroupService {
       }
       throw error;
     }
-    return activeGroup(await this.readGroups(project), project);
+  }
+
+  /** Existence check, then the single active group; with none, checks for budgets outside any group. */
+  private async resolve(project: string): Promise<ProjectBudgetGroup> {
+    const detail = await this.readProject(project);
+    try {
+      return activeGroup(await this.readGroups(project), project);
+    } catch (error) {
+      if (error instanceof ProjectBudgetError && error.kind === "no_budget") {
+        throw noBudget(project, await this.ungroupedBudgets(project, detail));
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * One project-list read, with budgets, for budgets outside any group. Undefined when the read
+   * fails, the project is not on the page, or the platform omits budgets: the check cannot decide.
+   */
+  private async ungroupedBudgets(
+    project: string,
+    detail: ProjectDetail,
+  ): Promise<ProjectBudgetItem[] | undefined> {
+    try {
+      const page = await this.projects.listProjects({
+        search: detail.display_name || project,
+        include_budgets: true,
+        per_page: 100,
+        page: 0,
+      });
+      const item = page.data.find((listed) => listed.name === project);
+      return item?.budgets ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Maps a platform failure of a public method to a budget error; budget errors pass through. */

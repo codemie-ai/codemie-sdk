@@ -836,6 +836,244 @@ describe("ProjectBudgetGroupService", () => {
     );
   });
 
+  describe("budgets outside any group", () => {
+    const PROJECTS = "/v1/projects";
+    const listPage = (rows: unknown[]) => ({
+      data: rows,
+      pagination: { total: rows.length, page: 0, per_page: 100 },
+    });
+    const row = (name: string, budgets: unknown) => ({
+      name,
+      project_type: "standard",
+      user_count: 1,
+      admin_count: 1,
+      budgets,
+    });
+    const budget = (budget_category: string) => ({
+      budget_id: `b-${budget_category}`,
+      name: `p/${budget_category}`,
+      budget_category,
+      soft_budget: 8,
+      max_budget: 10,
+      budget_duration: "30d",
+      member_count: 1,
+      allocated_member_budget_total: 5,
+    });
+    const routeWithList = (
+      items: unknown[],
+      list: unknown,
+      detail: Record<string, unknown> = { name: "p", display_name: null, members: [] },
+    ) => {
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return detail;
+        if (url === GROUPS) return { items, total: items.length };
+        if (url === PROJECTS) {
+          if (list instanceof Error) throw list;
+          return list;
+        }
+        throw new Error(`unexpected GET ${url}`);
+      });
+    };
+    const listReads = () => api.get.mock.calls.filter((c: unknown[]) => c[0] === PROJECTS);
+    const input = { total_amount: 100, budget_duration: "30d" };
+    const methods: Record<string, (s: ProjectBudgetGroupService) => Promise<unknown>> = {
+      getBudget: (s) => s.getBudget("p"),
+      getMembers: (s) => s.getMembers("p"),
+      remove: (s) => s.remove("p"),
+      reset: (s) => s.reset("p"),
+      rebalance: (s) => s.rebalance("p"),
+    };
+
+    it.each(Object.keys(methods))(
+      "%s reports ungrouped budgets with one list read and no write",
+      async (method) => {
+        routeWithList([], listPage([row("p", [budget("cli")])]));
+
+        const err = await caught(methods[method](service));
+
+        expect(err.kind).toBe("no_budget");
+        expect(err.message).toBe("project has budgets outside any budget group: p");
+        expect(err.project).toBe("p");
+        expect(err.has_ungrouped_budgets).toBe(true);
+        expect(listReads()).toHaveLength(1);
+        expect(listReads()[0][1]).toMatchObject({ search: "p", per_page: 100, page: 0 });
+        expect(api.delete).not.toHaveBeenCalled();
+        expect(api.post).not.toHaveBeenCalled();
+      },
+    );
+
+    it("keeps the plain message and a false flag when the project has no budgets", async () => {
+      routeWithList([], listPage([row("p", [])]));
+
+      const err = await caught(service.getBudget("p"));
+
+      expect(err.message).toBe("project has no budget: p");
+      expect(err.has_ungrouped_budgets).toBe(false);
+    });
+
+    it("searches by the display name when the project has one", async () => {
+      routeWithList([], listPage([row("p", [])]), {
+        name: "p",
+        display_name: "Project P",
+        members: [],
+      });
+
+      await caught(service.getBudget("p"));
+
+      expect(listReads()[0][1]).toMatchObject({ search: "Project P" });
+    });
+
+    it("matches the project by exact name, not by another row of the page", async () => {
+      routeWithList([], listPage([row("p-other", [budget("cli")]), row("p", [])]));
+
+      const err = await caught(service.getBudget("p"));
+
+      expect(err.has_ungrouped_budgets).toBe(false);
+    });
+
+    it("leaves the flag unset when the project is not on the page", async () => {
+      routeWithList([], listPage([row("other", [budget("cli")])]));
+
+      const err = await caught(service.getBudget("p"));
+
+      expect(err.message).toBe("project has no budget: p");
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+    });
+
+    it("leaves the flag unset when the platform omits budgets", async () => {
+      routeWithList([], listPage([row("p", undefined)]));
+
+      const err = await caught(service.getBudget("p"));
+
+      expect(err.message).toBe("project has no budget: p");
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+    });
+
+    it.each([
+      ["a rejected read", new ApiError("server error", 500)],
+      ["a malformed body", { items: [] }],
+      ["a connection error", new Error("connect ECONNREFUSED 127.0.0.1:443")],
+      ["a timeout", new Error("timeout of 1000ms exceeded")],
+    ])(
+      "keeps the original no_budget on %s, drops the secondary failure and sets no flag",
+      async (_label, answer) => {
+        routeWithList([], answer);
+
+        const err = await caught(service.remove("p"));
+
+        expect(err.kind).toBe("no_budget");
+        expect(err.message).toBe("project has no budget: p");
+        expect(err.has_ungrouped_budgets).toBeUndefined();
+        expect(err.cause).toBeUndefined();
+        expect(api.delete).not.toHaveBeenCalled();
+      },
+    );
+
+    it("reads nothing extra when an active group exists", async () => {
+      routeWithList([group("live")], listPage([row("p", [budget("cli")])]));
+
+      const result = await service.getBudget("p");
+
+      expect(result.group_id).toBe("live");
+      expect(listReads()).toHaveLength(0);
+    });
+  });
+
+  describe("assign with ungrouped budgets", () => {
+    const PROJECTS = "/v1/projects";
+    const input = { total_amount: 100, budget_duration: "30d" };
+    const row = (name: string, budgets: unknown) => ({
+      name,
+      project_type: "standard",
+      user_count: 1,
+      admin_count: 1,
+      budgets,
+    });
+    const budget = (budget_category: string) => ({
+      budget_id: `b-${budget_category}`,
+      name: `p/${budget_category}`,
+      budget_category,
+      soft_budget: 8,
+      max_budget: 10,
+      budget_duration: "30d",
+      member_count: 1,
+      allocated_member_budget_total: 5,
+    });
+    const routeAssign = (items: unknown[], list: unknown) => {
+      api.get.mockImplementation(async (url: string) => {
+        if (url.startsWith("/v1/projects/")) return { name: "p", display_name: null, members: [] };
+        if (url === GROUPS) return { items, total: items.length };
+        if (url === PROJECTS) {
+          if (list instanceof Error) throw list;
+          return list;
+        }
+        throw new Error(`unexpected GET ${url}`);
+      });
+    };
+    const listReads = () => api.get.mock.calls.filter((c: unknown[]) => c[0] === PROJECTS);
+    const page = (rows: unknown[]) => ({
+      data: rows,
+      pagination: { total: rows.length, page: 0, per_page: 100 },
+    });
+
+    it("refuses before the POST when a listed ungrouped budget has a requested category", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+
+      const err = await caught(service.assign("p", { ...input, categories: { cli: 30 } }));
+
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).toBe("project has budgets outside any budget group: p");
+      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(api.post).not.toHaveBeenCalled();
+      expect(listReads()).toHaveLength(1);
+    });
+
+    it("treats the default platform split as a requested category", async () => {
+      routeAssign([], page([row("p", [budget("platform")])]));
+
+      const err = await caught(service.assign("p", input));
+
+      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it("posts when the ungrouped budgets are in other categories", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      const result = await service.assign("p", { ...input, categories: { premium_models: 20 } });
+
+      expect(result.outcome).toBe("created");
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(listReads()).toHaveLength(1);
+    });
+
+    it.each([
+      ["the list read fails", new ApiError("server error", 500)],
+      ["the list body is malformed", { items: [] }],
+    ])("posts when %s", async (_label, answer) => {
+      routeAssign([], answer);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      const result = await service.assign("p", { ...input, categories: { cli: 30 } });
+
+      expect(result.outcome).toBe("created");
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses an active group with the plain already_has_budget and reads no list", async () => {
+      routeAssign([group("live")], page([row("p", [budget("cli")])]));
+
+      const err = await caught(service.assign("p", { ...input, categories: { cli: 30 } }));
+
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).toContain("already has a budget");
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+      expect(listReads()).toHaveLength(0);
+      expect(api.post).not.toHaveBeenCalled();
+    });
+  });
+
   describe("platform answers on every typed method", () => {
     const BUDGET_OFF = {
       error: {
