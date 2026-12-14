@@ -208,6 +208,17 @@ describe("ProjectBudgetGroupService", () => {
       expect(api.delete).toHaveBeenCalledWith(`${GROUPS}/a%2Fb%3Fc%23d`);
     });
 
+    it("reports no_budget naming the project with zero DELETE calls when no group is active", async () => {
+      routeGets([]);
+
+      const err = await caught(service.remove("p"));
+
+      expect(err.kind).toBe("no_budget");
+      expect(err.message).toContain("p");
+      expect(err.project).toBe("p");
+      expect(api.delete).not.toHaveBeenCalled();
+    });
+
     it("makes no delete for an unknown project", async () => {
       routeGets([], new NotFoundError("Resource", "/v1/projects/ghost"));
 
@@ -404,8 +415,19 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.kind).toBe("already_has_budget");
       expect(err.cause).toBe(conflict);
       expect(err.message).toMatch(/increase/i);
+      expect(err.message).toMatch(/decrease/i);
+      expect(err.message).toMatch(/set total/i);
       expect(postsCount()).toBe(1);
       expect(callsTo(GROUPS)).toHaveLength(1);
+    });
+
+    it("accepts a huge total and posts it unchanged", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      await service.assign("p", { total_amount: 1e21, budget_duration: "30d" });
+
+      expect(api.post.mock.calls[0][1]).toMatchObject({ total_amount: 1e21 });
     });
 
     it("on a lost response posts once, reads once, and reports created_response_lost for a match", async () => {
