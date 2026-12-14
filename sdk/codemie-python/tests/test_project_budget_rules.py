@@ -32,9 +32,16 @@ CASES_PATH = (
 )
 
 
+_SPECIAL_NUMBERS = {
+    "NaN": float("nan"),
+    "Infinity": float("inf"),
+    "-Infinity": float("-inf"),
+}
+
+
 def _num(value):
-    """JSON cannot hold NaN: the case table writes it as the string "NaN"."""
-    return float("nan") if value == "NaN" else value
+    """JSON cannot hold NaN or Infinity: the case table writes them as strings."""
+    return _SPECIAL_NUMBERS[value] if isinstance(value, str) else value
 
 
 CASES = json.loads(CASES_PATH.read_text(encoding="utf-8"))

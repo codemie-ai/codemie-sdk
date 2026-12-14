@@ -12,8 +12,14 @@ interface SplitCase {
   expect: { split: Record<string, number> } | { error: string };
 }
 
-// JSON cannot hold NaN: the case table writes it as the string "NaN".
-const num = (value: number | string): number => (value === "NaN" ? Number.NaN : (value as number));
+// JSON cannot hold NaN or Infinity: the case table writes them as strings.
+const SPECIAL_NUMBERS: Record<string, number> = {
+  NaN: Number.NaN,
+  Infinity: Number.POSITIVE_INFINITY,
+  "-Infinity": Number.NEGATIVE_INFINITY,
+};
+const num = (value: number | string): number =>
+  typeof value === "string" ? SPECIAL_NUMBERS[value] : value;
 
 const cases: SplitCase[] = JSON.parse(
   readFileSync(
