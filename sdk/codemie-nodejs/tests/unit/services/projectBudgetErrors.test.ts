@@ -114,6 +114,25 @@ describe("mapBudgetError", () => {
     expect(mapped.message).toBe("Only maintainers can change this budget.");
   });
 
+  it("keeps the JSON text of an envelope with neither message nor details as the reason", () => {
+    const body = { error: { message: "", details: "" } };
+    const error = new ApiError("Forbidden here", 403, body);
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBe(JSON.stringify(body));
+  });
+
+  it.each([
+    ["an empty string", ""],
+    ["null", null],
+  ])("keeps no reason for a 403 whose body is %s", (_label, body) => {
+    const error = new ApiError("Forbidden here", 403, undefined, undefined, body);
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBeUndefined();
+    expect(mapped.message).toBe("Forbidden here");
+  });
+
   it("keeps the mapped project name", () => {
     const error = new ApiError("x", 403, {
       error: { message: "Feature not available", details: "Budget management is off" },
