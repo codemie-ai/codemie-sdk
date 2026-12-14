@@ -33,7 +33,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 
 - Other `ProjectService` methods still build unencoded `/v1/projects/{name}...` paths: `get_project_detail` (so `project_exists` too), `update_project`, `delete_project`, the allowed-models calls, the user model override calls, `transfer_ownership`, the user assignment calls and the CSV import calls. A project name with a reserved character fails there as before. The typed `project_budget_groups` methods encode the name.
 - The SDK sets no request timeout on the budget calls, and the latency of `reset` and `rebalance` is unmeasured. A timed-out reset or rebalance POST propagates as the API error without a read-back, although the action may have been applied.
-- A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created. When budgets outside a group were listed, the error is `already_has_budget` with `has_ungrouped_budgets` true and the platform's reason kept.
+- A failed `assign` create is never retried or read back. The error is thrown as it arrived, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with a note in its message. Any other failure except a 403 keeps its type and status, with the note appended to its message and `has_ungrouped_budgets` set to true. A 403 is unchanged.
 - Any 409 on the `assign` create is reported as "already has a budget", because the platform gives no code to tell conflicts apart.
 - Every budget action reads the whole group history of the project until the platform offers an active-only filter.
 - Increase, decrease and set total are not available.

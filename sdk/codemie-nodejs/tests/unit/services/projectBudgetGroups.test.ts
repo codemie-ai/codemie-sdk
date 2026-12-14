@@ -22,6 +22,7 @@ import {
   ProjectBudgetGroupService,
 } from "../../../src/services/projectBudgetGroups";
 import { ApiRequestHandler } from "../../../src/utils/http";
+import { reasonOf } from "../../../src/services/projectBudgetErrors";
 
 jest.mock("../../../src/utils/http", () => ({
   ApiRequestHandler: jest.fn(),
@@ -29,6 +30,7 @@ jest.mock("../../../src/utils/http", () => ({
 jest.mock("../../../src/auth/credentials");
 
 const GROUPS = "/v1/admin/project-budget-groups";
+const PROJECTS_PATH = "/v1/projects";
 
 const category = (budget_id: string, name: string) => ({
   budget_id,
@@ -85,6 +87,18 @@ describe("ProjectBudgetGroupService", () => {
   // biome-ignore lint/suspicious/noExplicitAny: loose test double of ApiRequestHandler
   let api: any;
 
+  /** Answer of the project-list read; undefined makes that read fail. */
+  let projectList: unknown;
+  const answerProjects = (): unknown => {
+    if (projectList === undefined) throw new Error(`unexpected GET ${PROJECTS_PATH}`);
+    if (projectList instanceof Error) throw projectList;
+    return projectList;
+  };
+  const projectsPage = (budgets: unknown[]) => ({
+    data: [{ name: "p", project_type: "standard", user_count: 1, admin_count: 1, budgets }],
+    pagination: { total: 1, page: 0, per_page: 100 },
+  });
+
   /** Route GET calls: project detail answers, list answers. */
   const routeGets = (items: unknown[], detail: unknown = { name: "p", members: [] }) => {
     api.get.mockImplementation(async (url: string) => {
@@ -93,6 +107,7 @@ describe("ProjectBudgetGroupService", () => {
         return detail;
       }
       if (url === GROUPS) return { items, total: items.length };
+      if (url === PROJECTS_PATH) return answerProjects();
       throw new Error(`unexpected GET ${url}`);
     });
   };
@@ -104,6 +119,7 @@ describe("ProjectBudgetGroupService", () => {
     api = { get: jest.fn(), post: jest.fn(), put: jest.fn(), patch: jest.fn(), delete: jest.fn() };
     (ApiRequestHandler as unknown as jest.Mock).mockImplementation(() => api);
     service = new ProjectBudgetGroupService(config);
+    projectList = undefined;
   });
 
   describe("getBudget", () => {
@@ -281,6 +297,10 @@ describe("ProjectBudgetGroupService", () => {
   });
 
   describe("assign", () => {
+    beforeEach(() => {
+      projectList = projectsPage([]);
+    });
+
     const input = { total_amount: 100, budget_duration: "30d" };
     const created = (extra: Record<string, unknown> = {}) =>
       group("new", {
@@ -299,6 +319,7 @@ describe("ProjectBudgetGroupService", () => {
           if (after instanceof Error) throw after;
           return { items: after, total: after.length };
         }
+        if (url === PROJECTS_PATH) return answerProjects();
         throw new Error(`unexpected GET ${url}`);
       });
     };
@@ -986,25 +1007,104 @@ describe("ProjectBudgetGroupService", () => {
       expect(listReads()).toHaveLength(1);
     });
 
-    it("says so when a create fails and budgets exist outside any group, keeping the platform reason", async () => {
+    const NOTE = "The project also has per-category budgets outside any group.";
+    const outside = (categories: Record<string, number>) => ({ ...input, categories });
+
+    it("adds the note to a 409 with budgets outside any group and keeps the kind", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
+      api.post.mockRejectedValue(conflict);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).toMatch(
+        /^project already has a budget: p\. Assign refuses .* in this SDK\. The project also has per-category budgets outside any group\.$/,
+      );
+      expect(err.status).toBe(409);
+      expect(err.reason).toBe("exists");
+      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(err.cause).toBe(conflict);
+    });
+
+    it("adds no note to a 409 when no budgets are outside any group", async () => {
+      routeAssign([], page([row("p", [])]));
+      const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
+      api.post.mockRejectedValue(conflict);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).not.toContain(NOTE);
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+      expect(err.status).toBe(409);
+      expect(err.reason).toBe("exists");
+    });
+
+    it("keeps a 400 as its own error, with the platform reason and the note appended", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      const refusal = new ApiError("refused", 400, { error: { message: "bad name" } });
+      api.post.mockRejectedValue(refusal);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err).toBe(refusal);
+      expect(err).not.toBeInstanceOf(ProjectBudgetError);
+      expect(err.statusCode).toBe(400);
+      expect(reasonOf(err)).toBe("bad name");
+      expect(err.message).toBe(`refused ${NOTE}`);
+      expect(err.has_ungrouped_budgets).toBe(true);
+    });
+
+    it("keeps a 5xx as its own error, with the platform reason and the note appended", async () => {
       routeAssign([], page([row("p", [budget("cli")])]));
       const failure = new ApiError("Server error", 500, { error: { message: "boom", details: "d" } });
       api.post.mockRejectedValue(failure);
 
-      const err = await caught(service.assign("p", { ...input, categories: { premium_models: 20 } }));
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
 
-      expect(err).toBeInstanceOf(ProjectBudgetError);
-      expect(err.kind).toBe("already_has_budget");
-      expect(err.message).toBe("project has budgets outside any budget group: p");
+      expect(err).toBe(failure);
+      expect(err).not.toBeInstanceOf(ProjectBudgetError);
+      expect(err.statusCode).toBe(500);
+      expect(reasonOf(err)).toBe("boom: d");
+      expect(err.message).toBe(`Server error ${NOTE}`);
       expect(err.has_ungrouped_budgets).toBe(true);
-      expect(err.status).toBe(500);
-      expect(err.reason).toBe("boom: d");
-      expect(err.cause).toBe(failure);
       expect(api.post).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps a network failure as it was, with the note appended", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      const dropped = new Error("socket hang up");
+      api.post.mockRejectedValue(dropped);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err).toBe(dropped);
+      expect(err.message).toBe(`socket hang up ${NOTE}`);
+      expect(err.has_ungrouped_budgets).toBe(true);
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("maps a 403 with budgets outside any group to access_denied, with no note", async () => {
+      routeAssign([], page([row("p", [budget("cli")])]));
+      const denied = new ApiError("forbidden", 403, { error: { message: "forbidden" } });
+      api.post.mockRejectedValue(denied);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("access_denied");
+      expect(err.status).toBe(403);
+      expect(err.reason).toBe("forbidden");
+      expect(err.message).toBe("forbidden");
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+      expect(err.cause).toBe(denied);
+    });
+
     it.each([
-      ["the list read fails", new ApiError("server error", 500)],
+      ["the list read fails with 500", new ApiError("server error", 500)],
+      ["the list read is forbidden", new ApiError("forbidden", 403)],
       ["the list body is malformed", { items: [] }],
     ])("posts when %s", async (_label, answer) => {
       routeAssign([], answer);

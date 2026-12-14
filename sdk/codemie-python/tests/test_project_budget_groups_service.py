@@ -33,6 +33,7 @@ from codemie_sdk.services.project_budget_groups import ProjectBudgetGroupsServic
 
 _API = "https://api.example.com"
 _GROUPS = f"{_API}/v1/admin/project-budget-groups"
+_LIST = f"{_API}/v1/projects"
 
 _DETAIL = dict(
     name="p",
@@ -389,16 +390,41 @@ def test_raw_methods_are_untouched(service):
     assert api.gets == [(_GROUPS, {"project_name": "p"})]
 
 
-class AssignApi(Api):
-    """Api whose group list is empty until the first POST, then answers ``after``."""
+def _project_page(budgets) -> dict:
+    return {
+        "data": [
+            dict(
+                name="p",
+                project_type="shared",
+                user_count=0,
+                admin_count=0,
+                budgets=budgets,
+            )
+        ],
+        "pagination": {"total": 1, "page": 0, "per_page": 100},
+    }
 
-    def __init__(self, before=None, after=None, read_error=None, **kwargs):
+
+class AssignApi(Api):
+    """Api whose group list is empty until the first POST, then answers ``after``.
+
+    The project list answers an explicit empty budget list unless ``projects`` is given.
+    """
+
+    def __init__(
+        self, before=None, after=None, read_error=None, projects=None, **kwargs
+    ):
         super().__init__(groups=before if before is not None else [], **kwargs)
         self.after = after if after is not None else []
         self.read_error = read_error
+        self.projects = (
+            projects if projects is not None else _response(200, _project_page([]))
+        )
         self.posts: list[dict] = []
 
     def get(self, url, **kwargs):
+        if url == _LIST:
+            return self.projects
         if url == _GROUPS and self.posts:
             self.gets.append((url, kwargs.get("params")))
             if self.read_error is not None:

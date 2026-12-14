@@ -22,6 +22,7 @@ import pytest
 import requests
 
 from codemie_sdk.models.project_budget import ProjectBudgetError
+from codemie_sdk.services.project_budget_errors import platform_reason
 from codemie_sdk.services.project_budget_groups import ProjectBudgetGroupsService
 
 _API = "https://api.example.com"
@@ -291,26 +292,126 @@ def test_assign_proceeds_to_the_post_when_the_listed_budget_is_in_another_catego
     assert platform.list_calls() == 1
 
 
-def test_a_failed_create_says_so_when_budgets_are_outside_any_group_and_keeps_the_reason():
-    platform = Platform(
-        listing=_response(200, _list_page([_budget_item("p", "premium_models")]))
+def test_a_5xx_create_with_budgets_outside_any_group_keeps_its_type_and_adds_the_note():
+    error, post = _failed_assign(
+        _response(200, _list_page([_budget_item("p", "premium_models")])),
+        _response(500, {"error": {"message": "boom", "details": "d"}}),
     )
-    failure = _response(500, {"error": {"message": "boom", "details": "d"}})
+    assert type(error) is requests.exceptions.HTTPError
+    assert error.response.status_code == 500
+    assert str(error) == f"500 error {_NOTE}"
+    assert error.has_ungrouped_budgets is True
+    assert platform_reason(error) == "boom: d"
+    assert post.call_count == 1
+
+
+_NOTE = "The project also has per-category budgets outside any group."
+
+
+def _failed_assign(listing, failure):
+    """Run assign with a failing create and return the raised error and the POST mock."""
+    platform = Platform(listing=listing)
     service = ProjectBudgetGroupsService(_API, "token")
+    post = (
+        MagicMock(side_effect=failure)
+        if isinstance(failure, BaseException)
+        else MagicMock(return_value=failure)
+    )
     with (
         patch("codemie_sdk.utils.http.requests.get", side_effect=platform.get),
-        patch("codemie_sdk.utils.http.requests.post", return_value=failure) as post,
+        patch("codemie_sdk.utils.http.requests.post", post),
+        pytest.raises(Exception) as caught,
     ):
-        with pytest.raises(ProjectBudgetError) as caught:
-            service.assign("p", "30d", total_amount=100.0, categories={"cli": 30})
+        service.assign("p", "30d", total_amount=100.0, categories={"cli": 30})
+    return caught.value, post
 
-    error = caught.value
+
+def _listed_outside_a_group():
+    return _response(200, _list_page([_budget_item("p", "premium_models")]))
+
+
+def test_a_409_with_budgets_outside_any_group_keeps_its_kind_and_adds_the_note():
+    error, post = _failed_assign(
+        _listed_outside_a_group(), _response(409, {"error": {"message": "exists"}})
+    )
+    assert isinstance(error, ProjectBudgetError)
     assert error.kind == "already_has_budget"
-    assert str(error) == "project has budgets outside any budget group: p"
+    assert str(error) == (
+        "project already has a budget: p. Assign refuses a project that already has a budget. "
+        "Increase, decrease and set total are not yet available in this SDK. " + _NOTE
+    )
+    assert error.status == 409
+    assert error.reason == "exists"
     assert error.has_ungrouped_budgets is True
-    assert error.status == 500
-    assert error.reason == "boom: d"
     assert isinstance(error.cause, requests.exceptions.HTTPError)
+    assert post.call_count == 1
+
+
+def test_a_409_with_no_budgets_outside_any_group_has_no_note():
+    error, _ = _failed_assign(
+        _response(200, _list_page([])), _response(409, {"error": {"message": "exists"}})
+    )
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "already_has_budget"
+    assert _NOTE not in str(error)
+    assert error.has_ungrouped_budgets is None
+    assert error.status == 409
+    assert error.reason == "exists"
+
+
+def test_a_400_with_budgets_outside_any_group_keeps_its_type_and_adds_the_note():
+    error, post = _failed_assign(
+        _listed_outside_a_group(), _response(400, {"error": {"message": "bad name"}})
+    )
+    assert type(error) is requests.exceptions.HTTPError
+    assert error.response.status_code == 400
+    assert str(error) == f"400 error {_NOTE}"
+    assert error.has_ungrouped_budgets is True
+    assert platform_reason(error) == "bad name"
+    assert post.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.exceptions.ConnectionError("reset"),
+        requests.exceptions.Timeout("timed out"),
+    ],
+    ids=["connection", "timeout"],
+)
+def test_a_network_failure_with_budgets_outside_any_group_keeps_its_type_and_adds_the_note(
+    failure,
+):
+    original = str(failure)
+    error, post = _failed_assign(_listed_outside_a_group(), failure)
+    assert error is failure
+    assert type(error) is type(failure)
+    assert str(error) == f"{original} {_NOTE}"
+    assert error.has_ungrouped_budgets is True
+    assert post.call_count == 1
+
+
+def test_a_403_with_budgets_outside_any_group_is_access_denied_with_no_note():
+    error, _ = _failed_assign(
+        _listed_outside_a_group(), _response(403, {"error": {"message": "forbidden"}})
+    )
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "access_denied"
+    assert error.status == 403
+    assert error.reason == "forbidden"
+    assert str(error) == "forbidden"
+    assert error.has_ungrouped_budgets is None
+
+
+@pytest.mark.parametrize("status", [403, 500])
+def test_assign_proceeds_when_the_list_read_fails_with_a_status(status):
+    platform = Platform(listing=_response(status))
+    result, error, post, _ = _run(
+        platform,
+        lambda s: s.assign("p", "30d", total_amount=100.0, categories={"cli": 30}),
+    )
+    assert error is None
+    assert result.group_id == "g-new"
     assert post.call_count == 1
 
 
@@ -341,6 +442,7 @@ def test_assign_409_stays_plain_already_has_budget_with_no_extra_read():
 
     assert caught.value.kind == "already_has_budget"
     assert caught.value.has_ungrouped_budgets is None
+    assert _NOTE not in str(caught.value)
     assert post.call_count == 1
     assert platform.list_calls() == 1
 

@@ -65,16 +65,33 @@ def _maps_platform_errors(method: _Method) -> _Method:
     return wrapper  # type: ignore[return-value]
 
 
+_UNGROUPED_NOTE = "The project also has per-category budgets outside any group."
+
+
 def _already_has_budget(
-    project_name: str, cause: BaseException | None = None
+    project_name: str, cause: BaseException | None = None, *, ungrouped: bool = False
 ) -> ProjectBudgetError:
+    message = (
+        f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
+        "Increase, decrease and set total are not yet available in this SDK."
+    )
+    if ungrouped:
+        message = f"{message} {_UNGROUPED_NOTE}"
     return ProjectBudgetError(
         "already_has_budget",
-        f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
-        "Increase, decrease and set total are not yet available in this SDK.",
+        message,
         project=project_name,
         cause=cause,
+        status=_status_of(cause) if cause is not None else None,
+        reason=platform_reason(cause) if cause is not None else None,
+        has_ungrouped_budgets=True if ungrouped else None,
     )
+
+
+def _add_ungrouped_note(error: BaseException) -> None:
+    """Append the note to a failed create's text and flag it; the error keeps its type and status."""
+    error.args = (f"{error} {_UNGROUPED_NOTE}",)
+    error.has_ungrouped_budgets = True
 
 
 def _no_budget(
@@ -247,8 +264,9 @@ class ProjectBudgetGroupsService:
         The POST is never retried or read back. A 409 is ``already_has_budget``. Any other failure
         of the POST is raised as it arrived (a 403 as ``unavailable`` or ``access_denied``, as in
         ``get_budget``), even when the group may have been created. When budgets outside a group
-        were listed, a failure is ``already_has_budget`` with those budgets named and the platform
-        reason kept.
+        were listed, a 409 is ``already_has_budget`` with the note added to its message, and any
+        other failure except a 403 keeps its type and status, with the note appended to its message
+        and ``has_ungrouped_budgets`` set to True.
 
         Args:
             project_name: The project to give a budget.
@@ -268,7 +286,7 @@ class ProjectBudgetGroupsService:
                 nothing is created), ``multiple_active_groups``. A 403 is ``unavailable`` or
                 ``access_denied``, as in ``get_budget``.
             requests.exceptions.HTTPError: Failures before the create, and a create that failed
-                with any other status, unchanged.
+                with any other status, unchanged apart from the note described above.
         """
         if categories and category_amounts:
             raise ProjectBudgetError(
@@ -305,19 +323,13 @@ class ProjectBudgetGroupsService:
             created = self._api.post(
                 _GROUPS_PATH, dict, json_data=body, wrap_response=False
             )
-        except Exception as error:  # noqa: BLE001 - every failed create gets the ungrouped note
+        except Exception as error:  # noqa: BLE001 - every failed create is annotated, then re-raised
             if _is_conflict(error):
-                raise _already_has_budget(project_name, error) from error
-            if ungrouped and _status_of(error) != 403:
-                raise ProjectBudgetError(
-                    "already_has_budget",
-                    f"project has budgets outside any budget group: {project_name}",
-                    project=project_name,
-                    cause=error,
-                    status=_status_of(error),
-                    reason=platform_reason(error),
-                    has_ungrouped_budgets=True,
+                raise _already_has_budget(
+                    project_name, error, ungrouped=bool(ungrouped)
                 ) from error
+            if ungrouped and _status_of(error) != 403:
+                _add_ungrouped_note(error)
             raise
         return ProjectBudgetGroup.model_validate(created)
 
