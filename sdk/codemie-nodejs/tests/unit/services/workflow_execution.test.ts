@@ -244,6 +244,59 @@ describe("WorkflowExecutionService", () => {
     });
   });
 
+  describe("recovery view", () => {
+    const recovery = {
+      reason: "pod lost",
+      interrupted_step: "state-a",
+      attempt: 2,
+      last_checkpoint_at: "2023-01-01T10:00:00",
+      computed_next_attempt_at: "2023-01-01T10:05:00",
+    };
+
+    it.each([ExecutionStatus.NEEDS_TRIAGE, ExecutionStatus.RECOVERING])(
+      "get returns recovery for a %s execution",
+      async (status) => {
+        apiHandler.get.mockResolvedValue({
+          ...mockExecution,
+          overall_status: status as ExecutionStatusType,
+          recovery,
+        });
+        const result = await service.get("exec-1");
+
+        expect(result.overall_status).toBe(status);
+        expect(result.recovery).toEqual(recovery);
+      },
+    );
+
+    it("list returns items without a recovery key when bodies lack it", async () => {
+      apiHandler.get.mockResolvedValue({
+        data: [mockExecution, { ...mockExecution, id: "2" }],
+        pagination: { total: 2, page: 0, per_page: 10, pages: 1 },
+      });
+      const result = await service.list();
+
+      expect(result).toHaveLength(2);
+      for (const item of result) {
+        expect("recovery" in item).toBe(false);
+      }
+    });
+
+    it.each([ExecutionStatus.NEEDS_TRIAGE, ExecutionStatus.RECOVERING])(
+      "abort sends PUT to the abort endpoint for a %s execution and returns the body",
+      async (status) => {
+        const body = { execution_id: "exec-1", overall_status: status };
+        apiHandler.put.mockResolvedValue(body);
+
+        const result = await service.abort("exec-1");
+
+        expect(apiHandler.put).toHaveBeenCalledWith(
+          `/v1/workflows/${workflowId}/executions/exec-1/abort`,
+        );
+        expect(result).toEqual(body);
+      },
+    );
+  });
+
   describe("states", () => {
     it("should return a workflow execution state service instance", () => {
       const stateService = service.states("exec-1");

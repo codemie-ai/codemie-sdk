@@ -181,6 +181,20 @@ export function groupFindingsByState(
   return grouped;
 }
 
+/** Recovery details of an execution; present only for NEEDS_TRIAGE and RECOVERING on a single get */
+export interface RecoveryView {
+  /** Why the execution was interrupted */
+  reason?: string | null;
+  /** Step that was interrupted */
+  interrupted_step?: string | null;
+  /** Recovery attempt number */
+  attempt?: number | null;
+  /** Last checkpoint time (ISO date-time string) */
+  last_checkpoint_at?: string | null;
+  /** Computed time of the next attempt (ISO date-time string) */
+  computed_next_attempt_at?: string | null;
+}
+
 /** Workflow execution API response */
 export interface WorkflowExecutionResponse {
   /** Unique identifier */
@@ -207,6 +221,8 @@ export interface WorkflowExecutionResponse {
   findings_total?: number;
   /** Findings recorded but not returned */
   dropped_count?: number;
+  /** Recovery details; returned on a single get only, absent on list responses and older backends */
+  recovery?: RecoveryView | null;
 }
 
 /** Model representing a workflow execution */
@@ -235,6 +251,8 @@ export interface WorkflowExecution {
   findings_total?: number;
   /** Findings recorded but not returned */
   dropped_count?: number;
+  /** Recovery details; returned on a single get only, absent on list responses and older backends */
+  recovery?: RecoveryView | null;
 }
 
 /** Model for workflow execution state thought */
