@@ -18,7 +18,9 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
+import requests
 
+from codemie_sdk.models.project_budget import ProjectBudgetError
 from codemie_sdk.services.project import ProjectService
 
 _FIRST = UUID("5f0c3a52-8d51-4b7b-9a53-2f7a6d1f2c11")
@@ -111,6 +113,31 @@ def test_budget_category_is_omitted_when_empty(service, empty):
     params = _list(service, budget_category=empty)
 
     assert "budget_category" not in params
+
+
+@pytest.mark.parametrize("empty", [None, ""], ids=["none", "empty string"])
+def test_an_empty_budget_category_is_no_filter_so_the_enforcement_400_propagates(
+    service, empty
+):
+    response = MagicMock()
+    response.status_code = 400
+    response.content = b"{}"
+    response.json.return_value = {
+        "error": {
+            "message": "Project budget filtering requires budget enforcement provider configuration",
+            "details": None,
+            "help": None,
+        }
+    }
+    response.text = "{}"
+    response.raise_for_status.side_effect = requests.exceptions.HTTPError(
+        "400 error", response=response
+    )
+    with patch("codemie_sdk.utils.http.requests.get", return_value=response):
+        with pytest.raises(requests.exceptions.HTTPError) as caught:
+            service.list_projects(budget_category=empty)
+
+    assert not isinstance(caught.value, ProjectBudgetError)
 
 
 def test_include_spending_is_sent_only_when_true(service):
