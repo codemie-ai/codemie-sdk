@@ -315,15 +315,13 @@
     }
   },
   {
-    "name": "platform 0 alone takes the whole remainder",
+    "name": "platform 0 alone is rejected",
     "categories": {
       "platform": 0
     },
     "total": 100,
     "expect": {
-      "split": {
-        "platform": 100
-      }
+      "error": "platform must be greater than 0"
     }
   },
   {
@@ -466,7 +464,7 @@
     }
   },
   {
-    "name": "platform 0 with cli 50 takes the remainder",
+    "name": "platform 0 with cli 50 is rejected",
     "categories": {
       "platform": 0,
       "cli": 50
@@ -474,10 +472,20 @@
     "total": 100,
     "duration": "30d",
     "expect": {
-      "split": {
-        "platform": 50,
-        "cli": 50
-      }
+      "error": "platform must be greater than 0"
+    }
+  },
+  {
+    "name": "platform 0 with premium models 50 and cli 50 is rejected",
+    "categories": {
+      "platform": 0,
+      "cli": 50,
+      "premium_models": 50
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "error": "platform must be greater than 0"
     }
   },
   {

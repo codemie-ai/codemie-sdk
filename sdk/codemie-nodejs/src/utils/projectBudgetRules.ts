@@ -29,7 +29,8 @@ const round9 = (value: number): number => Math.round(value * 1e9) / 1e9;
 /**
  * Resolve a percentage split. No split means 100% platform. When every category is named the
  * percentages must sum to 100. Otherwise the part of 100 not given to the named categories goes to
- * platform, and is added to platform when platform is named. Categories at 0 are left out.
+ * platform, and is added to platform when platform is named. Categories at 0 are left out, but an
+ * explicit platform of 0 is refused: leave platform out to give it the remainder.
  * Throws ProjectBudgetError (invalid_request).
  */
 export function resolveSplit(categories?: Record<string, number> | null): Record<string, number> {
@@ -47,10 +48,13 @@ export function resolveSplit(categories?: Record<string, number> | null): Record
     if (pct < 0 || pct > 100) {
       throw invalid(`percentage for ${name} must be between 0 and 100`);
     }
+    if (name === "platform" && pct === 0) {
+      throw invalid("platform must be greater than 0; leave platform out to give it the remainder");
+    }
   }
   const split: Record<string, number> = {};
   for (const [name, pct] of named) {
-    if (pct > 0 || name === "platform") {
+    if (pct > 0) {
       split[name] = pct;
     }
   }
@@ -58,9 +62,6 @@ export function resolveSplit(categories?: Record<string, number> | null): Record
   if (CATEGORIES.every((category) => named.some(([name]) => name === category))) {
     if (sum !== 100) {
       throw invalid(`category percentages must sum to 100, got ${sum}`);
-    }
-    if (!(split.platform > 0)) {
-      throw invalid("platform must be greater than 0");
     }
     return split;
   }

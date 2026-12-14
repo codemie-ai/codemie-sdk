@@ -54,7 +54,8 @@ def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, fl
 
     No split (None or empty) means 100% platform. When every category is named the percentages
     must sum to 100. Otherwise the part of 100 not given to the named categories goes to platform,
-    and is added to platform when platform is named. Categories at 0 are left out.
+    and is added to platform when platform is named. Categories at 0 are left out, but an
+    explicit platform of 0 is refused: leave platform out to give it the remainder.
 
     Raises:
         ProjectBudgetError: kind ``invalid_request``.
@@ -71,13 +72,15 @@ def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, fl
             raise _invalid(f"percentage for {name} must be finite")
         if pct < 0 or pct > 100:
             raise _invalid(f"percentage for {name} must be between 0 and 100")
-    split = {name: pct for name, pct in named if pct > 0 or name == "platform"}
+        if name == "platform" and pct == 0:
+            raise _invalid(
+                "platform must be greater than 0; leave platform out to give it the remainder"
+            )
+    split = {name: pct for name, pct in named if pct > 0}
     total = _round9(sum(pct for _, pct in named))
     if all(category in dict(named) for category in CATEGORIES):
         if total != 100:
             raise _invalid(f"category percentages must sum to 100, got {_fmt(total)}")
-        if not split["platform"] > 0:
-            raise _invalid("platform must be greater than 0")
         return split
     remainder = _round9(100 - total)
     if "platform" not in split:
