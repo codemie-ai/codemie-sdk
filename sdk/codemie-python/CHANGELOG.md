@@ -15,6 +15,9 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - `ProjectBudgetItem` gains the spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
 - `get_project_detail` and `project_exists` percent-encode the project name in the request path. Names with `/`, `?`, `#` or a space used to produce a wrong URL. A name that already contains an escape such as `%20` is now encoded again.
 
+- `list_projects` with `has_assigned_budgets=True` or `budget_category` raises `ProjectBudgetError` (`kind="unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
+- The spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount` on the project spend models default to `None` when the platform omits them. They defaulted to `False`. The cost center and user models keep `False`.
+
 ### Added
 
 - `include_spending` on `list_projects` and `get_project_detail`. It is off by default: the platform computes spend once per reset period for each project on the page, up to 100 projects. A `spending` section that is `None` means "not provided". It cannot be told apart from "no access" or "budget management is off".
@@ -23,10 +26,10 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `get_budget(project_name)` returns the active budget group.
   - `get_members(project_name)` returns the members of every category budget of the group.
   - `remove(project_name)` deletes the active group.
-  - `assign(project_name, total_amount, budget_duration, categories=None, name=None, description=None)` creates a group from a total, a duration and percentages. There is no amount parameter. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
+  - `assign(project_name, total_amount, budget_duration, categories=None, name=None, description=None)` creates a group from a total, a duration and either percentages or `category_amounts`, never both. With amounts the total is their sum and platform must be named. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
   - `reset(project_name)` and `rebalance(project_name)` return the group, the members, the members whose sync failed, and `members_error` when the member read failed after the action was applied.
-  - `ProjectBudgetError` with `kind` (`invalid_request`, `project_not_found`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `not_found_at_read_time`, `outcome_unknown`), `project`, `cause` and `causes`, plus the models `ProjectBudgetGroup`, `ProjectBudgetMember`, `ProjectBudgetAssignResult` and `ProjectBudgetActionResult`.
-  - Platform failures such as 403 and "feature not available" propagate as the SDK's existing HTTP error. The SDK makes no role checks.
+  - `ProjectBudgetError` with `kind` (`invalid_request`, `project_not_found`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `not_found_at_read_time`, `outcome_unknown`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project`, `cause` and `causes`, plus the models `ProjectBudgetGroup`, `ProjectBudgetMember`, `ProjectBudgetAssignResult` and `ProjectBudgetActionResult`.
+  - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged. The SDK makes no role checks.
 - The raw methods `list_by_project`, `get`, `create`, `update` and `delete` are unchanged.
 
 ### Known limitations

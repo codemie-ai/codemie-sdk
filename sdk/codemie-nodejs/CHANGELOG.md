@@ -14,6 +14,8 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - The top-level `ProjectListItem.current_spending` is removed. The platform list item has no such field; read `spending.current_spending`.
 - `ProjectBudgetItem` gains the optional spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
 
+- `listProjects` with `has_assigned_budgets` or `budget_category` throws a `ProjectBudgetError` (`kind: "unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
+
 ### Added
 
 - `listProjects` options `include_spending` and `budget_category` (`platform`, `cli` or `premium_models`). `include_spending` is off by default: the platform computes spend once per reset period for each project on the page, up to 100 projects. A `spending` section that is missing means "not provided". It cannot be told apart from "no access" or "budget management is off".
@@ -22,10 +24,10 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `getBudget(project)` returns the active budget group.
   - `getMembers(project)` returns the members of every category budget of the group.
   - `remove(project)` deletes the active group.
-  - `assign(project, { total_amount, budget_duration, categories?, name?, description? })` creates a group from a total, a duration and percentages. There is no amount parameter. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
+  - `assign(project, { total_amount, budget_duration, categories?, name?, description? })` creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. With amounts the total is their sum and platform must be named. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
   - `reset(project)` and `rebalance(project)` return the group, the members, the members whose sync failed, and `members_error` when the member read failed after the action was applied.
-  - `ProjectBudgetError` with `kind` (`invalid_request`, `project_not_found`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `not_found_at_read_time`, `outcome_unknown`), `project`, `cause` and `causes`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
-  - Platform failures such as 403 and "feature not available" propagate as the SDK's API error. The SDK makes no role checks.
+  - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `not_found_at_read_time`, `outcome_unknown`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project`, `cause` and `causes`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
+  - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged. The SDK makes no role checks.
 
 ### Known limitations
 
