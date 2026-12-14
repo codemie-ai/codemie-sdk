@@ -123,7 +123,8 @@ class ProjectService:
         """List projects visible to current user with pagination and search.
 
         Args:
-            search: Search by project name or description (substring match)
+            search: Search by display name, technical name or description (substring match;
+                an exact match of either name is matched too)
             page: Page number (0-indexed)
             per_page: Items per page (10-100)
             include_budgets: Include compact assigned budget summaries for project rows

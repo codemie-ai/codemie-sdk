@@ -21,7 +21,7 @@ from urllib.parse import quote
 import requests
 from pydantic import ValidationError
 
-from ..models.project import ProjectBudgetItem, ProjectDetailResponse
+from ..models.project import ProjectBudgetItem
 from ..models.project_budget import (
     ProjectBudgetActionResult,
     ProjectBudgetAssignResult,
@@ -143,9 +143,12 @@ class ProjectBudgetGroupsService:
 
         Raises:
             ProjectBudgetError: ``invalid_request`` (blank name, no HTTP call),
-                ``project_not_found``, ``no_budget`` or ``multiple_active_groups``.
-            requests.exceptions.HTTPError: Any other platform failure (403, feature off, ...),
-                unchanged.
+                ``project_not_found``, ``no_budget`` or ``multiple_active_groups``. ``no_budget``
+                has ``has_ungrouped_budgets``: True when budgets exist outside a group, False when
+                none do, None when the check could not decide. A platform 403 is ``unavailable``
+                (budget management off) or ``access_denied`` (any other 403, which does not prove
+                a missing role), with ``status`` and ``reason``.
+            requests.exceptions.HTTPError: Any other platform failure, unchanged.
         """
         return self._resolve(project_name)
 
@@ -157,8 +160,8 @@ class ProjectBudgetGroupsService:
         flattened. Rows with ``sync_status`` ``FAILED`` are kept.
 
         Raises:
-            ProjectBudgetError: As ``get_budget``.
-            requests.exceptions.HTTPError: Platform failures, unchanged.
+            ProjectBudgetError: As ``get_budget``, including a 403 on the member read.
+            requests.exceptions.HTTPError: Other platform failures, unchanged.
         """
         return self._read_members(self._resolve(project_name))
 
@@ -179,8 +182,9 @@ class ProjectBudgetGroupsService:
             ``failed_members`` are empty and ``members_error`` holds the original error.
 
         Raises:
-            ProjectBudgetError: As ``get_budget``.
-            requests.exceptions.HTTPError: A failed POST (403, feature off, ...), or any other
+            ProjectBudgetError: As ``get_budget``. A 403 on the POST is ``unavailable`` or
+                ``access_denied``, as in ``get_budget``.
+            requests.exceptions.HTTPError: A failed POST with another status, or any other
                 platform failure before it, unchanged.
         """
         return self._act(project_name, "reset")
@@ -245,8 +249,8 @@ class ProjectBudgetGroupsService:
         ``get_budget`` reports ``no_budget``.
 
         Raises:
-            ProjectBudgetError: As ``get_budget``.
-            requests.exceptions.HTTPError: Platform failures, unchanged.
+            ProjectBudgetError: As ``get_budget``, including a 403 on the DELETE.
+            requests.exceptions.HTTPError: Other platform failures, unchanged.
         """
         group = self._resolve(project_name)
         self._api.delete(
@@ -273,11 +277,13 @@ class ProjectBudgetGroupsService:
         different total is refused). Platform must be named among the amounts. An unnamed
         remainder of percentages goes to ``platform``; no split means 100% ``platform``. Order:
         local validation (zero HTTP calls on failure), project existence check, active group check
-        (an existing group is refused), then ONE create POST.
-        The POST is never retried. A 409 is ``already_has_budget`` and any other 4xx answer (400,
-        403, 422, feature off) propagates unchanged. When no response arrived or the platform
-        answered 5xx, the groups are read once to tell what happened (see the ``outcome`` of the
-        result, or the error kind).
+        (an existing group is refused), then, only when no group is active, one project-list read
+        for budgets outside a group (refused before the POST when a listed budget's category is one
+        the request names), then ONE create POST.
+        The POST is never retried. A 409 is ``already_has_budget``. A 403 is ``unavailable`` or
+        ``access_denied``, as in ``get_budget``; any other 4xx answer (400, 422, ...) propagates
+        unchanged. When no response arrived or the platform answered 5xx, the groups are read once
+        to tell what happened (see the ``outcome`` of the result, or the error kind).
 
         Args:
             project_name: The project to give a budget.
@@ -296,12 +302,14 @@ class ProjectBudgetGroupsService:
 
         Raises:
             ProjectBudgetError: ``invalid_request``, ``project_not_found``,
-                ``already_has_budget`` (an active group, or 409 on create),
-                ``multiple_active_groups``, ``not_found_at_read_time`` (failed create, nothing
-                there, may still land) or ``outcome_unknown`` (failed create and failed read;
-                ``causes`` holds both). A failed create is ``cause``.
+                ``already_has_budget`` (an active group, 409 on create, or budgets outside a
+                group whose category the request names: ``has_ungrouped_budgets`` is True and
+                nothing is created), ``multiple_active_groups``, ``not_found_at_read_time`` (failed
+                create, nothing there, may still land) or ``outcome_unknown`` (failed create and
+                failed read; ``causes`` holds both). A failed create is ``cause``. A 403 is
+                ``unavailable`` or ``access_denied``, as in ``get_budget``.
             requests.exceptions.HTTPError: Failures before the create, and a create refused with
-                4xx other than 409 (403, 400, 422, feature off, ...), unchanged.
+                4xx other than 403 and 409 (400, 422, ...), unchanged.
         """
         if categories and category_amounts:
             raise ProjectBudgetError(
@@ -314,10 +322,10 @@ class ProjectBudgetGroupsService:
         else:
             validate_assign(total_amount, budget_duration)
             split = resolve_split(categories)
-        detail = self._ensure_project(project_name)
+        self._ensure_project(project_name)
         if self._find_active(self._read_groups(project_name), project_name) is not None:
             raise _already_has_budget(project_name)
-        ungrouped = self._ungrouped_budgets(project_name, detail)
+        ungrouped = self._ungrouped_budgets(project_name)
         if ungrouped and {budget.budget_category for budget in ungrouped} & set(split):
             raise ProjectBudgetError(
                 "already_has_budget",
@@ -395,6 +403,7 @@ class ProjectBudgetGroupsService:
                 cause=create_error,
             ) from create_error
 
+        # Name, total, duration and category keys: the group response has no percentages to compare.
         matches = (
             group.name == name
             and group.total_amount == total_amount
@@ -406,8 +415,8 @@ class ProjectBudgetGroupsService:
             outcome="created_response_lost" if matches else "different_budget_exists",
         )
 
-    def _ensure_project(self, project_name: str) -> ProjectDetailResponse:
-        """Check the name is not blank, then that the project exists and return its detail.
+    def _ensure_project(self, project_name: str) -> None:
+        """Check the name is not blank, then that the project exists.
 
         A 404 on the project detail read (``HTTPError`` whose ``response.status_code`` is 404)
         becomes ``ProjectBudgetError(kind="project_not_found")`` and no group call is made.
@@ -418,7 +427,7 @@ class ProjectBudgetGroupsService:
                 "invalid_request", "project name must be a non-empty string"
             )
         try:
-            return self._projects.get_project_detail(project_name)
+            self._projects.get_project_detail(project_name)
         except requests.exceptions.HTTPError as error:
             if error.response is not None and error.response.status_code == 404:
                 raise ProjectBudgetError(
@@ -451,26 +460,25 @@ class ProjectBudgetGroupsService:
         ``no_budget`` when none, with ``has_ungrouped_budgets`` from one project-list read (see
         ``_ungrouped_budgets``); see ``_ensure_project`` for the existence check.
         """
-        detail = self._ensure_project(project_name)
+        self._ensure_project(project_name)
         group = self._find_active(self._read_groups(project_name), project_name)
         if group is None:
-            budgets = self._ungrouped_budgets(project_name, detail)
+            budgets = self._ungrouped_budgets(project_name)
             has_ungrouped = None if budgets is None else len(budgets) > 0
             raise _no_budget(project_name, has_ungrouped)
         return group
 
-    def _ungrouped_budgets(
-        self, project_name: str, detail: ProjectDetailResponse
-    ) -> list[ProjectBudgetItem] | None:
+    def _ungrouped_budgets(self, project_name: str) -> list[ProjectBudgetItem] | None:
         """The project's listed budgets, from one project-list read, or None when undecidable.
 
-        ``None`` covers a read that failed in any way, a project not on the one page read, and a
-        list without ``budgets`` (budget enforcement off). The error of a failed read is dropped.
+        The platform search matches the display name, the technical name and the description, so
+        the technical name is sent and the exact ``name`` match picks the project. ``None`` covers
+        a read that failed in any way, a project not on the one page read, and a list without
+        ``budgets`` (budget enforcement off). The error of a failed read is dropped.
         """
-        search = detail.display_name or detail.name
         try:
             page = self._projects.list_projects(
-                search=search, per_page=100, include_budgets=True
+                search=project_name, per_page=100, include_budgets=True
             )
         except Exception:  # noqa: BLE001 - an unreadable list only leaves the answer undecided
             return None

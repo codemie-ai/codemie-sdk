@@ -104,9 +104,12 @@ class Platform:
         self.gets: list[str] = []
         self.posts: list[str] = []
         self.deletes: list[str] = []
+        self.searches: list[str | None] = []
 
     def get(self, url, **kwargs):
         self.gets.append(url)
+        if url == _LIST:
+            self.searches.append(kwargs.get("params", {}).get("search"))
         if url == _DETAIL_URL:
             return self.detail if self.detail is not None else _response(200, _DETAIL)
         if url == _GROUPS:
@@ -176,6 +179,7 @@ def test_empty_budget_list_keeps_the_original_message_with_the_flag_false(action
     assert post.call_count == delete.call_count == 0
 
 
+@pytest.mark.parametrize("action", list(_ACTIONS))
 @pytest.mark.parametrize(
     ("label", "listing"),
     [
@@ -190,10 +194,10 @@ def test_empty_budget_list_keeps_the_original_message_with_the_flag_false(action
     ],
 )
 def test_an_undecidable_list_keeps_the_original_message_and_the_flag_unset(
-    label, listing
+    label, listing, action
 ):
     platform = Platform(listing=listing())
-    _, error, post, _ = _run(platform, _ACTIONS["remove"])
+    _, error, post, _ = _run(platform, _ACTIONS[action])
 
     assert error.kind == "no_budget"
     assert error.has_ungrouped_budgets is None
@@ -201,6 +205,7 @@ def test_an_undecidable_list_keeps_the_original_message_and_the_flag_unset(
     assert post.call_count == 0
 
 
+@pytest.mark.parametrize("action", list(_ACTIONS))
 @pytest.mark.parametrize(
     "listing",
     [
@@ -212,10 +217,10 @@ def test_an_undecidable_list_keeps_the_original_message_and_the_flag_unset(
     ids=["http-error", "malformed-body", "connection-error", "timeout"],
 )
 def test_a_failed_list_read_keeps_the_no_budget_error_and_drops_the_secondary_failure(
-    listing,
+    listing, action
 ):
     platform = Platform(listing=listing)
-    _, error, _, _ = _run(platform, _ACTIONS["get_members"])
+    _, error, _, _ = _run(platform, _ACTIONS[action])
 
     assert error.kind == "no_budget"
     assert error.has_ungrouped_budgets is None
@@ -316,3 +321,55 @@ def test_assign_409_stays_plain_already_has_budget_with_no_extra_read():
     assert caught.value.has_ungrouped_budgets is None
     assert post.call_count == 1
     assert platform.list_calls() == 1
+
+
+@pytest.mark.parametrize(
+    "display_name",
+    ["Pretty Name", None],
+    ids=["with a display name", "without a display name"],
+)
+def test_the_ungrouped_read_searches_the_technical_name_not_the_display_name(
+    display_name,
+):
+    platform = Platform(
+        listing=_response(200, _list_page([])),
+        detail=_response(200, _DETAIL | {"display_name": display_name}),
+    )
+    _, error, _, _ = _run(platform, _ACTIONS["remove"])
+
+    assert error.kind == "no_budget"
+    assert platform.searches == ["p"]
+    assert platform.list_calls() == 1
+
+
+def test_mocked_remove_then_assign_again_is_not_blocked_by_ungrouped_budgets():
+    platform = Platform(listing=_response(200, _list_page([])))
+
+    result, error, post, _ = _run(
+        platform, lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30})
+    )
+    assert error is None
+    assert result.outcome == "created"
+    assert post.call_count == 1
+
+    platform.groups = {"items": [_group(group_id="g-new")], "total": 1}
+    _, error, _, delete = _run(platform, _ACTIONS["remove"])
+    assert error is None
+    assert delete.call_count == 1
+    assert delete.call_args.kwargs["url"] == f"{_GROUPS}/g-new"
+
+    platform.groups = {
+        "items": [_group(group_id="g-new", deleted_at="2026-01-02T00:00:00Z")],
+        "total": 1,
+    }
+    _, error, _, _ = _run(platform, _ACTIONS["get_budget"])
+    assert error.kind == "no_budget"
+    assert error.has_ungrouped_budgets is False
+
+    result, error, post, _ = _run(
+        platform, lambda s: s.assign("p", 100.0, "30d", categories={"cli": 30})
+    )
+    assert error is None
+    assert result.outcome == "created"
+    assert post.call_count == 1
+    assert platform.list_calls() == 3
