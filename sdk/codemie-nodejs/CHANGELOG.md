@@ -24,7 +24,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `getBudget(project)` returns the active budget group.
   - `getMembers(project)` returns the members of every category budget of the group.
   - `remove(project)` deletes the active group.
-  - `assign(project, { total_amount, budget_duration, categories?, name?, description? })` creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. With amounts the total is their sum and platform must be named. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
+  - `assign(project, { total_amount?, budget_duration, categories?, category_amounts?, name?, description? })`; `total_amount` may be left out only with `category_amounts`, where the total is their sum creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. With amounts the total is their sum and platform must be named. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
   - `reset(project)` and `rebalance(project)` return the group, the members, the members whose sync failed, and `members_error` when the member read failed after the action was applied.
   - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `not_found_at_read_time`, `outcome_unknown`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project`, `cause` and `causes`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
   - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged. The SDK makes no role checks.
@@ -36,3 +36,4 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - Any 409 on the `assign` create is reported as "already has a budget", because the platform gives no code to tell conflicts apart.
 - Every budget action reads the whole group history of the project until the platform offers an active-only filter.
 - Increase, decrease and set total are not available.
+- `assign` makes one extra project-list read before the create when the project has no active group. A budget outside any group whose category the request names is refused before the create (`already_has_budget`, `has_ungrouped_budgets` true), so no create is sent.
