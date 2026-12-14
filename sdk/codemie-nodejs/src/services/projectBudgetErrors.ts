@@ -28,8 +28,10 @@ function envelopeReason(body: unknown): string | undefined {
   const envelope = (body as { error?: unknown }).error;
   if (typeof envelope !== "object" || envelope === null) return undefined;
   const { message, details } = envelope as { message?: unknown; details?: unknown };
-  if (typeof message !== "string" || message === "") return undefined;
-  return typeof details === "string" && details !== "" ? `${message}: ${details}` : message;
+  const parts = [message, details].filter(
+    (part): part is string => typeof part === "string" && part !== "",
+  );
+  return parts.length > 0 ? parts.join(": ") : undefined;
 }
 
 /** The raw body as text: a string as is, any other value as JSON. Never throws. */
