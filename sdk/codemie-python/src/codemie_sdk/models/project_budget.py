@@ -31,6 +31,8 @@ ProjectBudgetErrorKind = Literal[
     "multiple_active_groups",
     "not_found_at_read_time",
     "outcome_unknown",
+    "unavailable",
+    "access_denied",
 ]
 
 
@@ -42,6 +44,11 @@ class ProjectBudgetError(Exception):
         project: Project name the error is about, when known.
         cause: The underlying error, when there is one.
         causes: Several underlying errors (for example an unknown outcome carries both).
+        status: HTTP status of the platform answer, when there was one.
+        reason: The platform's reason text (message, then details), when there was one.
+        has_ungrouped_budgets: For ``no_budget`` and ``already_has_budget``: True when the
+            project has budgets outside any group, False when it has none, None when the
+            check could not decide (enforcement off, project not listed, read failed).
     """
 
     def __init__(
@@ -52,12 +59,18 @@ class ProjectBudgetError(Exception):
         project: str | None = None,
         cause: BaseException | None = None,
         causes: list[BaseException] | None = None,
+        status: int | None = None,
+        reason: str | None = None,
+        has_ungrouped_budgets: bool | None = None,
     ):
         super().__init__(message if message is not None else kind)
         self.kind = kind
         self.project = project
         self.cause = cause
         self.causes = list(causes) if causes else []
+        self.status = status
+        self.reason = reason
+        self.has_ungrouped_budgets = has_ungrouped_budgets
         if cause is not None:
             self.__cause__ = cause
 
