@@ -96,6 +96,14 @@ describe("mapBudgetError", () => {
     expect(mapped.message).toBe("Forbidden here");
   });
 
+  it("keeps the status and no reason for a body JSON cannot encode", () => {
+    const error = new ApiError("Forbidden here", 403, undefined, undefined, { detail: BigInt(1) });
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBeUndefined();
+    expect(mapped.message).toBe("Forbidden here");
+  });
+
   it("keeps the mapped project name", () => {
     const error = new ApiError("x", 403, {
       error: { message: "Feature not available", details: "Budget management is off" },

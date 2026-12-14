@@ -80,3 +80,11 @@ describe("shared amounts case table", () => {
     });
   });
 });
+
+describe("amounts that overflow", () => {
+  it("rejects an amount sum that is not finite", () => {
+    expect(() => resolveAssign(undefined, "30d", null, { platform: 1e308, cli: 1e308 })).toThrow(
+      expect.objectContaining({ kind: "invalid_request", message: "total must be finite" }),
+    );
+  });
+});
