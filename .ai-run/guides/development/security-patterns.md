@@ -5,7 +5,7 @@ Sources: `SECURITY.md` (reporting policy) and `CONTRIBUTING.md`, section "Intern
 ## Rules for contributors
 
 - Never commit credentials, tokens, private hostnames, internal ticket keys, or personal e-mail addresses or paths.
-- Use placeholders in examples and tests, for example `https://your-codemie-host.example.com`. For ticket keys use `PROJ-NNNNN`.
+- Use placeholders in examples and tests, for example `https://your-codemie-host.example.com`. For ticket keys use `EPMCDME-NNNNN`.
 - Read API keys and tokens from environment variables or a secret store, never from source.
 - Do not disable TLS certificate checks in SDK code, examples or tests.
 - Do not log credentials, tokens or full request headers.
