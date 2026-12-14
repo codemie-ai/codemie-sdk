@@ -91,7 +91,7 @@ const ensureProjectName = (project: unknown): void => {
 const alreadyHasBudget = (project: string, cause?: unknown): ProjectBudgetError =>
   new ProjectBudgetError(
     "already_has_budget",
-    `project already has a budget: ${project}. Increase, decrease and set total are not yet available in this SDK, and phase-1 assign refuses an existing group`,
+    `project already has a budget: ${project}. Assign refuses a project that already has a budget. Increase, decrease and set total are not yet available in this SDK.`,
     { project, cause },
   );
 
