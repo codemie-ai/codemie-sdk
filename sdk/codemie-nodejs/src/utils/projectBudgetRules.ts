@@ -114,6 +114,11 @@ export function resolveAmounts(
     }
     total = totalAmount;
   }
+  if (!("platform" in categoryAmounts)) {
+    throw invalid(
+      "nothing left for platform: name platform among the amounts, the total is their sum",
+    );
+  }
   const percentages = Object.fromEntries(
     entries.map(([name, amount]) => [name, round9((amount / rawSum) * 100)]),
   );
