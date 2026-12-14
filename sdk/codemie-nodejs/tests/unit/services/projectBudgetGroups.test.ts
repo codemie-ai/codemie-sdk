@@ -1200,13 +1200,28 @@ describe("ProjectBudgetGroupService", () => {
       noCalls();
     });
 
-    it("needs a total when no amounts are given", async () => {
-      const err = await caught(
-        service.assign("p", { budget_duration: "30d" } as unknown as ProjectBudgetAssignInput),
-      );
+    it.each([
+      ["left out", { budget_duration: "30d" }],
+      ["null", { total_amount: null, budget_duration: "30d" }],
+    ])("needs a total when no amounts are given, with the total %s", async (_label, input) => {
+      const err = await caught(service.assign("p", input as unknown as ProjectBudgetAssignInput));
 
       expect(err.kind).toBe("invalid_request");
+      expect(err.message).toContain("total is required unless category amounts are given");
       noCalls();
+    });
+
+    it("sums the amounts when the total is null", async () => {
+      routeGets([]);
+      api.post.mockResolvedValue(group("new", { name: "p" }));
+
+      await service.assign("p", {
+        total_amount: null,
+        budget_duration: "30d",
+        category_amounts: { platform: 1400, cli: 600 },
+      } as unknown as ProjectBudgetAssignInput);
+
+      expect(api.post.mock.calls[0][1]).toMatchObject({ total_amount: 2000 });
     });
   });
 

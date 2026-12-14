@@ -134,12 +134,14 @@ def resolve_amounts(
     return amount_sum, {name: _round9(pct) for name, pct in split.items()}
 
 
-def validate_assign(total_amount: float) -> None:
+def validate_assign(total_amount: float | None) -> None:
     """Validate the total of a new budget.
 
     Raises:
         ProjectBudgetError: kind ``invalid_request``.
     """
+    if total_amount is None:
+        raise _invalid("total is required unless category amounts are given")
     if not _is_finite(total_amount):
         raise _invalid("total must be finite")
     if total_amount <= 0:

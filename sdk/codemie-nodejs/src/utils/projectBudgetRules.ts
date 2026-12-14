@@ -144,17 +144,21 @@ export function resolveAssign(
   categories?: Record<string, number> | null,
   categoryAmounts?: Record<string, number> | null,
 ): { total: number; split: Record<string, number> } {
+  const given = totalAmount ?? undefined;
   if (categoryAmounts && Object.keys(categoryAmounts).length > 0) {
-    const resolved = resolveAmounts(totalAmount, categoryAmounts, categories);
+    const resolved = resolveAmounts(given, categoryAmounts, categories);
     validateAssign(resolved.total);
     return resolved;
   }
-  validateAssign(totalAmount);
-  return { total: totalAmount, split: resolveSplit(categories) };
+  validateAssign(given);
+  return { total: given, split: resolveSplit(categories) };
 }
 
 /** Validate the total of a new budget. Throws ProjectBudgetError (invalid_request). */
-export function validateAssign(total: number | undefined): asserts total is number {
+export function validateAssign(total: number | null | undefined): asserts total is number {
+  if (total === undefined || total === null) {
+    throw invalid("total is required unless category amounts are given");
+  }
   if (typeof total !== "number" || !Number.isFinite(total)) {
     throw invalid("total must be finite");
   }

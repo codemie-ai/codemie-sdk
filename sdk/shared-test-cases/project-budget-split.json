@@ -479,5 +479,14 @@
         "cli": 50
       }
     }
+  },
+  {
+    "name": "a missing total is required unless amounts are given",
+    "categories": null,
+    "total": null,
+    "duration": "30d",
+    "expect": {
+      "error": "total is required unless category amounts are given"
+    }
   }
 ]
