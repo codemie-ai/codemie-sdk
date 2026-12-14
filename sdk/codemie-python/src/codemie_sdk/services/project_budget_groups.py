@@ -155,11 +155,12 @@ class ProjectBudgetGroupsService:
 
         Raises:
             ProjectBudgetError: ``invalid_request`` (blank name, no HTTP call),
-                ``no_budget`` or ``multiple_active_groups``, and ``NotFoundError`` for an unknown project. ``no_budget``
-                has ``has_ungrouped_budgets``: True when budgets exist outside a group, False when
-                none do, None when the check could not decide. A platform 403 is ``unavailable``
-                (budget management off) or ``access_denied`` (any other 403, which does not prove
-                a missing role), with ``status`` and ``reason``.
+                ``no_budget`` or ``multiple_active_groups``, and ``NotFoundError`` for an
+                unknown project. ``no_budget`` has ``has_ungrouped_budgets``: True when
+                budgets exist outside a group, False when none do, None when the check
+                could not decide. A platform 403 is ``unavailable`` (budget management
+                off) or ``access_denied`` (any other 403, which does not prove a missing
+                role), with ``status`` and ``reason``.
             requests.exceptions.HTTPError: Any other platform failure, unchanged.
         """
         return self._resolve(project_name)
