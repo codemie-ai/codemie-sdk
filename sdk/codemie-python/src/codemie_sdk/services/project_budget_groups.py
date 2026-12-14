@@ -22,6 +22,7 @@ from .project import ProjectService
 from .project_budget_errors import map_typed_error
 from .project_budget_rules import (
     active_group,
+    resolve_amounts,
     resolve_split,
     validate_assign,
 )
@@ -244,17 +245,21 @@ class ProjectBudgetGroupsService:
     def assign(
         self,
         project_name: str,
-        total_amount: float,
+        total_amount: float | None,
         budget_duration: str,
         categories: dict[str, float] | None = None,
         name: str | None = None,
         description: str | None = None,
+        category_amounts: dict[str, float] | None = None,
     ) -> ProjectBudgetAssignResult:
-        """Create the budget group of a project from a total, a duration and percentages.
+        """Create the budget group of a project from a total, a duration and a split.
 
-        Percentages only, no amounts. An unnamed remainder goes to ``platform``; no split means
-        100% ``platform``. Order: local validation (zero HTTP calls on failure), project
-        existence check, active group check (an existing group is refused), then ONE create POST.
+        The split is either percentages (``categories``) or amounts (``category_amounts``), never
+        both. With amounts the total is their sum: pass ``total_amount`` as None, or the sum (a
+        different total is refused). Platform must be named among the amounts. An unnamed
+        remainder of percentages goes to ``platform``; no split means 100% ``platform``. Order:
+        local validation (zero HTTP calls on failure), project existence check, active group check
+        (an existing group is refused), then ONE create POST.
         The POST is never retried. A 409 is ``already_has_budget`` and any other 4xx answer (400,
         403, 422, feature off) propagates unchanged. When no response arrived or the platform
         answered 5xx, the groups are read once to tell what happened (see the ``outcome`` of the
@@ -262,11 +267,13 @@ class ProjectBudgetGroupsService:
 
         Args:
             project_name: The project to give a budget.
-            total_amount: Total budget, positive and finite.
+            total_amount: Total budget, positive and finite; None when ``category_amounts`` is
+                given.
             budget_duration: Period matching ``^[1-9]\\d*[smhd]$``, for example ``"30d"``.
             categories: Optional ``{category: percentage}``.
             name: Group name; defaults to the project name.
             description: Optional description; left out of the request unless given.
+            category_amounts: Optional ``{category: amount}``, each amount positive and finite.
 
         Returns:
             ``ProjectBudgetAssignResult`` with ``outcome`` ``created``, ``created_response_lost``
@@ -282,8 +289,17 @@ class ProjectBudgetGroupsService:
             requests.exceptions.HTTPError: Failures before the create, and a create refused with
                 4xx other than 409 (403, 400, 422, feature off, ...), unchanged.
         """
-        validate_assign(total_amount, budget_duration)
-        split = resolve_split(categories)
+        if categories and category_amounts:
+            raise ProjectBudgetError(
+                "invalid_request",
+                "categories and category_amounts are mutually exclusive: give one of them",
+            )
+        if category_amounts:
+            total_amount, split = resolve_amounts(category_amounts, total_amount)
+            validate_assign(total_amount, budget_duration)
+        else:
+            validate_assign(total_amount, budget_duration)
+            split = resolve_split(categories)
         detail = self._ensure_project(project_name)
         if self._find_active(self._read_groups(project_name), project_name) is not None:
             raise _already_has_budget(project_name)

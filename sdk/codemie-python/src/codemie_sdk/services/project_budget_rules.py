@@ -24,6 +24,7 @@ from ..models.project_budget import ProjectBudgetError, ProjectBudgetGroup
 
 CATEGORIES = ("platform", "cli", "premium_models")
 SUM_TOLERANCE = 0.5
+AMOUNT_TOLERANCE = 0.01
 DURATION_PATTERN = re.compile(r"^[1-9]\d*[smhd]$", re.ASCII)
 _DURATION_SOURCE = r"^[1-9]\d*[smhd]$"
 
@@ -43,6 +44,13 @@ def _is_finite(value: Any) -> bool:
 
 def _fmt(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else repr(value)
+
+
+def _round9(value: float) -> float:
+    scaled = value * 1e9
+    if not math.isfinite(scaled):
+        return value
+    return math.floor(scaled + 0.5) / 1e9
 
 
 def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, float]:
@@ -76,12 +84,51 @@ def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, fl
                 f"category percentages must sum to 100 (within {SUM_TOLERANCE}), got {_fmt(total)}"
             )
         return split
-    remainder = math.floor((100 - total) * 1e9 + 0.5) / 1e9
+    remainder = _round9(100 - total)
     if remainder <= 0:
         raise _invalid(
             f"nothing left for platform: the named categories already take {_fmt(total)}%"
         )
     return {"platform": remainder, **split}
+
+
+def resolve_amounts(
+    amounts: Mapping[str, float], total: float | None = None
+) -> tuple[float, dict[str, float]]:
+    """Resolve per-category amounts into the total and a percentage split.
+
+    The total is the sum of the amounts, rounded to 9 decimals. A given total must match that
+    sum within ``AMOUNT_TOLERANCE`` and is then kept. Platform must be named, because the total
+    is the sum: an unnamed platform would get nothing.
+
+    Raises:
+        ProjectBudgetError: kind ``invalid_request``.
+    """
+    for name, amount in amounts.items():
+        if name not in CATEGORIES:
+            raise _invalid(
+                f"unknown category: {name} (expected one of {', '.join(CATEGORIES)})"
+            )
+        if not _is_finite(amount):
+            raise _invalid(f"amount for {name} must be finite")
+        if amount <= 0:
+            raise _invalid(f"amount for {name} must be positive")
+    amount_sum = _round9(sum(amounts.values()))
+    if total is not None:
+        if not _is_finite(total):
+            raise _invalid("total must be finite")
+        if abs(_round9(total - amount_sum)) > AMOUNT_TOLERANCE:
+            raise _invalid(
+                f"total {_fmt(total)} does not match the sum of the amounts {_fmt(amount_sum)}"
+            )
+    if "platform" not in amounts:
+        raise _invalid(
+            "nothing left for platform: name platform among the amounts, the total is their sum"
+        )
+    percents = {
+        name: _round9(amount * 100 / amount_sum) for name, amount in amounts.items()
+    }
+    return (amount_sum if total is None else total), resolve_split(percents)
 
 
 def validate_assign(total_amount: float, budget_duration: str) -> None:
