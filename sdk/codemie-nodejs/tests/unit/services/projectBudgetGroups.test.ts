@@ -308,7 +308,7 @@ describe("ProjectBudgetGroupService", () => {
       [{ total_amount: Number.NaN, budget_duration: "30d" }, "must be finite"],
       [{ ...input, categories: { gpu: 10 } }, "unknown category"],
       [{ ...input, categories: { cli: 100 } }, "nothing left for platform"],
-      [{ ...input, categories: { platform: 50, cli: 30 } }, "must sum to 100"],
+      [{ ...input, categories: { platform: 70, cli: 40 } }, "exceed 100"],
     ])("makes zero HTTP calls for invalid input %#", async (bad, fragment) => {
       routeGets([]);
 

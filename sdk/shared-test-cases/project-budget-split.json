@@ -78,14 +78,14 @@
     }
   },
   {
-    "name": "sum off by 0.2 is rejected",
+    "name": "named percentages above 100 are rejected",
     "categories": {
       "platform": 70.2,
       "cli": 30
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "error": "exceed 100"
     }
   },
   {
@@ -161,14 +161,17 @@
     }
   },
   {
-    "name": "named platform with sum off 100 is rejected",
+    "name": "platform named with cli 30 takes the remainder",
     "categories": {
       "platform": 50,
       "cli": 30
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
     }
   },
   {
@@ -312,13 +315,15 @@
     }
   },
   {
-    "name": "platform 0 alone is rejected",
+    "name": "platform 0 alone takes the whole remainder",
     "categories": {
       "platform": 0
     },
     "total": 100,
     "expect": {
-      "error": "platform must be greater than 0"
+      "split": {
+        "platform": 100
+      }
     }
   },
   {
@@ -329,7 +334,7 @@
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "error": "exceed 100"
     }
   },
   {
@@ -340,40 +345,49 @@
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "error": "exceed 100"
     }
   },
   {
-    "name": "sum 99.5 is rejected",
+    "name": "sum 99.5 with platform named takes the remainder",
     "categories": {
       "platform": 69.5,
       "cli": 30
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
     }
   },
   {
-    "name": "sum 99.4 is rejected",
+    "name": "sum 99.4 with platform named takes the remainder",
     "categories": {
       "platform": 69.4,
       "cli": 30
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
     }
   },
   {
-    "name": "named platform with sum 70 is rejected",
+    "name": "platform named with cli 20 takes the remainder",
     "categories": {
       "platform": 50,
       "cli": 20
     },
     "total": 100,
     "expect": {
-      "error": "must sum to 100"
+      "split": {
+        "platform": 80,
+        "cli": 20
+      }
     }
   },
   {
@@ -420,6 +434,49 @@
       "split": {
         "platform": 70,
         "cli": 30
+      }
+    }
+  },
+  {
+    "name": "platform 60 with cli 30 takes the remainder",
+    "categories": {
+      "platform": 60,
+      "cli": 30
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "platform 60 alone takes the whole remainder",
+    "categories": {
+      "platform": 60
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "platform 0 with cli 50 takes the remainder",
+    "categories": {
+      "platform": 0,
+      "cli": 50
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 50,
+        "cli": 50
       }
     }
   }

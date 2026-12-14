@@ -27,9 +27,9 @@ const invalid = (message: string): ProjectBudgetError =>
 const round9 = (value: number): number => Math.round(value * 1e9) / 1e9;
 
 /**
- * Resolve a percentage split. No split means 100% platform; an unnamed remainder goes to platform;
- * when platform is named the percentages must sum to 100 exactly, up to float noise. Categories at 0
- * are left out.
+ * Resolve a percentage split. No split means 100% platform. When every category is named the
+ * percentages must sum to 100. Otherwise the part of 100 not given to the named categories goes to
+ * platform, and is added to platform when platform is named. Categories at 0 are left out.
  * Throws ProjectBudgetError (invalid_request).
  */
 export function resolveSplit(categories?: Record<string, number> | null): Record<string, number> {
@@ -54,21 +54,31 @@ export function resolveSplit(categories?: Record<string, number> | null): Record
       split[name] = pct;
     }
   }
-  const sum = named.reduce((acc, [, pct]) => acc + pct, 0);
-  if ("platform" in (categories ?? {})) {
+  const sum = round9(named.reduce((acc, [, pct]) => acc + pct, 0));
+  if (CATEGORIES.every((category) => named.some(([name]) => name === category))) {
+    if (sum !== 100) {
+      throw invalid(`category percentages must sum to 100, got ${sum}`);
+    }
     if (!(split.platform > 0)) {
       throw invalid("platform must be greater than 0");
-    }
-    if (round9(sum) !== 100) {
-      throw invalid(`category percentages must sum to 100, got ${round9(sum)}`);
     }
     return split;
   }
   const remainder = round9(100 - sum);
-  if (remainder <= 0) {
-    throw invalid(`nothing left for platform: the named categories already take ${sum}%`);
+  if (!("platform" in split)) {
+    if (remainder <= 0) {
+      throw invalid(`nothing left for platform: the named categories already take ${sum}%`);
+    }
+    return { platform: remainder, ...split };
   }
-  return { platform: remainder, ...split };
+  if (remainder < 0) {
+    throw invalid(`named percentages exceed 100: they take ${sum}%`);
+  }
+  const platform = round9(split.platform + remainder);
+  if (!(platform > 0)) {
+    throw invalid("platform must be greater than 0");
+  }
+  return { ...split, platform };
 }
 
 /**

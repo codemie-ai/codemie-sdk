@@ -25,7 +25,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `getMembers(project)` returns the members of every category budget of the group.
   - `remove(project)` deletes the active group.
   - `assign(project, { total_amount?, budget_duration, categories?, category_amounts? })`. With `category_amounts` the total is their sum, so `total_amount` must be left out (a given total is `invalid_request`), and platform must be named.
-    Creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. An unnamed remainder goes to `platform`, and no split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
+    Creates a group from a total, a duration and either percentages (`categories`) or per-category amounts (`category_amounts`), never both. The part of 100 not given to the named categories goes to `platform`, and is added to `platform` when it is named; with all three categories named the percentages must sum to 100. No split means 100% `platform`. Invalid input makes no HTTP call. An existing active group is refused.
   - `reset(project)` and `rebalance(project)` return the updated group.
   - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project` and `cause`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
   - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged. The SDK makes no role checks.

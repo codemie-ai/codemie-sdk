@@ -455,7 +455,7 @@ def test_assign_signature_keeps_the_planned_positional_order(service):
         (dict(total_amount=float("nan"), budget_duration="30d"), "must be finite"),
         (dict(_ASSIGN, categories={"gpu": 10}), "unknown category"),
         (dict(_ASSIGN, categories={"cli": 100}), "nothing left for platform"),
-        (dict(_ASSIGN, categories={"platform": 50, "cli": 30}), "must sum to 100"),
+        (dict(_ASSIGN, categories={"platform": 70, "cli": 40}), "exceed 100"),
     ],
 )
 def test_assign_invalid_input_makes_zero_calls(service, kwargs, fragment):

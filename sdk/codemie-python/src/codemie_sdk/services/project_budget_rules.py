@@ -52,9 +52,9 @@ def _round9(value: float) -> float:
 def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, float]:
     """Resolve a percentage split.
 
-    No split (None or empty) means 100% platform; an unnamed remainder goes to platform; when
-    platform is named the percentages must sum to 100 exactly, up to float noise. Categories at 0
-    are left out.
+    No split (None or empty) means 100% platform. When every category is named the percentages
+    must sum to 100. Otherwise the part of 100 not given to the named categories goes to platform,
+    and is added to platform when platform is named. Categories at 0 are left out.
 
     Raises:
         ProjectBudgetError: kind ``invalid_request``.
@@ -72,21 +72,26 @@ def resolve_split(categories: Mapping[str, float] | None = None) -> dict[str, fl
         if pct < 0 or pct > 100:
             raise _invalid(f"percentage for {name} must be between 0 and 100")
     split = {name: pct for name, pct in named if pct > 0 or name == "platform"}
-    total = sum(pct for _, pct in named)
-    if "platform" in dict(named):
+    total = _round9(sum(pct for _, pct in named))
+    if all(category in dict(named) for category in CATEGORIES):
+        if total != 100:
+            raise _invalid(f"category percentages must sum to 100, got {_fmt(total)}")
         if not split["platform"] > 0:
             raise _invalid("platform must be greater than 0")
-        if _round9(total) != 100:
-            raise _invalid(
-                f"category percentages must sum to 100, got {_fmt(_round9(total))}"
-            )
         return split
     remainder = _round9(100 - total)
-    if remainder <= 0:
-        raise _invalid(
-            f"nothing left for platform: the named categories already take {_fmt(total)}%"
-        )
-    return {"platform": remainder, **split}
+    if "platform" not in split:
+        if remainder <= 0:
+            raise _invalid(
+                f"nothing left for platform: the named categories already take {_fmt(total)}%"
+            )
+        return {"platform": remainder, **split}
+    if remainder < 0:
+        raise _invalid(f"named percentages exceed 100: they take {_fmt(total)}%")
+    platform = _round9(split["platform"] + remainder)
+    if not platform > 0:
+        raise _invalid("platform must be greater than 0")
+    return {**split, "platform": platform}
 
 
 def resolve_amounts(
