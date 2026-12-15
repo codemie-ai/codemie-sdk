@@ -75,6 +75,10 @@ class Workflow(BaseModel):
     display_name: str | None = None
     required_variables: list[str] = Field(default_factory=list)
     headroom_config: HeadroomOverride | None = None
+    unique_users_count: int | None = Field(
+        default=None,
+        description="Number of unique users who have run this workflow",
+    )
 
 
 class WorkflowRevision(BaseModel):
