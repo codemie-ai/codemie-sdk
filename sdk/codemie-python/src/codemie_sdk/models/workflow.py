@@ -31,6 +31,7 @@ class WorkflowCreateRequest(BaseModel):
     shared: bool = False
     icon_url: str | None = None
     categories: list[str] = Field(default_factory=list)
+    conversation_starters: list[str] | None = None
 
 
 class WorkflowUpdateRequest(BaseModel):
@@ -46,6 +47,7 @@ class WorkflowUpdateRequest(BaseModel):
     shared: bool | None = None
     icon_url: str | None = None
     categories: list[str] | None = None
+    conversation_starters: list[str] | None = None
 
 
 class Workflow(BaseModel):
@@ -66,6 +68,7 @@ class Workflow(BaseModel):
     shared: bool = False
     icon_url: str | None = None
     categories: list[str] = Field(default_factory=list)
+    conversation_starters: list[str] = Field(default_factory=list)
     created_date: datetime | None = Field(None, alias="date")
     update_date: datetime | None = Field(None)
     created_by: User | None = None
