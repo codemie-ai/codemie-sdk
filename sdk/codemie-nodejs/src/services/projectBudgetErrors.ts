@@ -74,6 +74,23 @@ export function mapBudgetError(error: unknown, project?: string): unknown {
 }
 
 /**
+ * Map a failure of a group update. A 400 becomes `invalid_request` with the platform's reason and
+ * no project. A 403 maps as in `mapBudgetError`. Anything else, a 404 and a 409 included, is
+ * returned unchanged. Never throws.
+ */
+export function mapGroupBudgetError(error: unknown): unknown {
+  if (error instanceof ApiError && error.statusCode === 400) {
+    const reason = reasonOf(error);
+    return new ProjectBudgetError("invalid_request", reason ?? error.message, {
+      cause: error,
+      status: 400,
+      reason,
+    });
+  }
+  return mapBudgetError(error);
+}
+
+/**
  * Map a failure of the project list. Only the enforcement answer changes: a 400 to a call that
  * sent a budget filter, whose reason says budget enforcement is not configured. Anything else is
  * returned unchanged. Never throws.

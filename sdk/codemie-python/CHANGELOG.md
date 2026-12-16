@@ -13,6 +13,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - `ProjectBudgetItem` gains the spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
 - `list_projects` with `has_assigned_budgets=True` or `budget_category` raises `ProjectBudgetError` (`kind="unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
 - The spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount` on the project spend models default to `None` when the platform omits them. They defaulted to `False`. The cost center and user models keep `False`.
+- `update` now raises `ProjectBudgetError` for 400 and 403, where it used to raise `HTTPError`.
 
 ### Added
 
@@ -27,7 +28,8 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `reset_project_budget(project_name)` and `rebalance_project_budget(project_name)` return the updated group.
   - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project` and `cause`, plus the models `ProjectBudgetGroup` and `ProjectBudgetMember`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
   - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged, except that a failed `assign` create may carry a note in its message (see Known limitations). The SDK makes no role checks.
-- The raw methods `list_by_project`, `get`, `create`, `update` and `delete` are unchanged.
+- The raw methods `list_by_project`, `get`, `create` and `delete` are unchanged.
+- `update` accepts an optional `total_amount` as its third parameter, and `categories` is now optional. At least one of them must be given.
 
 ### Known limitations
 
@@ -36,5 +38,5 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - A failed `assign` create is never retried or read back. The error is thrown as it arrived, apart from the note described below, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with the message "project has budgets outside any budget group" and the platform reason, and `has_ungrouped_budgets` set to true. Any other failure except a 403 keeps its type and status, with a note appended to its message. A 403 is unchanged.
 - A 409 on the `assign` create is reported as `already_has_budget`, with `status` 409 and the platform `reason`.
 - Every budget action reads the project's full group list, and picks the active one. The SDK sends no active-only filter, and the SDK does not check whether removed groups appear in the list. Not verified against a live platform.
-- Increase, decrease and set total are not available.
+- Increase and decrease are not available. Set total is available through `update` by group id.
 - `assign` makes one extra project-list read before the create when the project has no active group. A budget outside any group whose category the request names is refused before the create (`already_has_budget`, `has_ungrouped_budgets` true), so no create is sent.

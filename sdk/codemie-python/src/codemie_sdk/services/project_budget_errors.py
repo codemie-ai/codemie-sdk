@@ -98,6 +98,23 @@ def map_typed_error(error: BaseException) -> ProjectBudgetError | None:
     return _mapped(error, "access_denied", status, reason)
 
 
+def map_group_update_error(error: BaseException) -> ProjectBudgetError | None:
+    """Map the failure of a group update: 400 to ``invalid_request``, 403 as a typed call.
+
+    The group id is not a project name, so ``project`` stays ``None``. Every other
+    status, and a failure with no response, gives ``None`` and is left unchanged.
+    """
+    answer = _answer(error)
+    if answer is None:
+        return None
+    response, status = answer
+    if status == 400:
+        return _mapped(error, "invalid_request", status, _reason(error, response))
+    if status == 403:
+        return map_typed_error(error)
+    return None
+
+
 def map_list_error(
     error: BaseException, *, filtered: bool
 ) -> ProjectBudgetError | None:

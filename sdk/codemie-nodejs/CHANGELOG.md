@@ -26,6 +26,7 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
   - `resetProjectBudget(project)` and `rebalanceProjectBudget(project)` return the updated group.
   - `ProjectBudgetError` with `kind` (`invalid_request`, `no_budget`, `already_has_budget`, `multiple_active_groups`, `unavailable`, `access_denied`), `status`, `reason`, `has_ungrouped_budgets`, `project` and `cause`. An unknown project raises `NotFoundError` naming the project, not a `ProjectBudgetError`.
   - Platform 403 answers map to `unavailable` (budget management is off) or `access_denied`. Other failures propagate unchanged, except that a failed `assign` create may carry a note in its message (see Known limitations). The SDK makes no role checks.
+- `update(groupId, { categories?, total_amount? })` on `ProjectBudgetGroupService`. It takes a total alone or with categories. A 400 and a 403 map to `ProjectBudgetError`.
 
 ### Known limitations
 
@@ -33,5 +34,5 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - A failed `assign` create is never retried or read back. The error is thrown as it arrived, apart from the note described below, and the group may still have been created. When budgets outside a group were listed, a 409 is `already_has_budget` with the message "project has budgets outside any budget group" and the platform reason, and `has_ungrouped_budgets` set to true. Any other failure except a 403 keeps its type and status, with a note appended to its message. A 403 is unchanged.
 - A 409 on the `assign` create is reported as `already_has_budget`, with `status` 409 and the platform `reason`.
 - Every budget action reads the project's full group list, and picks the active one. The SDK sends no active-only filter, and the SDK does not check whether removed groups appear in the list. Not verified against a live platform.
-- Increase, decrease and set total are not available.
+- Increase and decrease are not available. Set total is available through `update` by group id.
 - `assign` makes one extra project-list read before the create when the project has no active group. A budget outside any group whose category the request names is refused before the create (`already_has_budget`, `has_ungrouped_budgets` true), so no create is sent.

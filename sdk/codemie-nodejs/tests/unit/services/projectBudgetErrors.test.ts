@@ -14,10 +14,17 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "@jest/globals";
-import { ApiError } from "../../../src/exceptions";
+import { describe, expect, it, jest } from "@jest/globals";
+import { ApiError, NotFoundError } from "../../../src/exceptions";
 import { ProjectBudgetError } from "../../../src/models/projectBudget";
 import { mapBudgetError, mapProjectListError } from "../../../src/services/projectBudgetErrors";
+import { ProjectBudgetGroupService } from "../../../src/services/projectBudgetGroups";
+import { ApiRequestHandler } from "../../../src/utils/http";
+
+jest.mock("../../../src/utils/http", () => ({
+  ApiRequestHandler: jest.fn(),
+}));
+jest.mock("../../../src/auth/credentials");
 
 interface ErrorCase {
   name: string;
@@ -36,12 +43,24 @@ interface ErrorCase {
       };
 }
 
-const cases: ErrorCase[] = JSON.parse(
-  readFileSync(
-    path.resolve(__dirname, "../../../../shared-test-cases/project-budget-errors.json"),
-    "utf-8",
-  ),
-);
+interface UpdateCase {
+  name: string;
+  call: "update";
+  input: { group_id: string; categories?: Record<string, number>; total_amount?: number | string };
+  respond: { status: number; reason: string } | null;
+  expect: {
+    body?: unknown;
+    error?: { python: string; node: string };
+    status?: number;
+    raw_status?: number;
+  };
+}
+
+const load = (file: string): unknown =>
+  JSON.parse(readFileSync(path.resolve(__dirname, "../../../../shared-test-cases", file), "utf-8"));
+
+const cases = load("project-budget-errors.json") as ErrorCase[];
+const updateCases = load("project-budget-update.json") as UpdateCase[];
 
 const toApiError = (c: ErrorCase): ApiError =>
   c.body_text !== undefined
@@ -72,6 +91,77 @@ describe("shared error case table", () => {
       }
       if (c.expect.reason_contains !== undefined) {
         expect(mapped.reason).toContain(c.expect.reason_contains);
+      }
+    });
+  });
+});
+
+describe("shared update case table", () => {
+  const config = { apiDomain: "https://api.example.com", token: "t" };
+  const NON_FINITE: Record<string, number> = {
+    NaN: Number.NaN,
+    Infinity: Number.POSITIVE_INFINITY,
+  };
+
+  describe.each(updateCases)("$name", (c) => {
+    it("behaves as the table expects", async () => {
+      const put = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+      if (c.respond === null) {
+        put.mockResolvedValue({});
+      } else if (c.respond.status === 404) {
+        put.mockRejectedValue(
+          new NotFoundError("Budget group", c.input.group_id, {
+            body: { error: { message: c.respond.reason } },
+          }),
+        );
+      } else {
+        put.mockRejectedValue(
+          new ApiError("API request failed", c.respond.status, undefined, undefined, {
+            error: { message: c.respond.reason },
+          }),
+        );
+      }
+      (ApiRequestHandler as unknown as jest.Mock).mockImplementation(() => ({ put }));
+      const service = new ProjectBudgetGroupService(config);
+
+      const { group_id, ...rest } = c.input;
+      const options: Record<string, unknown> = { ...rest };
+      if (typeof rest.total_amount === "string") {
+        options.total_amount = NON_FINITE[rest.total_amount];
+      }
+
+      const outcome = await service
+        .update(group_id, options as { categories?: Record<string, number>; total_amount?: number })
+        .then(
+          () => undefined,
+          (error: unknown) => ({ error }),
+        );
+
+      if (c.expect.body !== undefined) {
+        expect(outcome).toBeUndefined();
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(put.mock.calls[0][1]).toEqual(c.expect.body);
+        return;
+      }
+
+      expect(outcome).toBeDefined();
+      const thrown = (outcome as { error: unknown }).error;
+      if (c.expect.raw_status !== undefined) {
+        expect(thrown).toBeInstanceOf(ApiError);
+        expect(thrown).not.toBeInstanceOf(ProjectBudgetError);
+        expect((thrown as ApiError).statusCode).toBe(c.expect.raw_status);
+        return;
+      }
+
+      expect(thrown).toBeInstanceOf(ProjectBudgetError);
+      const mapped = thrown as ProjectBudgetError;
+      expect(mapped.kind).toBe(c.expect.error?.node);
+      if (c.expect.status !== undefined) {
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(mapped.status).toBe(c.expect.status);
+        expect(mapped.reason).toBe(c.respond?.reason);
+      } else {
+        expect(put).not.toHaveBeenCalled();
       }
     });
   });

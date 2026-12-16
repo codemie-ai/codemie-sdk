@@ -95,6 +95,13 @@ class _Routes:
         return [url for url in self.urls if url.startswith(_GROUPS)]
 
 
+_UPDATE_CASES = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "shared-test-cases"
+        / "project-budget-update.json"
+    ).read_text(encoding="utf-8")
+)
 _TYPED = [case for case in CASES if case["call"] == "typed"]
 _LIST_CASES = [case for case in CASES if case["call"] == "list"]
 
@@ -196,3 +203,57 @@ def test_access_denied_is_raised_from_every_typed_method_with_the_same_kind():
             assert caught.value.kind == "access_denied"
             assert caught.value.status == 403
             assert caught.value.project == "p"
+
+
+_NON_FINITE = {"NaN": float("nan"), "Infinity": float("inf")}
+
+
+def _update_arguments(case_input: dict) -> dict:
+    """The update arguments; a non-finite total is written as a string in the JSON."""
+    arguments = dict(case_input)
+    total = arguments.get("total_amount")
+    if isinstance(total, str):
+        arguments["total_amount"] = _NON_FINITE[total]
+    return arguments
+
+
+def _run_update_case(case: dict) -> None:
+    if case["call"] != "update":
+        raise AssertionError(f"no runner for call kind {case['call']!r}")
+    expect = case["expect"]
+    respond = case["respond"]
+    if respond is None:
+        put = MagicMock(return_value=_response(200, {"group_id": "g-1"}))
+    else:
+        envelope = {"error": {"message": respond["reason"], "details": None}}
+        put = MagicMock(return_value=_response(respond["status"], envelope))
+    service = ProjectBudgetGroupsService(_API, "token")
+    arguments = _update_arguments(case["input"])
+    group_id = arguments.pop("group_id")
+    with patch("codemie_sdk.utils.http.requests.put", put):
+        if "body" in expect:
+            service.update(group_id, **arguments)
+            assert put.call_count == 1
+            assert put.call_args.kwargs["json"] == expect["body"]
+        elif "raw_status" in expect:
+            with pytest.raises(requests.exceptions.HTTPError) as raw:
+                service.update(group_id, **arguments)
+            assert raw.value.response.status_code == expect["raw_status"]
+        elif expect["error"]["python"] == "ValueError":
+            with pytest.raises(ValueError):
+                service.update(group_id, **arguments)
+            assert put.call_count == 0
+        else:
+            with pytest.raises(ProjectBudgetError) as mapped:
+                service.update(group_id, **arguments)
+            assert mapped.value.kind == expect["error"]["python"]
+            if "status" in expect:
+                assert mapped.value.status == expect["status"]
+                assert put.call_count == 1
+            else:
+                assert put.call_count == 0
+
+
+@pytest.mark.parametrize("case", _UPDATE_CASES, ids=[c["name"] for c in _UPDATE_CASES])
+def test_shared_update_case_sends_the_body_or_fails_as_expected(case):
+    _run_update_case(case)

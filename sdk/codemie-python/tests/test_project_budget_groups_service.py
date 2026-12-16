@@ -143,14 +143,13 @@ def test_client_exposes_the_budget_groups_service():
     assert isinstance(client.project_budget_groups, ProjectBudgetGroupsService)
 
 
-def test_already_has_budget_message_names_increase_decrease_and_set_total(service):
+def test_already_has_budget_message_names_increase_and_decrease(service):
     api = AssignApi(before=[_group("live")])
     error, post = _assign(
         service, api, _response(201, _created_group()), "p", **_ASSIGN
     )
     assert error.kind == "already_has_budget"
-    for phrase in ("increase", "decrease", "set total"):
-        assert phrase in str(error).lower()
+    assert "Increase and decrease are not yet available in this SDK." in str(error)
     post.assert_not_called()
 
 
@@ -556,7 +555,7 @@ def test_assign_refuses_an_active_group_and_makes_no_post(service):
     assert isinstance(error, ProjectBudgetError)
     assert error.kind == "already_has_budget"
     assert "p" in str(error)
-    assert "decrease" in str(error).lower() and "set total" in str(error).lower()
+    assert "Increase and decrease are not yet available in this SDK." in str(error)
     post.assert_not_called()
 
 

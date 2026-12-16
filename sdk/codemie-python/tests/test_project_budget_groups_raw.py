@@ -68,6 +68,15 @@ def test_update_sends_the_categories_as_percentages(service):
     assert put.call_args.kwargs["json"] == {"categories": {"cli": {"pct": 30}}}
 
 
+def test_update_returns_a_body_with_a_data_key_as_received(service):
+    body = {"data": {"group_id": "inner"}, "group_id": "g-1"}
+    response = _ok()
+    response.json.return_value = body
+    with patch("codemie_sdk.utils.http.requests.put", return_value=response):
+        result = service.update("g-1", {"cli": 30})
+    assert result == body
+
+
 def test_update_raw_sends_the_given_body(service):
     with patch("codemie_sdk.utils.http.requests.put", return_value=_ok()) as put:
         service._update_raw("g-1", {"name": "renamed"})

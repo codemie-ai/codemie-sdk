@@ -29,7 +29,7 @@ import {
 import { ApiRequestHandler } from "../utils/http";
 import { activeGroup, resolveAssign } from "../utils/projectBudgetRules";
 import { ProjectService } from "./project";
-import { mapBudgetError, reasonOf } from "./projectBudgetErrors";
+import { mapBudgetError, mapGroupBudgetError, reasonOf } from "./projectBudgetErrors";
 
 const GROUPS_PATH = "/v1/admin/project-budget-groups";
 const BUDGETS_PATH = "/v1/admin/project-budgets";
@@ -71,7 +71,7 @@ const alreadyHasBudget = (
   const reason = cause instanceof ApiError ? reasonOf(cause) : undefined;
   const message = hasUngrouped
     ? `project has budgets outside any budget group: ${project}${reason ? `. ${reason}` : ""}`
-    : `project already has a budget: ${project}. Assign refuses a project that already has a budget. Increase, decrease and set total are not yet available in this SDK.`;
+    : `project already has a budget: ${project}. Assign refuses a project that already has a budget. Increase and decrease are not yet available in this SDK.`;
   return new ProjectBudgetError("already_has_budget", message, {
     project,
     cause,
@@ -160,6 +160,67 @@ export class ProjectBudgetGroupService {
   /** POST .../{group_id}/rebalance on the active group (no body). */
   async rebalanceProjectBudget(project: string): Promise<ProjectBudgetGroup> {
     return this.guard(project, () => this.act(project, "rebalance"));
+  }
+
+  /**
+   * PUT /v1/admin/project-budget-groups/{group_id}: set the total, the category percentages, or both.
+   *
+   * A total alone rescales the group's categories by the platform's rule and keeps soft-limit
+   * ratios approximately. The total must be whole currency units. Writes are last-write-wins.
+   *
+   * A total-only update rescales the categories only on a platform that has the rescale change;
+   * the SDK does not detect it. A categories-only update sets the category amounts. Updates are
+   * absolute sets, so a retry can overwrite a newer total: after a lost answer, re-read the group
+   * with `getBudget` before you send the update again. The platform decides who may send a total.
+   * `setBudget` and `adjustBudget` also write amounts, and the route on a group-managed project is
+   * not verified. Pass an integer total; it is sent as given.
+   *
+   * A total is given when the key `total_amount` is present in `options`, and it must be a finite
+   * number. Categories are given when present and non-empty, as a percentage per category.
+   *
+   * @throws ProjectBudgetError of kind `invalid_request` when a present total is not a finite
+   * number, when neither field is given, or when `categories` is empty together with a total. A
+   * 400 maps to `invalid_request` and a 403 to `unavailable` or `access_denied`; a 404 and a 409
+   * are thrown as they arrived. These checks run before any HTTP call.
+   */
+  async update(
+    groupId: string,
+    options: { categories?: Record<string, number>; total_amount?: number },
+  ): Promise<unknown> {
+    const hasTotal = "total_amount" in options;
+    if (hasTotal && !Number.isFinite(options.total_amount)) {
+      throw new ProjectBudgetError("invalid_request", "total_amount must be a finite number");
+    }
+    const hasCategories =
+      options.categories !== undefined && Object.keys(options.categories).length > 0;
+    if (!hasTotal && !hasCategories) {
+      throw new ProjectBudgetError(
+        "invalid_request",
+        "pass total_amount, a non-empty categories object, or both",
+      );
+    }
+    if (options.categories !== undefined && !hasCategories) {
+      throw new ProjectBudgetError(
+        "invalid_request",
+        "categories must not be empty when total_amount is given",
+      );
+    }
+
+    const body: Record<string, unknown> = {};
+    if (options.categories !== undefined) {
+      const categories: Record<string, { pct: number }> = {};
+      for (const [name, pct] of Object.entries(options.categories)) {
+        categories[name] = { pct };
+      }
+      body.categories = categories;
+    }
+    if (hasTotal) body.total_amount = options.total_amount;
+
+    try {
+      return await this.api.put<unknown>(`${GROUPS_PATH}/${enc(groupId)}`, body);
+    } catch (error) {
+      throw mapGroupBudgetError(error);
+    }
   }
 
   private async act(project: string, action: "reset" | "rebalance"): Promise<ProjectBudgetGroup> {

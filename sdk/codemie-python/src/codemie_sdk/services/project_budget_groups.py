@@ -31,8 +31,13 @@ from ..models.project_budget import (
 )
 from ..utils import ApiRequestHandler, TokenSource
 from .project import ProjectService
-from .project_budget_errors import map_typed_error, platform_reason
+from .project_budget_errors import (
+    map_group_update_error,
+    map_typed_error,
+    platform_reason,
+)
 from .project_budget_rules import (
+    _is_finite,
     active_group,
     resolve_amounts,
     resolve_split,
@@ -82,7 +87,7 @@ def _already_has_budget(
     else:
         message = (
             f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
-            "Increase, decrease and set total are not yet available in this SDK."
+            "Increase and decrease are not yet available in this SDK."
         )
     return ProjectBudgetError(
         "already_has_budget",
@@ -447,32 +452,76 @@ class ProjectBudgetGroupsService:
             wrap_response=False,
         )
 
-    def update(self, group_id: str, categories: dict) -> dict:
-        """Update spend bucket distribution for a project budget group.
+    def update(
+        self,
+        group_id: str,
+        categories: dict | None = None,
+        total_amount: float | None = None,
+    ) -> dict:
+        """Update the total, the category percentages, or both, of a budget group.
 
-        Only the ``categories`` field may be updated via this method.
-        Non-maintainer callers (project admins) may ONLY change categories;
-        passing any other field will raise HTTP 403.
+        A categories-only update sets the category amounts. A total-only update
+        rescales the categories only on a platform that has the rescale change;
+        the SDK does not detect it. A total alone rescales the group's categories
+        by the platform's rule and keeps soft-limit ratios approximately. The
+        total must be whole currency units. Writes are last-write-wins.
+
+        Updates are absolute sets, so the last write wins and a retry can
+        overwrite a newer total. After a lost answer, re-read the group before
+        you send the update again. The platform decides who may send a total.
+        ``set_budget`` and ``adjust_budget`` also write amounts; the route on a
+        group-managed project is not verified.
 
         Args:
             group_id: The budget group identifier
             categories: Mapping of category name to percentage, e.g.
                         ``{"platform": 60.0, "cli": 40.0}``
+            total_amount: New total of the group. Pass an int; it is sent as given.
 
         Returns:
             Updated budget group data as dict
+
+        Raises:
+            ValueError: ``group_id`` is blank, or neither a total nor categories
+                is given.
+            ProjectBudgetError: kind ``invalid_request`` when ``categories`` is
+                empty together with a total, when the total is not finite, or
+                when the platform answers 400. Kind ``unavailable`` or
+                ``access_denied`` when it answers 403. A 404, a 409, a 5xx and
+                a network failure are not mapped.
         """
         if not group_id:
             raise ValueError("group_id must be a non-empty string")
-        if not categories:
-            raise ValueError("categories must be a non-empty dict")
-        payload = {"categories": {cat: {"pct": pct} for cat, pct in categories.items()}}
-        return self._api.put(
-            f"/v1/admin/project-budget-groups/{group_id}",
-            dict,
-            json_data=payload,
-            wrap_response=False,
-        )
+        if not categories and total_amount is None:
+            raise ValueError("pass total_amount, a non-empty categories dict, or both")
+        if categories is not None and not categories:
+            raise ProjectBudgetError(
+                "invalid_request",
+                "categories must not be empty when total_amount is given",
+            )
+        if total_amount is not None and not _is_finite(total_amount):
+            raise ProjectBudgetError(
+                "invalid_request", "total_amount must be a finite number"
+            )
+        payload: dict[str, Any] = {}
+        if categories is not None:
+            payload["categories"] = {
+                cat: {"pct": pct} for cat, pct in categories.items()
+            }
+        if total_amount is not None:
+            payload["total_amount"] = total_amount
+        try:
+            return self._api.put(
+                f"{_GROUPS_PATH}/{quote(group_id, safe='')}",
+                dict,
+                json_data=payload,
+                wrap_response=False,
+            )
+        except requests.exceptions.HTTPError as error:
+            mapped = map_group_update_error(error)
+            if mapped is None:
+                raise
+            raise mapped from error
 
     def _update_raw(self, group_id: str, body: dict) -> dict:
         """Update a project budget group with an arbitrary request body.
