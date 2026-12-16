@@ -25,6 +25,7 @@ class WorkspaceFileItem(BaseModel):
     checksum: str | None = None
     size: int | None = None
     version: int | None = None
+    uploaded_to_chat: bool = False
 
 
 class WorkspaceFileContent(WorkspaceFileItem):

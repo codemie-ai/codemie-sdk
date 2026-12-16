@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from codemie_sdk.models.workspace import WorkspaceFileItem
 from codemie_sdk.services.workspace import WorkspaceService
 
 
@@ -38,3 +39,23 @@ class TestDownloadFile:
             get.return_value = response
             with pytest.raises(requests.HTTPError):
                 service.download_file("ws-1", "notes/a.txt")
+
+
+class TestListFiles:
+    def test_parses_the_chat_upload_flag(self, service):
+        response = MagicMock()
+        response.status_code = 200
+        response.content = b"[]"
+        response.json.return_value = [
+            {"path": "notes.txt", "uploaded_to_chat": True},
+            {"path": "site/index.html", "uploaded_to_chat": False},
+            {"path": "site/app.js"},
+        ]
+
+        with patch("codemie_sdk.utils.http.requests.get") as get:
+            get.return_value = response
+            files = service.list_files("ws-1")
+
+        assert get.call_args.kwargs["url"].endswith("/v1/workspaces/ws-1/files")
+        assert all(isinstance(item, WorkspaceFileItem) for item in files)
+        assert [item.uploaded_to_chat for item in files] == [True, False, False]
