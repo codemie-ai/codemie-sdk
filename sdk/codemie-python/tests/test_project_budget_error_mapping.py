@@ -239,6 +239,11 @@ def _run_update_case(case: dict) -> None:
             with pytest.raises(requests.exceptions.HTTPError) as raw:
                 service.update(group_id, **arguments)
             assert raw.value.response.status_code == expect["raw_status"]
+        elif expect["error"]["python"] == "raw":
+            with pytest.raises(requests.exceptions.HTTPError) as raw:
+                service.update(group_id, **arguments)
+            assert raw.value.response.status_code == expect["status"]
+            assert put.call_count == 1
         elif expect["error"]["python"] == "ValueError":
             with pytest.raises(ValueError):
                 service.update(group_id, **arguments)

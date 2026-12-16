@@ -32,7 +32,6 @@ from ..models.project_budget import (
 from ..utils import ApiRequestHandler, TokenSource
 from .project import ProjectService
 from .project_budget_errors import (
-    map_group_update_error,
     map_typed_error,
     platform_reason,
 )
@@ -485,10 +484,9 @@ class ProjectBudgetGroupsService:
             ValueError: ``group_id`` is blank, or neither a total nor categories
                 is given.
             ProjectBudgetError: kind ``invalid_request`` when ``categories`` is
-                empty together with a total, when the total is not finite, or
-                when the platform answers 400. Kind ``unavailable`` or
-                ``access_denied`` when it answers 403. A 404, a 409, a 5xx and
-                a network failure are not mapped.
+                empty together with a total, or when the total is not finite.
+                Nothing is sent in either case.
+            requests.exceptions.HTTPError: Any platform failure, unchanged.
         """
         if not group_id:
             raise ValueError("group_id must be a non-empty string")
@@ -510,18 +508,12 @@ class ProjectBudgetGroupsService:
             }
         if total_amount is not None:
             payload["total_amount"] = total_amount
-        try:
-            return self._api.put(
-                f"{_GROUPS_PATH}/{quote(group_id, safe='')}",
-                dict,
-                json_data=payload,
-                wrap_response=False,
-            )
-        except requests.exceptions.HTTPError as error:
-            mapped = map_group_update_error(error)
-            if mapped is None:
-                raise
-            raise mapped from error
+        return self._api.put(
+            f"{_GROUPS_PATH}/{quote(group_id, safe='')}",
+            dict,
+            json_data=payload,
+            wrap_response=False,
+        )
 
     def _update_raw(self, group_id: str, body: dict) -> dict:
         """Update a project budget group with an arbitrary request body.

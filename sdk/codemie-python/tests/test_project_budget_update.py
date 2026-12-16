@@ -136,36 +136,24 @@ def _failed(status: int, message: str | None = None) -> MagicMock:
     return response
 
 
-def test_a_400_on_update_is_invalid_request_with_the_platform_reason(service):
+def test_a_400_on_update_stays_the_raw_http_error(service):
     with patch(_PUT, return_value=_failed(400, "total below the sum of spent amounts")):
-        with pytest.raises(ProjectBudgetError) as raised:
+        with pytest.raises(requests.exceptions.HTTPError) as raised:
             service.update("g-1", total_amount=10)
-    error = raised.value
-    assert error.kind == "invalid_request"
-    assert error.status == 400
-    assert error.reason == "total below the sum of spent amounts"
-    assert error.project is None
-    assert isinstance(error.__cause__, requests.exceptions.HTTPError)
+    assert type(raised.value) is requests.exceptions.HTTPError
+    assert raised.value.response.status_code == 400
 
 
-def test_a_403_with_the_budget_off_reason_on_update_is_unavailable(service):
-    reason = "Feature not available: budget management is disabled"
+@pytest.mark.parametrize(
+    "reason",
+    ["Feature not available: budget management is disabled", "Admin role required"],
+)
+def test_a_403_on_update_stays_the_raw_http_error(service, reason):
     with patch(_PUT, return_value=_failed(403, reason)):
-        with pytest.raises(ProjectBudgetError) as raised:
+        with pytest.raises(requests.exceptions.HTTPError) as raised:
             service.update("g-1", total_amount=10)
-    assert raised.value.kind == "unavailable"
-    assert raised.value.status == 403
-    assert raised.value.project is None
-
-
-def test_a_403_with_another_reason_on_update_is_access_denied(service):
-    with patch(_PUT, return_value=_failed(403, "Admin role required")):
-        with pytest.raises(ProjectBudgetError) as raised:
-            service.update("g-1", total_amount=10)
-    assert raised.value.kind == "access_denied"
-    assert raised.value.status == 403
-    assert raised.value.reason == "Admin role required"
-    assert raised.value.project is None
+    assert type(raised.value) is requests.exceptions.HTTPError
+    assert raised.value.response.status_code == 403
 
 
 def test_a_404_on_update_stays_the_raw_http_error(service):

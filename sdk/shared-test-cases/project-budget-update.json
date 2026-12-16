@@ -57,7 +57,7 @@
     }
   },
   {
-    "name": "a 400 answer is invalid_request",
+    "name": "a 400 answer is invalid_request in Node and raw in Python",
     "call": "update",
     "input": { "group_id": "g-1", "total_amount": 2500 },
     "respond": {
@@ -65,12 +65,12 @@
       "reason": "Total amount must be a whole number of currency units"
     },
     "expect": {
-      "error": { "python": "invalid_request", "node": "invalid_request" },
+      "error": { "python": "raw", "node": "invalid_request" },
       "status": 400
     }
   },
   {
-    "name": "a budget-off 403 is unavailable",
+    "name": "a budget-off 403 is unavailable in Node and raw in Python",
     "call": "update",
     "input": { "group_id": "g-1", "total_amount": 2500 },
     "respond": {
@@ -78,7 +78,7 @@
       "reason": "Feature not available: Budget management is not enabled for this customer."
     },
     "expect": {
-      "error": { "python": "unavailable", "node": "unavailable" },
+      "error": { "python": "raw", "node": "unavailable" },
       "status": 403
     }
   },

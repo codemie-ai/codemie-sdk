@@ -13,7 +13,6 @@ The package is below 1.0, so the breaking changes below ship in a minor version.
 - `ProjectBudgetItem` gains the spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount`.
 - `list_projects` with `has_assigned_budgets=True` or `budget_category` raises `ProjectBudgetError` (`kind="unavailable"`) when the platform has budget enforcement off, instead of the HTTP 400. Calls without a budget filter are unchanged.
 - The spend flags `spend_unavailable`, `spend_partial` and `spend_missing_amount` on the project spend models default to `None` when the platform omits them. They defaulted to `False`. The cost center and user models keep `False`.
-- `update` now raises `ProjectBudgetError` for 400 and 403, where it used to raise `HTTPError`.
 
 ### Added
 
