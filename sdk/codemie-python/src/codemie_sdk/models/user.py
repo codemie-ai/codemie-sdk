@@ -1,6 +1,6 @@
 """Models for user-related data structures."""
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -158,3 +158,40 @@ class UserData(BaseModel):
     date: str | None = Field(default=None, description="Creation timestamp")
     update_date: str | None = Field(default=None, description="Last update timestamp")
     user_id: str | None = Field(default=None, description="Associated user identifier")
+
+
+class FavoritesData(BaseModel):
+    """The favorites document of a user: ids of the favorited items, per kind."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    assistants: List[str] = Field(default_factory=list)
+    workflows: List[str] = Field(default_factory=list)
+    skills: List[str] = Field(default_factory=list)
+    hosted_applications: List[str] = Field(default_factory=list)
+
+
+class UserPreferences(BaseModel):
+    """Preferences record of a user: pinned assistants and the favorites document."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    user_id: str
+    pinned_assistants: List[str] = Field(default_factory=list)
+    favorites: FavoritesData = Field(default_factory=FavoritesData)
+
+
+class FavoritesList(BaseModel):
+    """One page of a user's favorites of one kind, as rendered cards.
+
+    Each entry of ``data`` is the card the platform renders for the item; its keys depend on
+    the kind (hosted application cards carry ``suspended``, for example).
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: List[Dict[str, Any]] = Field(default_factory=list)
+    page: int
+    per_page: int
+    total: int
+    pages: int

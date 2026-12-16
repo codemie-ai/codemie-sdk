@@ -22,6 +22,7 @@ class ModelStatus(str, Enum):
     ENABLED = "enabled"
     DISABLED = "disabled"
     DEPRECATED = "deprecated"
+    RETIRED = "retired"
 
 
 def _coerce_model_status(value: Any) -> Any:
