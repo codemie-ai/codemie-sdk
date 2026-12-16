@@ -11,6 +11,7 @@ from ..models.admin import (
     ApplicationsListResponse,
     GlobalDefaultLLMModel,
     LLMModelStatusBulkItem,
+    LLMModelRetireResult,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
     LocalUserCreateRequest,
@@ -194,6 +195,41 @@ class AdminService:
             LLMModelStatusBulkResult,
             json_data={"updates": [item.model_dump() for item in updates]},
         )
+
+    def retire_llm_model(
+        self, base_name: str, target_model: str
+    ) -> LLMModelRetireResult:
+        """Retire a Deprecated model and move its assets to a replacement model.
+
+        Assistants, assistant configurations and workflows that use the model are
+        moved to ``target_model``, and the model status becomes ``retired``, in one
+        transaction. A retired model's status cannot be changed afterwards.
+
+        Args:
+            base_name: Base name of a Deprecated chat model
+            target_model: Base name of an Enabled chat model that receives the assets
+
+        Returns:
+            How many assistants, configurations and workflows were moved or skipped
+        """
+        return self._api.post(
+            f"/v1/admin/llm/{quote(base_name, safe='')}/retire",
+            LLMModelRetireResult,
+            json_data={"target_model": target_model},
+        )
+
+    def reload_llm_models(self) -> str | None:
+        """Reload the models from the LLM proxy without restarting the platform.
+
+        Makes models added to or removed from the proxy known to the platform. Admins
+        only. Each platform instance keeps its own model list, so one call reloads the
+        instance that served it.
+
+        Returns:
+            The message of the response, None when it carries none
+        """
+        response = self._api.get("/v1/admin/llm/reload", dict, wrap_response=False)
+        return (response or {}).get("message")
 
     def get_global_default_llm_model(self) -> GlobalDefaultLLMModel:
         """Get the global default model: the saved choice and the effective one."""
