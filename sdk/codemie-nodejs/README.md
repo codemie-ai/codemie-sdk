@@ -934,6 +934,41 @@ Issue text comes from the workflow author. Escape it before you render it as HTM
 
 Workflow executions carry `findings`, `findings_total` and `dropped_count`. Group `findings` by `state_id` with the exported `groupFindingsByState(execution.findings)`; findings without a `state_id` are skipped, and a missing list gives `{}`. `findings_total` and `dropped_count` are `undefined` when the backend left them out (runtime checks off or the read failed) and `0` when a read found nothing. Each finding is a `WorkflowFinding`. All fields are optional: `id`, `execution_state_id`, `state_id`, `iteration_key`, `check`, `field`, `expected`, `actual`, `mode`, `message`, `provenance` and `date`. `check` and `mode` are open strings. Findings depend on an unmerged backend branch, so until it ships they are empty.
 
+**Recovery view and resume errors**
+
+A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `null`. The two time fields are ISO date-time strings. `recovery` is absent (the key is omitted) on list responses, on executions in other states and on older backends. `abort` accepts executions in both states.
+
+```typescript
+import { ApiError } from "codemie-sdk";
+
+const execution = await executionService.get("execution-id");
+if (execution.recovery) {
+  console.log(execution.recovery.reason, execution.recovery.attempt);
+}
+
+// Abort an execution that needs triage or is recovering
+await executionService.abort("execution-id");
+
+try {
+  await executionService.resume("execution-id");
+} catch (err) {
+  if (err instanceof ApiError) {
+    if (err.statusCode === 403) {
+      // the caller may not resume this execution
+    } else if (err.statusCode === 409) {
+      // the execution is not in a state that can be resumed
+    } else if (err.statusCode === 503) {
+      // Workflow recovery is unavailable ("workflow recovery is unavailable").
+      // The body carries no error code: key on the HTTP status.
+      // err.retryAfter holds the Retry-After header in seconds, when the server sends it.
+    }
+  }
+  throw err;
+}
+```
+
+The SDK adds no typed error for these cases. They raise the same `ApiError` as any other failed call. The error body has the shape `{"error": {"message": ..., "help": ...}}`.
+
 #### Workflow Execution
 
 The SDK provides comprehensive workflow execution management through the WorkflowExecutionService:
