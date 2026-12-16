@@ -18,10 +18,12 @@ from uuid import UUID
 
 from ..models.cost_center import (
     CostCenterBudgetSummary,
+    CostCenterDetailResponse,
     CostCenterResponse,
     CreateCostCenterRequest,
     LinkedProjectBudgetSummary,
     PaginatedCostCenterListResponse,
+    UpdateCostCenterRequest,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
 
@@ -62,6 +64,53 @@ class CostCenterService:
             "/v1/admin/cost-centers",
             response_model=CostCenterResponse,
             json_data=payload.model_dump(exclude_none=True),
+        )
+
+    def get_cost_center(self, cost_center_id: UUID) -> CostCenterDetailResponse:
+        """Get one cost center with the projects linked to it.
+
+        Open to the admin, maintainer and auditor roles. The cost center and each
+        linked project carry ``created_by`` next to the resolved ``created_by_name``.
+
+        Args:
+            cost_center_id: UUID of the cost center
+
+        Returns:
+            CostCenterDetailResponse with the cost center and its linked projects
+
+        Raises:
+            HTTPError: If the request fails
+        """
+        return self._api.get(
+            f"/v1/admin/cost-centers/{cost_center_id}",
+            response_model=CostCenterDetailResponse,
+            wrap_response=False,
+        )
+
+    def update_cost_center(
+        self,
+        cost_center_id: UUID,
+        description: str | None = None,
+    ) -> CostCenterResponse:
+        """Update the description of a cost center (admin-only).
+
+        Args:
+            cost_center_id: UUID of the cost center
+            description: New description
+
+        Returns:
+            CostCenterResponse with the updated cost center
+
+        Raises:
+            HTTPError: If the update fails
+        """
+        payload = UpdateCostCenterRequest(description=description)
+
+        return self._api.patch(
+            f"/v1/admin/cost-centers/{cost_center_id}",
+            response_model=CostCenterResponse,
+            json_data=payload.model_dump(exclude_none=True),
+            wrap_response=False,
         )
 
     def delete_cost_center(self, cost_center_id: UUID) -> None:

@@ -20,7 +20,10 @@ from uuid import uuid4
 import pytest
 import requests
 
-from codemie_sdk.models.cost_center import LinkedProjectBudgetSummary
+from codemie_sdk.models.cost_center import (
+    CostCenterDetailResponse,
+    LinkedProjectBudgetSummary,
+)
 from codemie_sdk.services.cost_center import CostCenterService
 
 
@@ -122,3 +125,72 @@ def test_get_project_budgets_raises_http_error_carrying_the_response(service, st
             service.get_project_budgets(uuid4())
 
     assert exc_info.value.response.status_code == status
+
+
+def _cost_center_payload(**overrides) -> dict:
+    payload = {
+        "id": "123e4567-e89b-12d3-a456-426614174000",
+        "name": "platform-core",
+        "description": "Core platform",
+        "created_by": "user-1",
+        "created_by_name": "Alice Smith",
+        "created_at": "2026-01-15T10:00:00Z",
+        "project_count": 1,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_get_cost_center_requests_the_detail_route(service):
+    cost_center_id = uuid4()
+    with patch(
+        "codemie_sdk.utils.http.requests.get",
+        return_value=_response(_cost_center_payload(projects=[])),
+    ) as get:
+        result = service.get_cost_center(cost_center_id)
+
+    assert get.call_args.kwargs["url"] == (
+        f"https://api.example.com/v1/admin/cost-centers/{cost_center_id}"
+    )
+    assert result.projects == []
+
+
+def test_get_cost_center_parses_creator_names_of_the_cost_center_and_its_projects(
+    service,
+):
+    payload = _cost_center_payload(
+        projects=[
+            {
+                "name": "alpha",
+                "project_type": "shared",
+                "created_by": "user-2",
+                "created_by_name": "Bob Jones",
+                "user_count": 3,
+                "admin_count": 1,
+            }
+        ]
+    )
+    with patch("codemie_sdk.utils.http.requests.get", return_value=_response(payload)):
+        result = service.get_cost_center(uuid4())
+
+    assert isinstance(result, CostCenterDetailResponse)
+    assert (result.created_by, result.created_by_name) == ("user-1", "Alice Smith")
+    assert [(p.name, p.created_by, p.created_by_name) for p in result.projects] == [
+        ("alpha", "user-2", "Bob Jones")
+    ]
+
+
+def test_update_cost_center_patches_the_description(service):
+    cost_center_id = uuid4()
+    with patch(
+        "codemie_sdk.utils.http.requests.patch",
+        return_value=_response(_cost_center_payload(description="Renamed")),
+    ) as patch_request:
+        result = service.update_cost_center(cost_center_id, description="Renamed")
+
+    assert patch_request.call_args.kwargs["url"] == (
+        f"https://api.example.com/v1/admin/cost-centers/{cost_center_id}"
+    )
+    assert patch_request.call_args.kwargs["json"] == {"description": "Renamed"}
+    assert result.description == "Renamed"
+    assert result.created_by_name == "Alice Smith"
