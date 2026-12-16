@@ -100,6 +100,13 @@ class UsersListData(BaseModel):
     total_count: int = Field(description="Total number of users")
 
 
+class MetricResponse(BaseModel):
+    """Answer of the metrics endpoint to a custom metric."""
+
+    success: bool = Field(description="Whether the metric was accepted")
+    message: str = Field(description="What the backend did with the metric")
+
+
 class SummariesResponse(BaseModel):
     """Response for summary endpoints (summaries, cli-summary)."""
 
@@ -210,6 +217,18 @@ class HostedUsageQueryParams(AnalyticsQueryParams):
     sort: Literal["opens", "unique_users"] | None = Field(
         None, description='Sort key, descending: "opens" or "unique_users"'
     )
+
+
+class CliEnrichedUserQueryParams(PaginatedAnalyticsQueryParams):
+    """Query parameters of the CLI Insights user enrichment widgets.
+
+    ``page`` and ``per_page`` are sent only when set, so the backend defaults apply
+    (page 0, 50 rows per page, up to 1000); ``top_n`` limits the result to the first N rows.
+    """
+
+    page: int | None = Field(None, ge=0, description="Zero-indexed page number")
+    per_page: int | None = Field(None, ge=1, le=1000, description="Items per page")
+    top_n: int | None = Field(None, description="Limit results to the top N rows")
 
 
 class CliInsightsUserDetailQueryParams(AnalyticsQueryParams):

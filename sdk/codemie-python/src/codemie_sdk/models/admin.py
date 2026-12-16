@@ -175,6 +175,20 @@ class LLMModelStatusBulkResult(BaseModel):
     results: list[LLMModelStatusBulkItemResult] = Field(default_factory=list)
 
 
+class LLMModelRetireResult(BaseModel):
+    """Counts of the assets moved to the replacement when a model was retired."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    assistants_updated: int = 0
+    assistant_configurations_updated: int = 0
+    workflows_updated: int = 0
+    workflows_skipped: int = Field(
+        default=0,
+        description="Workflows that could not be updated and still reference the model",
+    )
+
+
 class GlobalDefaultLLMModel(BaseModel):
     """Global default model as returned by /v1/admin/llm/default."""
 

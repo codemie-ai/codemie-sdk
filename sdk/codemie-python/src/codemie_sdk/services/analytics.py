@@ -5,6 +5,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from ..models.analytics import (
+    MetricResponse,
     AnalyticsDetailResponse,
     AnalyticsQueryParams,
     CliAnalyticsCostResponse,
@@ -14,6 +15,7 @@ from ..models.analytics import (
     CliAnalyticsSessionsQueryParams,
     CliAnalyticsSessionsResponse,
     CliAnalyticsUsersResponse,
+    CliEnrichedUserQueryParams,
     CliInsightsUserDetailQueryParams,
     HostedUsageAppResponse,
     HostedUsageListResponse,
@@ -25,6 +27,20 @@ from ..models.analytics import (
     UsersListResponse,
 )
 from ..utils import ApiRequestHandler, TokenSource
+
+
+# Headers a metric may carry: the ones the backend turns into metric attributes. Any other
+# header, the client's own Authorization above all, stays under the control of the client.
+METRIC_HEADERS = frozenset(
+    {
+        "x-codemie-cli",
+        "x-codemie-client",
+        "x-codemie-chrome-extension",
+        "x-codemie-repository",
+        "x-codemie-branch",
+        "x-codemie-project",
+    }
+)
 
 
 class AnalyticsService:
@@ -943,6 +959,363 @@ class AnalyticsService:
             AnalyticsDetailResponse,
             params=params.model_dump(exclude_none=True),
             wrap_response=False,
+        )
+
+    def _get_cli_insights_table(
+        self, path: str, params: PaginatedAnalyticsQueryParams | None
+    ) -> TabularResponse:
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._api.get(
+            path, TabularResponse, params=query_params, wrap_response=False
+        )
+
+    def _get_cli_insights_user_drilldown(
+        self,
+        path: str,
+        params: CliInsightsUserDetailQueryParams,
+        response_model: type[SummariesResponse] | type[TabularResponse],
+    ):
+        return self._api.get(
+            path,
+            response_model,
+            params=params.model_dump(exclude_none=True),
+            wrap_response=False,
+        )
+
+    def get_cli_tools(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI tool usage (CLI Insights Most Used Tools).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with ``tool_name`` and ``session_count`` rows
+        """
+        return self._get_cli_insights_table("/v1/analytics/cli-tools", params)
+
+    def get_cli_insights_weekday_pattern(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI activity per weekday (CLI Insights Activity by Weekday).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with ``weekday`` and ``activity_count`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-weekday-pattern", params
+        )
+
+    def get_cli_insights_hourly_usage(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI activity per hour of day (CLI Insights Activity by Hour).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with ``hour`` and ``activity_count`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-hourly-usage", params
+        )
+
+    def get_cli_insights_session_depth(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the prompts-per-session distribution (CLI Insights Session Depth).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with ``range`` and ``count`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-session-depth", params
+        )
+
+    def get_cli_insights_top_users_by_cost(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the highest-cost CLI users (CLI Insights Top Users by Cost).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with one row per user and its CLI ``total_cost``
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-top-users-by-cost", params
+        )
+
+    def get_cli_insights_top_projects_by_cost(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the highest-cost CLI projects (CLI Insights Top Projects by Cost).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with one row per project and its CLI ``total_cost``
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-top-projects-by-cost", params
+        )
+
+    def get_cli_insights_top_spenders(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get the ranked CLI spenders (CLI Insights Top Spenders table).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with ``rank``, sessions, net lines and ``total_cost``
+            per user
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-top-spenders", params
+        )
+
+    def get_cli_insights_users(
+        self, params: PaginatedAnalyticsQueryParams | None = None
+    ) -> TabularResponse:
+        """Get all CLI users, alphabetically (CLI Insights All Users table).
+
+        Args:
+            params: Query parameters (filters + pagination)
+
+        Returns:
+            TabularResponse with sessions, lines and ``total_cost`` per user
+        """
+        return self._get_cli_insights_table("/v1/analytics/cli-insights-users", params)
+
+    def get_cli_insights_by_enriched_user_country(
+        self, params: CliEnrichedUserQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI users and cost per country (user enrichment).
+
+        Args:
+            params: Query parameters (filters + pagination + ``top_n``)
+
+        Returns:
+            TabularResponse with ``country``, ``user_count`` and ``total_cost`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-by-enriched-user-country", params
+        )
+
+    def get_cli_insights_by_enriched_user_city(
+        self, params: CliEnrichedUserQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI users and cost per city (user enrichment).
+
+        Args:
+            params: Query parameters (filters + pagination + ``top_n``)
+
+        Returns:
+            TabularResponse with city, ``user_count`` and ``total_cost`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-by-enriched-user-city", params
+        )
+
+    def get_cli_insights_by_enriched_user_job_title(
+        self, params: CliEnrichedUserQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI users and cost per job title (user enrichment).
+
+        Args:
+            params: Query parameters (filters + pagination + ``top_n``)
+
+        Returns:
+            TabularResponse with job title, ``user_count`` and ``total_cost`` rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-by-enriched-user-job-title", params
+        )
+
+    def get_cli_insights_by_enriched_user_primary_skill(
+        self, params: CliEnrichedUserQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI users and cost per primary skill (user enrichment).
+
+        Args:
+            params: Query parameters (filters + pagination + ``top_n``)
+
+        Returns:
+            TabularResponse with primary skill, ``user_count`` and ``total_cost``
+            rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-by-enriched-user-primary-skill", params
+        )
+
+    def get_cli_insights_by_enriched_user_job_title_group(
+        self, params: CliEnrichedUserQueryParams | None = None
+    ) -> TabularResponse:
+        """Get CLI users and cost per job title group (user enrichment).
+
+        Args:
+            params: Query parameters (filters + pagination + ``top_n``)
+
+        Returns:
+            TabularResponse with job title group, ``user_count`` and ``total_cost``
+            rows
+        """
+        return self._get_cli_insights_table(
+            "/v1/analytics/cli-insights-by-enriched-user-job-title-group", params
+        )
+
+    def get_cli_insights_user_key_metrics(
+        self, params: CliInsightsUserDetailQueryParams
+    ) -> SummariesResponse:
+        """Get the Key Metrics cards of one CLI user (user detail dialog).
+
+        Args:
+            params: ``user_name`` (required), optional ``user_id`` and the
+                dashboard filters (time period or dates, projects)
+
+        Returns:
+            SummariesResponse with the user's metrics (cost, sessions, prompts, ...)
+
+        Raises:
+            requests.HTTPError: 404 when the identifier matches no CodeMie user
+                and no activity in the period
+        """
+        return self._get_cli_insights_user_drilldown(
+            "/v1/analytics/cli-insights-user-key-metrics", params, SummariesResponse
+        )
+
+    def send_metric(
+        self,
+        name: str,
+        attributes: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> MetricResponse:
+        """Post one custom metric, as the CodeMie CLI does for its session documents.
+
+        Args:
+            name: Metric name; with the ``X-CodeMie-Client`` header the backend keeps it as
+                sent, without it the backend prefixes it with ``frontend_``
+            attributes: Metric attributes; the backend adds the user from the token
+            headers: Extra request headers the backend turns into attributes: ``X-CodeMie-CLI``,
+                ``X-CodeMie-Client``, ``X-CodeMie-Chrome-Extension``, ``X-CodeMie-Repository``,
+                ``X-CodeMie-Branch`` and ``X-CodeMie-Project`` (names match in any case)
+
+        Returns:
+            MetricResponse saying the metric was accepted
+
+        Raises:
+            ValueError: When ``headers`` holds any other header, so metric metadata cannot
+                replace the client's own credentials
+        """
+        rejected = [
+            name for name in headers or {} if name.lower() not in METRIC_HEADERS
+        ]
+        if rejected:
+            raise ValueError(
+                f"Only the telemetry headers {sorted(METRIC_HEADERS)} can be sent with a "
+                f"metric, not {rejected}"
+            )
+        return self._api.post(
+            "/v1/metrics",
+            MetricResponse,
+            json_data={"name": name, "attributes": attributes or {}},
+            extra_headers=headers,
+            wrap_response=False,
+        )
+
+    def get_cli_insights_user_workflow_intent(
+        self, params: CliInsightsUserDetailQueryParams
+    ) -> SummariesResponse:
+        """Get the Workflow Intent of one CLI user (user detail dialog).
+
+        Args:
+            params: ``user_name`` (required), optional ``user_id`` and the
+                dashboard filters (time period or dates, projects)
+
+        Returns:
+            SummariesResponse with the primary intent and its signal strength
+
+        Raises:
+            requests.HTTPError: 404 when the identifier matches no CodeMie user
+                and no activity in the period
+        """
+        return self._get_cli_insights_user_drilldown(
+            "/v1/analytics/cli-insights-user-workflow-intent",
+            params,
+            SummariesResponse,
+        )
+
+    def get_cli_insights_user_tools(
+        self, params: CliInsightsUserDetailQueryParams
+    ) -> TabularResponse:
+        """Get the tools one CLI user used (user detail dialog).
+
+        Args:
+            params: ``user_name`` (required), optional ``user_id`` and the
+                dashboard filters (time period or dates, projects)
+
+        Returns:
+            TabularResponse with ``tool_name`` and ``usage_count`` rows
+
+        Raises:
+            requests.HTTPError: 404 when the identifier matches no CodeMie user
+                and no activity in the period
+        """
+        return self._get_cli_insights_user_drilldown(
+            "/v1/analytics/cli-insights-user-tools", params, TabularResponse
+        )
+
+    def get_cli_insights_user_models(
+        self, params: CliInsightsUserDetailQueryParams
+    ) -> TabularResponse:
+        """Get the models one CLI user used (user detail dialog).
+
+        Args:
+            params: ``user_name`` (required), optional ``user_id`` and the
+                dashboard filters (time period or dates, projects)
+
+        Returns:
+            TabularResponse with ``model_name`` and ``count`` rows
+
+        Raises:
+            requests.HTTPError: 404 when the identifier matches no CodeMie user
+                and no activity in the period
+        """
+        return self._get_cli_insights_user_drilldown(
+            "/v1/analytics/cli-insights-user-models", params, TabularResponse
+        )
+
+    def get_cli_insights_user_repositories(
+        self, params: CliInsightsUserDetailQueryParams
+    ) -> TabularResponse:
+        """Get the repositories and branches of one CLI user (user detail dialog).
+
+        Args:
+            params: ``user_name`` (required), optional ``user_id`` and the
+                dashboard filters (time period or dates, projects)
+
+        Returns:
+            TabularResponse with repository, branch, client, sessions and net
+            lines rows
+
+        Raises:
+            requests.HTTPError: 404 when the identifier matches no CodeMie user
+                and no activity in the period
+        """
+        return self._get_cli_insights_user_drilldown(
+            "/v1/analytics/cli-insights-user-repositories", params, TabularResponse
         )
 
     def get_users(
