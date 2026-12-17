@@ -699,6 +699,13 @@ class AssistantChatRequest(BaseModel):
             "assistant chat endpoints only; the conversations endpoint ignores it."
         ),
     )
+    skill_ids: list[str] | None = Field(
+        default=None,
+        description=(
+            "Skill IDs to add for this request. The server merges them with the "
+            "assistant's own skill_ids; it applies to the assistant chat endpoints."
+        ),
+    )
 
 
 class AgentMode(str, Enum):
