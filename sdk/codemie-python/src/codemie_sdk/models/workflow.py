@@ -156,6 +156,22 @@ class ExecutionStatus(str, Enum):
     AUTHENTICATION_REQUIRED = "AUTHENTICATION_REQUIRED"
 
 
+class RecoveryView(BaseModel):
+    """Recovery details of an execution.
+
+    Filled for ``NEEDS_TRIAGE`` and ``RECOVERING`` executions, on a single get and on
+    list items. On list items, fields that come only from the Redis record can be null.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    reason: str | None = None
+    interrupted_step: str | None = None
+    attempt: int | None = None
+    last_checkpoint_at: datetime | None = None
+    computed_next_attempt_at: datetime | None = None
+
+
 class WorkflowExecution(BaseModel):
     """Model representing a workflow execution."""
 
@@ -177,6 +193,8 @@ class WorkflowExecution(BaseModel):
     findings: list[WorkflowFinding] = Field(default_factory=list)
     findings_total: int | None = None
     dropped_count: int | None = None
+    # Recovery details; null for other statuses and on older backends.
+    recovery: RecoveryView | None = None
 
     @field_validator("findings", mode="before")
     @classmethod
