@@ -206,4 +206,6 @@ export interface ListProjectsOptions {
   sort_order?: "asc" | "desc";
   /** Only projects assigned to any of these cost centers (UUIDs); sent as repeated query params. */
   cost_center_ids?: string[];
+  /** Only projects whose CLI analytics flag matches; omitted when undefined. */
+  cli_analytics_enabled?: boolean;
 }

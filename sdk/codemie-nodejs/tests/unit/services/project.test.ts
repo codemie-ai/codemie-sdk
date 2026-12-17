@@ -136,6 +136,36 @@ describe("ProjectService", () => {
     });
   });
 
+  describe("listProjects cli_analytics_enabled", () => {
+    it("sends True for true", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects({ cli_analytics_enabled: true });
+      expect(api.get.mock.calls[0][1].cli_analytics_enabled).toBe("True");
+    });
+
+    it("sends False for false", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects({ cli_analytics_enabled: false });
+      expect(api.get.mock.calls[0][1].cli_analytics_enabled).toBe("False");
+    });
+
+    it("omits the key when not set", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects();
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty("cli_analytics_enabled");
+    });
+
+    it("keeps the repeating serializer when combined with cost_center_ids", async () => {
+      const id = "11111111-1111-4111-8111-111111111111";
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects({ cli_analytics_enabled: false, cost_center_ids: [id] });
+      const [, params, config] = api.get.mock.calls[0];
+      expect(params.cli_analytics_enabled).toBe("False");
+      expect(params.cost_center_ids).toEqual([id]);
+      expect(config).toEqual({ paramsSerializer: { indexes: null } });
+    });
+  });
+
   describe("listProjects", () => {
     it("types current_spending on list items", async () => {
       const item: import("../../../src/models/project").ProjectListItem = {
