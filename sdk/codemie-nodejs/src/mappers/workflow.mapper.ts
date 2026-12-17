@@ -43,7 +43,7 @@ export class WorkflowMapper {
       // Absent means the check was off or the read failed; keep it unknown.
       findings_total: response.findings_total,
       dropped_count: response.dropped_count,
-      // Single get only; null stays null, an absent field emits no key.
+      // Single get and list items; null stays null, an absent field emits no key.
       recovery: response.recovery,
     });
   }

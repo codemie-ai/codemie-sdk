@@ -181,7 +181,7 @@ export function groupFindingsByState(
   return grouped;
 }
 
-/** Recovery details of an execution; present only for NEEDS_TRIAGE and RECOVERING on a single get */
+/** Recovery details of an execution; filled for NEEDS_TRIAGE and RECOVERING, on a single get and on list items; Redis-only fields can be null on list items */
 export interface RecoveryView {
   /** Why the execution was interrupted */
   reason?: string | null;
@@ -221,7 +221,7 @@ export interface WorkflowExecutionResponse {
   findings_total?: number;
   /** Findings recorded but not returned */
   dropped_count?: number;
-  /** Recovery details; returned on a single get only, absent on list responses and older backends */
+  /** Recovery details; null for other statuses, absent on older backends */
   recovery?: RecoveryView | null;
 }
 
@@ -251,7 +251,7 @@ export interface WorkflowExecution {
   findings_total?: number;
   /** Findings recorded but not returned */
   dropped_count?: number;
-  /** Recovery details; returned on a single get only, absent on list responses and older backends */
+  /** Recovery details; null for other statuses, absent on older backends */
   recovery?: RecoveryView | null;
 }
 

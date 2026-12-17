@@ -91,6 +91,27 @@ def test_get_returns_recovery(status):
     assert api.get.call_args.args[0] == "/v1/workflows/wf-1/executions/x1"
 
 
+def test_list_items_parse_recovery_per_status():
+    """List items carry recovery: parsed for NEEDS_TRIAGE, null for SUCCEEDED."""
+    partial = {"reason": "pod lost", "attempt": 1}  # Redis-only fields are null
+    api = MagicMock()
+    api.get.return_value = [
+        WorkflowExecution.model_validate(
+            _body(id="a", overall_status="NEEDS_TRIAGE", recovery=partial)
+        ),
+        WorkflowExecution.model_validate(
+            _body(id="b", overall_status="Succeeded", recovery=None)
+        ),
+    ]
+    result = WorkflowExecutionService(api, "wf-1").list()
+    assert isinstance(result[0].recovery, RecoveryView)
+    assert result[0].recovery.reason == "pod lost"
+    assert result[0].recovery.attempt == 1
+    assert result[0].recovery.interrupted_step is None
+    assert result[0].recovery.last_checkpoint_at is None
+    assert result[1].recovery is None
+
+
 def test_list_without_recovery():
     api = MagicMock()
     api.get.return_value = [

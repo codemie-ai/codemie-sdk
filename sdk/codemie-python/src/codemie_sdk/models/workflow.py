@@ -159,7 +159,8 @@ class ExecutionStatus(str, Enum):
 class RecoveryView(BaseModel):
     """Recovery details of an execution.
 
-    Present only for ``NEEDS_TRIAGE`` and ``RECOVERING`` executions on a single get.
+    Filled for ``NEEDS_TRIAGE`` and ``RECOVERING`` executions, on a single get and on
+    list items. On list items, fields that come only from the Redis record can be null.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -192,7 +193,7 @@ class WorkflowExecution(BaseModel):
     findings: list[WorkflowFinding] = Field(default_factory=list)
     findings_total: int | None = None
     dropped_count: int | None = None
-    # Recovery details; list responses and older backends omit it.
+    # Recovery details; null for other statuses and on older backends.
     recovery: RecoveryView | None = None
 
     @field_validator("findings", mode="before")

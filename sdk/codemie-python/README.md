@@ -946,7 +946,7 @@ Issue text comes from the workflow author. Escape it before you render it as HTM
 
 **Recovery view and resume errors**
 
-A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `None`. The two time fields are `datetime` values. `recovery` is `None` on list responses, on executions in other states and on older backends (a single `get` sends `"recovery": null` for other states; list items have no `recovery` key). `abort` accepts executions in both states.
+An execution in status `NEEDS_TRIAGE` or `RECOVERING` carries a `recovery` block, on a single `get` and on list items. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `None`. The two time fields are `datetime` values. On list items, fields that come only from the Redis record can be `None`. `recovery` is `None` on executions in other states (the backend sends `"recovery": null`, the key is always present) and on older backends. `abort` accepts executions in both states.
 
 ```python
 import requests

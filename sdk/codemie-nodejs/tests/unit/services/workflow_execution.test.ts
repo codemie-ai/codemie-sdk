@@ -268,6 +268,26 @@ describe("WorkflowExecutionService", () => {
       },
     );
 
+    it("list items carry recovery: parsed for NEEDS_TRIAGE, null for SUCCEEDED", async () => {
+      apiHandler.get.mockResolvedValue({
+        data: [
+          {
+            ...mockExecution,
+            overall_status: ExecutionStatus.NEEDS_TRIAGE,
+            recovery: { reason: "pod lost", attempt: 1, interrupted_step: null, last_checkpoint_at: null },
+          },
+          { ...mockExecution, id: "2", overall_status: ExecutionStatus.SUCCEEDED, recovery: null },
+        ],
+        pagination: { total: 2, page: 0, per_page: 10, pages: 1 },
+      });
+      const result = await service.list();
+
+      expect(result[0].recovery?.reason).toBe("pod lost");
+      expect(result[0].recovery?.attempt).toBe(1);
+      expect(result[0].recovery?.interrupted_step).toBeNull();
+      expect(result[1].recovery).toBeNull();
+    });
+
     it("list returns items without a recovery key when bodies lack it", async () => {
       apiHandler.get.mockResolvedValue({
         data: [mockExecution, { ...mockExecution, id: "2" }],
