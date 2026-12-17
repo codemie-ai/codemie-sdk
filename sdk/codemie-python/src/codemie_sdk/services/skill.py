@@ -176,7 +176,9 @@ class SkillService:
         """Unpack a skill bundle zip (SKILL.md plus bundled files) for preview.
 
         Nothing is stored. To import the bundle, pass the returned name,
-        description, content and companion_files to create().
+        description, content and companion_files to create(). Check
+        bundle_warning first: when set, it names the bundled files an
+        assistant workspace would not receive.
 
         Args:
             file_path: Path to the zip archive
