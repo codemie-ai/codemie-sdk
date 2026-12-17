@@ -36,6 +36,7 @@ from ..services.customer_config_service import CustomerConfigService
 from ..services.toolkit_policy import ToolkitPolicyService
 from ..services.budgets import BudgetsService
 from ..services.project_budget_groups import ProjectBudgetGroupsService
+from ..services.project_budgets import ProjectBudgetsService
 from ..services.provisioning import ProvisioningService
 from ..services.usage_attribution import UsageAttributionService
 from ..services.marketplace_management import MarketplaceManagementService
@@ -204,6 +205,9 @@ class CodeMieClient:
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
         self.project_budget_groups = ProjectBudgetGroupsService(
+            self._api_domain, _token_source, verify_ssl=self._verify_ssl
+        )
+        self.project_budgets = ProjectBudgetsService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
         self.a2a = A2AService(
