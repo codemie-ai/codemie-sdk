@@ -122,6 +122,18 @@ class SkillImportRequest(BaseModel):
     visibility: SkillVisibility | None = SkillVisibility.PROJECT
 
 
+class SkillBundlePreviewResponse(BaseModel):
+    """A skill bundle zip unpacked for preview; nothing is stored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    description: str
+    content: str
+    companion_files: list[SkillCompanionFilePayload] = Field(default_factory=list)
+    bundle_warning: str | None = None
+
+
 class SkillAttachRequest(BaseModel):
     """Request to attach skill to assistant."""
 
