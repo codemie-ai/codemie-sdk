@@ -157,6 +157,19 @@
     }
   },
   {
+    "name": "a category whose share rounds to zero is refused, not dropped",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1000000000,
+      "cli": 0.001
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "amount for cli is too small to represent"
+    }
+  },
+  {
     "name": "a total that differs from the sum is rejected",
     "total": 1500,
     "categories": null,

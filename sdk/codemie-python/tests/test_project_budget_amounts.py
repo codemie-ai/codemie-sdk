@@ -196,3 +196,17 @@ def test_huge_finite_amounts_do_not_overflow_the_rounding():
     total, split = resolve_amounts({"platform": 1e300, "cli": 1e300})
     assert split == {"platform": 50.0, "cli": 50.0}
     assert total == 2e300
+
+
+def test_a_category_too_small_to_keep_is_refused_by_name():
+    with pytest.raises(ProjectBudgetError) as caught:
+        resolve_amounts({"platform": 1e9, "cli": 0.001})
+    assert caught.value.kind == "invalid_request"
+    assert "amount for cli is too small to represent" in str(caught.value)
+
+
+def test_a_category_that_underflows_before_rounding_is_refused_not_dropped():
+    with pytest.raises(ProjectBudgetError) as caught:
+        resolve_amounts({"platform": 1e300, "cli": 1e-300})
+    assert caught.value.kind == "invalid_request"
+    assert "amount for cli is too small to represent" in str(caught.value)

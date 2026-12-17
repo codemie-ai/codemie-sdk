@@ -352,9 +352,32 @@ def test_a_409_with_no_budgets_outside_any_group_has_no_note():
     assert isinstance(error, ProjectBudgetError)
     assert error.kind == "already_has_budget"
     assert _NOTE not in str(error)
-    assert error.has_ungrouped_budgets is None
+    assert error.has_ungrouped_budgets is False
     assert error.status == 409
     assert error.reason == "exists"
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        lambda: _response(200, _list_page(None)),
+        lambda: _response(
+            200, {"data": [], "pagination": {"total": 0, "page": 0, "per_page": 100}}
+        ),
+        lambda: requests.exceptions.ConnectionError("down"),
+    ],
+    ids=["budgets absent", "project not on the page", "list read fails"],
+)
+def test_a_409_the_list_read_could_not_decide_leaves_the_flag_unset(listing):
+    error, post = _failed_assign(
+        listing(), _response(409, {"error": {"message": "exists"}})
+    )
+    assert isinstance(error, ProjectBudgetError)
+    assert error.kind == "already_has_budget"
+    assert _NOTE not in str(error)
+    assert error.has_ungrouped_budgets is None
+    assert error.status == 409
+    assert post.call_count == 1
 
 
 def test_a_400_with_budgets_outside_any_group_keeps_its_type_and_adds_the_note():
@@ -439,7 +462,7 @@ def test_assign_409_stays_plain_already_has_budget_with_no_extra_read():
             service.assign("p", "30d", total_amount=100.0, categories={"cli": 30})
 
     assert caught.value.kind == "already_has_budget"
-    assert caught.value.has_ungrouped_budgets is None
+    assert caught.value.has_ungrouped_budgets is False
     assert _NOTE not in str(caught.value)
     assert post.call_count == 1
     assert platform.list_calls() == 1

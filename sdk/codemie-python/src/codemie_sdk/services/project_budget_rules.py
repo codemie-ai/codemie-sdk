@@ -107,7 +107,8 @@ def resolve_amounts(
     an unnamed platform would get nothing.
 
     Raises:
-        ProjectBudgetError: kind ``invalid_request``.
+        ProjectBudgetError: kind ``invalid_request``. Also when a named category's share rounds to
+            0%: the platform would skip it, so it is refused rather than dropped.
     """
     for name, amount in amounts.items():
         if name not in CATEGORIES:
@@ -134,7 +135,13 @@ def resolve_amounts(
     split = resolve_split(
         {name: amount * 100 / raw_sum for name, amount in amounts.items()}
     )
-    return amount_sum, {name: _round9(pct) for name, pct in split.items()}
+    rounded = {name: _round9(pct) for name, pct in split.items()}
+    for name in amounts:
+        if rounded.get(name, 0) == 0:
+            raise _invalid(
+                f"amount for {name} is too small to represent: its share rounds to 0% of the total"
+            )
+    return amount_sum, rounded
 
 
 def validate_assign(total_amount: float | None) -> None:

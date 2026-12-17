@@ -86,3 +86,19 @@ describe("amounts that overflow", () => {
     );
   });
 });
+
+describe("a category too small to keep", () => {
+  it("is refused by name when its share underflows before rounding, not dropped", () => {
+    let thrown: unknown;
+    try {
+      resolveAssign(undefined, null, { platform: 1e300, cli: 1e-300 });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(ProjectBudgetError);
+    expect((thrown as ProjectBudgetError).kind).toBe("invalid_request");
+    expect((thrown as ProjectBudgetError).message).toContain(
+      "amount for cli is too small to represent",
+    );
+  });
+});

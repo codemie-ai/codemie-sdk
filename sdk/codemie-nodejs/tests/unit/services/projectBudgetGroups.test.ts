@@ -1036,9 +1036,27 @@ describe("ProjectBudgetGroupService", () => {
 
       expect(err.kind).toBe("already_has_budget");
       expect(err.message).not.toContain(NOTE);
-      expect(err.has_ungrouped_budgets).toBeUndefined();
+      expect(err.has_ungrouped_budgets).toBe(false);
       expect(err.status).toBe(409);
       expect(err.reason).toBe("exists");
+    });
+
+    it.each([
+      ["the budgets are omitted", page([row("p", undefined)])],
+      ["the project is not on the page", page([row("other", [])])],
+      ["the list read fails", new ApiError("server error", 500)],
+    ])("leaves has_ungrouped_budgets unset on a 409 when %s", async (_label, answer) => {
+      routeAssign([], answer);
+      const conflict = new ApiError("Conflict", 409, { error: { message: "exists" } });
+      api.post.mockRejectedValue(conflict);
+
+      const err = await caught(service.assign("p", outside({ premium_models: 20 })));
+
+      expect(err.kind).toBe("already_has_budget");
+      expect(err.message).not.toContain(NOTE);
+      expect(err.has_ungrouped_budgets).toBeUndefined();
+      expect(err.status).toBe(409);
+      expect(err.cause).toBe(conflict);
     });
 
     it("keeps a 400 as its own error, with the platform reason and the note appended", async () => {
@@ -1274,6 +1292,20 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.message).toContain("1500");
       expect(err.message).toContain("2000");
       expect(err.message).toContain("does not match the sum");
+      noCalls();
+    });
+
+    it("refuses a category whose share rounds to zero, naming it, before any HTTP call", async () => {
+      const err = await caught(
+        service.assign("p", {
+          budget_duration: "30d",
+          category_amounts: { platform: 1e9, cli: 0.001 },
+        }),
+      );
+
+      expect(err).toBeInstanceOf(ProjectBudgetError);
+      expect(err.kind).toBe("invalid_request");
+      expect(err.message).toContain("amount for cli is too small to represent");
       noCalls();
     });
 

@@ -69,10 +69,13 @@ _UNGROUPED_NOTE = "The project also has per-category budgets outside any group."
 
 
 def _already_has_budget(
-    project_name: str, cause: BaseException | None = None, *, ungrouped: bool = False
+    project_name: str,
+    cause: BaseException | None = None,
+    *,
+    has_ungrouped_budgets: bool | None = None,
 ) -> ProjectBudgetError:
     reason = platform_reason(cause) if cause is not None else None
-    if ungrouped:
+    if has_ungrouped_budgets:
         message = f"project has budgets outside any budget group: {project_name}"
         if reason:
             message = f"{message}. {reason}"
@@ -88,7 +91,7 @@ def _already_has_budget(
         cause=cause,
         status=_status_of(cause) if cause is not None else None,
         reason=reason,
-        has_ungrouped_budgets=True if ungrouped else None,
+        has_ungrouped_budgets=has_ungrouped_budgets,
     )
 
 
@@ -269,8 +272,9 @@ class ProjectBudgetGroupsService:
         of the POST is raised as it arrived (a 403 as ``unavailable`` or ``access_denied``, as in
         ``get_budget``), even when the group may have been created. When budgets outside a group
         were listed, a 409 is ``already_has_budget`` with the message "project has budgets outside
-        any budget group" and the platform reason, and ``has_ungrouped_budgets`` set to True. Any
-        other failure except a 403 keeps its type and status, with the note appended to its message.
+        any budget group" and the platform reason, and ``has_ungrouped_budgets`` True. It is False
+        when the read found no budgets outside a group, and None when the read could not decide.
+        Any other failure except a 403 keeps its type and status, with the note appended to its message.
 
         Args:
             project_name: The project to give a budget.
@@ -307,6 +311,7 @@ class ProjectBudgetGroupsService:
         if self._find_active(self._read_groups(project_name), project_name) is not None:
             raise _already_has_budget(project_name)
         ungrouped = self._ungrouped_budgets(project_name)
+        has_ungrouped = None if ungrouped is None else len(ungrouped) > 0
         if ungrouped and {budget.budget_category for budget in ungrouped} & set(split):
             raise ProjectBudgetError(
                 "already_has_budget",
@@ -330,7 +335,7 @@ class ProjectBudgetGroupsService:
         except Exception as error:  # noqa: BLE001 - every failed create is annotated, then re-raised
             if _is_conflict(error):
                 raise _already_has_budget(
-                    project_name, error, ungrouped=bool(ungrouped)
+                    project_name, error, has_ungrouped_budgets=has_ungrouped
                 ) from error
             if ungrouped and _status_of(error) != 403:
                 _add_ungrouped_note(error)

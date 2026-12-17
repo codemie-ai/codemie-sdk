@@ -86,7 +86,8 @@ export function resolveSplit(categories?: Record<string, number> | null): Record
  * Resolve a split given as percentages or as amounts (not both). Amounts are the only source of
  * the total: it is their sum. A total given with amounts is accepted only when it equals that sum.
  * Each amount becomes a percentage of the sum, then goes through `resolveSplit`, so the same
- * rules apply. An empty amount map is treated as absent by the caller.
+ * rules apply. A named category whose share rounds to 0% is refused, not dropped: the platform
+ * would skip it. An empty amount map is treated as absent by the caller.
  */
 export function resolveAmounts(
   totalAmount: number | undefined,
@@ -130,10 +131,17 @@ export function resolveAmounts(
     entries.map(([name, amount]) => [name, (amount / rawSum) * 100]),
   );
   const split = resolveSplit(percentages);
-  return {
-    total,
-    split: Object.fromEntries(Object.entries(split).map(([name, pct]) => [name, round9(pct)])),
-  };
+  const rounded = Object.fromEntries(
+    Object.entries(split).map(([name, pct]) => [name, round9(pct)]),
+  );
+  for (const [name] of entries) {
+    if (!(rounded[name] > 0)) {
+      throw invalid(
+        `amount for ${name} is too small to represent: its share rounds to 0% of the total`,
+      );
+    }
+  }
+  return { total, split: rounded };
 }
 
 /**
