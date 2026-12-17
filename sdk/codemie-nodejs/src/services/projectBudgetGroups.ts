@@ -153,12 +153,12 @@ export class ProjectBudgetGroupService {
   }
 
   /** POST /v1/admin/project-budget-groups/{group_id}/reset on the active group (no body). */
-  async reset(project: string): Promise<ProjectBudgetGroup> {
+  async resetProjectBudget(project: string): Promise<ProjectBudgetGroup> {
     return this.guard(project, () => this.act(project, "reset"));
   }
 
   /** POST .../{group_id}/rebalance on the active group (no body). */
-  async rebalance(project: string): Promise<ProjectBudgetGroup> {
+  async rebalanceProjectBudget(project: string): Promise<ProjectBudgetGroup> {
     return this.guard(project, () => this.act(project, "rebalance"));
   }
 

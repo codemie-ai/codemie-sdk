@@ -182,7 +182,7 @@ class ProjectBudgetGroupsService:
         return self._read_members(self._resolve(project_name))
 
     @_maps_platform_errors
-    def reset(self, project_name: str) -> ProjectBudgetGroup:
+    def reset_project_budget(self, project_name: str) -> ProjectBudgetGroup:
         """Reset the spend counters of the active budget group.
 
         Order: project existence check, active group check (no budget means no POST), then ONE POST
@@ -201,10 +201,10 @@ class ProjectBudgetGroupsService:
         return self._act(project_name, "reset")
 
     @_maps_platform_errors
-    def rebalance(self, project_name: str) -> ProjectBudgetGroup:
+    def rebalance_project_budget(self, project_name: str) -> ProjectBudgetGroup:
         """Rebalance the member allocations of the active budget group.
 
-        Same order, result and errors as ``reset``, on ``/{group_id}/rebalance``.
+        Same order, result and errors as ``reset_project_budget``, on ``/{group_id}/rebalance``.
         """
         return self._act(project_name, "rebalance")
 

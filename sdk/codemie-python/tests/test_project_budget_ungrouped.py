@@ -149,8 +149,8 @@ _ACTIONS = {
     "get_budget": lambda s: s.get_budget("p"),
     "get_members": lambda s: s.get_members("p"),
     "remove": lambda s: s.remove("p"),
-    "reset": lambda s: s.reset("p"),
-    "rebalance": lambda s: s.rebalance("p"),
+    "reset_project_budget": lambda s: s.reset_project_budget("p"),
+    "rebalance_project_budget": lambda s: s.rebalance_project_budget("p"),
 }
 
 

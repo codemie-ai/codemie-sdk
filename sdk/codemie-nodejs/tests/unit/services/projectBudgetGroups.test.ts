@@ -543,6 +543,7 @@ describe("ProjectBudgetGroupService", () => {
   });
 
   describe.each(["reset", "rebalance"] as const)("%s", (action) => {
+    const method = action === "reset" ? "resetProjectBudget" : "rebalanceProjectBudget";
     const answered = group("live", {
       categories: [category("live-b1", "platform"), category("live-b2", "cli")],
     });
@@ -567,7 +568,7 @@ describe("ProjectBudgetGroupService", () => {
         throw new Error(`unexpected GET ${url}`);
       });
 
-      const result = await service[action]("p");
+      const result = await service[method]("p");
 
       expect(api.post).toHaveBeenCalledTimes(1);
       expect(api.post.mock.calls[0]).toEqual([`${GROUPS}/a%2Fb%3Fc%23d/${action}`]);
@@ -578,7 +579,7 @@ describe("ProjectBudgetGroupService", () => {
     it("reports no_budget and makes no POST when the project has no active group", async () => {
       routeAll([group("old", { deleted_at: "x" })]);
 
-      const err = await caught(service[action]("p"));
+      const err = await caught(service[method]("p"));
 
       expect(err).toBeInstanceOf(ProjectBudgetError);
       expect(err.kind).toBe("no_budget");
@@ -588,7 +589,7 @@ describe("ProjectBudgetGroupService", () => {
     it("makes no group call and no POST for an unknown project", async () => {
       routeGets([], new NotFoundError("Resource", "/v1/projects/ghost"));
 
-      await expect(service[action]("ghost")).rejects.toBeInstanceOf(NotFoundError);
+      await expect(service[method]("ghost")).rejects.toBeInstanceOf(NotFoundError);
       expect(api.post).not.toHaveBeenCalled();
       expect(callsTo(GROUPS)).toHaveLength(0);
     });
@@ -599,7 +600,7 @@ describe("ProjectBudgetGroupService", () => {
         routeAll([group("live")]);
         api.post.mockResolvedValue(body);
 
-        await expect(service[action]("p")).rejects.toThrow();
+        await expect(service[method]("p")).rejects.toThrow();
 
         expect(api.post).toHaveBeenCalledTimes(1);
         expect(memberCalls()).toEqual([]);
@@ -611,7 +612,7 @@ describe("ProjectBudgetGroupService", () => {
       routeAll([group("live")]);
       api.post.mockRejectedValue(denied);
 
-      const err = await caught(service[action]("p"));
+      const err = await caught(service[method]("p"));
 
       expectAccessDenied(err, denied);
       expect(api.post).toHaveBeenCalledTimes(1);
@@ -662,7 +663,7 @@ describe("ProjectBudgetGroupService", () => {
   });
 
   describe("blank project name", () => {
-    const methods = ["getBudget", "getMembers", "remove", "reset", "rebalance"] as const;
+    const methods = ["getBudget", "getMembers", "remove", "resetProjectBudget", "rebalanceProjectBudget"] as const;
 
     it.each(
       methods.flatMap((method) => ["", "   ", undefined].map((name) => [method, name] as const)),
@@ -759,8 +760,8 @@ describe("ProjectBudgetGroupService", () => {
       getBudget: (s) => s.getBudget("p"),
       getMembers: (s) => s.getMembers("p"),
       remove: (s) => s.remove("p"),
-      reset: (s) => s.reset("p"),
-      rebalance: (s) => s.rebalance("p"),
+      resetProjectBudget: (s) => s.resetProjectBudget("p"),
+      rebalanceProjectBudget: (s) => s.rebalanceProjectBudget("p"),
     };
 
     it.each(Object.keys(methods))(
@@ -1158,8 +1159,8 @@ describe("ProjectBudgetGroupService", () => {
       getBudget: (s) => s.getBudget("p"),
       getMembers: (s) => s.getMembers("p"),
       remove: (s) => s.remove("p"),
-      reset: (s) => s.reset("p"),
-      rebalance: (s) => s.rebalance("p"),
+      resetProjectBudget: (s) => s.resetProjectBudget("p"),
+      rebalanceProjectBudget: (s) => s.rebalanceProjectBudget("p"),
       assign: (s) => s.assign("p", { total_amount: 100, budget_duration: "30d" }),
     };
 
@@ -1183,7 +1184,7 @@ describe("ProjectBudgetGroupService", () => {
       },
     );
 
-    it.each(["getBudget", "getMembers", "remove", "reset", "rebalance", "assign"])(
+    it.each(["getBudget", "getMembers", "remove", "resetProjectBudget", "rebalanceProjectBudget", "assign"])(
       "%s maps a budget-off 403 from the group list to unavailable",
       async (method) => {
         const denied = new ApiError("Feature not available", 403, BUDGET_OFF);

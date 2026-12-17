@@ -185,8 +185,8 @@ def test_access_denied_is_raised_from_every_typed_method_with_the_same_kind():
     calls = [
         lambda: service.get_budget("p"),
         lambda: service.get_members("p"),
-        lambda: service.reset("p"),
-        lambda: service.rebalance("p"),
+        lambda: service.reset_project_budget("p"),
+        lambda: service.rebalance_project_budget("p"),
         lambda: service.remove("p"),
     ]
     with patch("codemie_sdk.utils.http.requests.get", side_effect=routes.get):

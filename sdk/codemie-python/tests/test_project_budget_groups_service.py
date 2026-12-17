@@ -177,7 +177,14 @@ def test_get_budget_returns_the_active_group_as_a_model(service):
 
 
 @pytest.mark.parametrize(
-    "method", ["get_budget", "get_members", "remove", "reset", "rebalance"]
+    "method",
+    [
+        "get_budget",
+        "get_members",
+        "remove",
+        "reset_project_budget",
+        "rebalance_project_budget",
+    ],
 )
 def test_unknown_project_is_not_found_with_no_group_call_or_write(service, method):
     api = Api(detail=404)
@@ -748,6 +755,7 @@ def test_assign_remove_assign_again_then_get_budget_returns_the_new_group(servic
 
 
 _ACTIONS = ["reset", "rebalance"]
+_METHOD = {"reset": "reset_project_budget", "rebalance": "rebalance_project_budget"}
 _ANSWERED = _group(
     "live",
     categories=[_category("live-b1", "platform"), _category("live-b2", "cli")],
@@ -793,7 +801,7 @@ def _act(service, api, action, outcome, name="p"):
         ) as post,
     ):
         try:
-            return getattr(service, action)(name), post
+            return getattr(service, _METHOD[action])(name), post
         except Exception as error:  # noqa: BLE001 - the tests inspect the error
             return error, post
 
