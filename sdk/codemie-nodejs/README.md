@@ -936,7 +936,7 @@ Workflow executions carry `findings`, `findings_total` and `dropped_count`. Grou
 
 **Recovery view and resume errors**
 
-A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `null`. The two time fields are ISO date-time strings. `recovery` is absent (the key is omitted) on list responses, on executions in other states and on older backends. `abort` accepts executions in both states.
+A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `null`. The two time fields are ISO date-time strings. A single `get` on an execution in any other status returns `recovery: null`. On list responses the key is omitted, so `recovery` is `undefined`; it is also `undefined` on older backends. `abort` accepts executions in both states.
 
 ```typescript
 import { ApiError } from "codemie-sdk";
@@ -946,9 +946,7 @@ if (execution.recovery) {
   console.log(execution.recovery.reason, execution.recovery.attempt);
 }
 
-// Abort an execution that needs triage or is recovering
-await executionService.abort("execution-id");
-
+// Resume an execution that needs triage
 try {
   await executionService.resume("execution-id");
 } catch (err) {
@@ -960,14 +958,19 @@ try {
     } else if (err.statusCode === 503) {
       // Workflow recovery is unavailable ("workflow recovery is unavailable").
       // The body carries no error code: key on the HTTP status.
-      // err.retryAfter holds the Retry-After header in seconds, when the server sends it.
+      // err.retryAfter holds the Retry-After header in seconds, only if the server sent it.
+      // The backend does not send this header on a resume 503, so expect undefined.
     }
   }
   throw err;
 }
+
+// Or abort it instead (a separate path, not a fallback after a failed resume).
+// abort accepts executions in NEEDS_TRIAGE and RECOVERING.
+await executionService.abort("execution-id");
 ```
 
-The SDK adds no typed error for these cases. They raise the same `ApiError` as any other failed call. The error body has the shape `{"error": {"message": ..., "help": ...}}`.
+The SDK adds no typed error for these cases. They raise the same `ApiError` as any other failed call. The error body has the shape `{"error": {"message": ..., "details": ..., "help": ...}}`.
 
 #### Workflow Execution
 

@@ -65,7 +65,7 @@ describe("WorkflowExecutionService.resume errors", () => {
     expect(lastRequest.url).toContain(`/v1/workflows/wf-1/executions/${id}/resume`);
   });
 
-  it("rejects a 503 resume with statusCode 503, retryAfter and the backend message", async () => {
+  it("rejects a 503 resume with statusCode 503 and the backend message, and reads retryAfter when the server sends Retry-After", async () => {
     const err = await service.resume("unavailable").catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(ApiError);

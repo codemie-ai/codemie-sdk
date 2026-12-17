@@ -946,7 +946,7 @@ Issue text comes from the workflow author. Escape it before you render it as HTM
 
 **Recovery view and resume errors**
 
-A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `None`. The two time fields are `datetime` values. `recovery` is `None` on list responses, on executions in other states and on older backends. `abort` accepts executions in both states.
+A single `get` on an execution in status `NEEDS_TRIAGE` or `RECOVERING` returns a `recovery` block. `execution.recovery` is a `RecoveryView` with `reason`, `interrupted_step`, `attempt`, `last_checkpoint_at` and `computed_next_attempt_at`. Every field can be `None`. The two time fields are `datetime` values. `recovery` is `None` on list responses, on executions in other states and on older backends (a single `get` sends `"recovery": null` for other states; list items have no `recovery` key). `abort` accepts executions in both states.
 
 ```python
 import requests
@@ -955,9 +955,7 @@ execution = execution_service.get("execution-id")
 if execution.recovery is not None:
     print(execution.recovery.reason, execution.recovery.attempt)
 
-# Abort an execution that needs triage or is recovering
-execution_service.abort("execution-id")
-
+# Resume an execution that needs triage
 try:
     execution_service.resume("execution-id")
 except requests.HTTPError as err:
@@ -972,9 +970,13 @@ except requests.HTTPError as err:
         ...
     else:
         raise
+
+# Or abort it instead (a separate path, not a fallback after a failed resume).
+# abort accepts executions in NEEDS_TRIAGE and RECOVERING.
+execution_service.abort("execution-id")
 ```
 
-The SDK adds no typed error for these cases. They raise the same `requests.HTTPError` as any other failed call. The error body has the shape `{"error": {"message": ..., "help": ...}}`.
+The SDK adds no typed error for these cases. They raise the same `requests.HTTPError` as any other failed call. The error body has the shape `{"error": {"message": ..., "details": ..., "help": ...}}`.
 
 #### Workflow Execution
 
