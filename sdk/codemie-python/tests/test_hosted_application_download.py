@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unit tests for ``download_original`` and its 404 classifier."""
+"""Unit tests for ``download_original`` and its coded refusals."""
 
 import io
 import json
@@ -27,7 +27,7 @@ from codemie_sdk.exceptions import (
     HostedAppError,
     HostedAppNotFoundError,
     NoLiveVersionError,
-    NotManagerError,
+    OriginalMissingError,
     ServiceBusyError,
     VersionNotDownloadableError,
 )
@@ -291,110 +291,46 @@ def test_a_non_json_refusal_over_64_kib_is_classified_by_status_and_bounded(serv
     assert refusal.raw.closed is True
 
 
-# --- The 404 classifier -----------------------------------------------------------------------
-
-
-def _not_found():
-    return _refusal("NOT_FOUND", 404)
-
-
-def test_an_unreadable_application_stays_not_found_with_the_404_as_cause(service):
-    with patch(
-        _REQUEST, side_effect=[_not_found(), _answer({"error": {}}, 404)]
-    ) as request:
-        with pytest.raises(HostedAppNotFoundError) as raised:
-            service.download_original(_APP_ID)
-
-    assert type(raised.value) is HostedAppNotFoundError
-    assert isinstance(raised.value.__cause__, HostedAppNotFoundError)
-    assert raised.value.__cause__.status_code == 404
-    assert _sent(request) == [("GET", f"/{_APP_ID}/original"), ("GET", f"/{_APP_ID}")]
-
-
-def test_an_app_read_without_the_write_ability_is_not_a_manager(service):
-    app = {**_APP, "user_abilities": ["read"]}
-    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]) as request:
-        with pytest.raises(NotManagerError) as raised:
-            service.download_original(_APP_ID)
-
-    assert raised.value.status_code == 404
-    assert len(request.call_args_list) == 2
-
-
-def test_a_writer_whose_app_read_has_no_etag_is_classified_further(service):
-    app = {**_APP, "etag": None, "has_active_version": False}
-    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]):
-        with pytest.raises(NoLiveVersionError):
-            service.download_original(_APP_ID)
-
-
-def test_no_active_version_on_the_live_route_is_no_live_version(service):
-    app = {**_APP, "has_active_version": False}
-    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]):
-        with pytest.raises(NoLiveVersionError):
-            service.download_original(_APP_ID)
-
-
-def test_no_active_version_on_a_version_route_reads_that_version_instead(service):
-    app = {**_APP, "has_active_version": False}
-    version = {"id": "ver-2", "sequence": 2, "validation_state": "failed"}
-    with patch(
-        _REQUEST, side_effect=[_not_found(), _answer(app), _answer(version)]
-    ) as request:
-        with pytest.raises(VersionNotDownloadableError):
-            service.download_original(_APP_ID, "ver-2")
-
-    assert _sent(request)[-1] == ("GET", f"/{_APP_ID}/versions/ver-2")
+# --- Coded 404 refusals ------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "version",
+    ("code", "error_class"),
     [
-        {"validation_state": "failed"},
-        {"validation_state": "canceled"},
-        {"validation_state": "rejected"},
-        {"validation_state": "ready", "security_state": "blocked"},
-        {"validation_state": "ready", "can_download": False},
+        ("NO_LIVE_VERSION", NoLiveVersionError),
+        ("VERSION_NOT_DOWNLOADABLE", VersionNotDownloadableError),
+        ("ORIGINAL_MISSING", OriginalMissingError),
     ],
 )
-def test_a_version_that_cannot_be_downloaded_is_named(service, version):
-    body = {"id": "ver-9", "sequence": 1, **version}
-    with patch(
-        _REQUEST, side_effect=[_not_found(), _answer(_APP_ACTIVE), _answer(body)]
-    ) as request:
-        with pytest.raises(VersionNotDownloadableError):
+def test_a_coded_404_raises_the_specific_class_with_one_request(
+    service, code, error_class
+):
+    with patch(_REQUEST, side_effect=[_refusal(code, 404)]) as request:
+        with pytest.raises(error_class) as raised:
             service.download_original(_APP_ID)
 
-    # The live route reads the version the application points at.
-    assert _sent(request)[-1] == ("GET", f"/{_APP_ID}/versions/ver-9")
+    assert type(raised.value) is error_class
+    assert isinstance(raised.value, HostedAppNotFoundError)
+    assert raised.value.code == code
+    assert str(raised.value) == f"backend says {code}"
+    assert _sent(request) == [("GET", f"/{_APP_ID}/original")]
 
 
-def test_a_failed_version_lookup_keeps_the_plain_404_with_the_cause(service):
-    with patch(
-        _REQUEST,
-        side_effect=[_not_found(), _answer(_APP_ACTIVE), _answer({"error": {}}, 500)],
-    ):
+@pytest.mark.parametrize("code", ["NOT_FOUND", "SOMETHING_NEW", None])
+def test_an_unknown_or_missing_code_on_404_stays_plain_not_found(service, code):
+    refusal = _refusal(code, 404) if code else _stream(b"", 404)
+    with patch(_REQUEST, side_effect=[refusal]) as request:
         with pytest.raises(HostedAppNotFoundError) as raised:
-            service.download_original(_APP_ID)
+            service.download_original(_APP_ID, "ver-2")
 
     assert type(raised.value) is HostedAppNotFoundError
-    assert raised.value.__cause__.status_code == 404
+    assert len(request.call_args_list) == 1
 
 
-def test_a_downloadable_version_leaves_the_plain_404(service):
-    body = {"id": "ver-9", "sequence": 1, "validation_state": "ready"}
-    with patch(
-        _REQUEST, side_effect=[_not_found(), _answer(_APP_ACTIVE), _answer(body)]
-    ):
-        with pytest.raises(HostedAppNotFoundError) as raised:
-            service.download_original(_APP_ID)
+def test_the_default_download_timeout_outlasts_a_slow_busy_answer(service):
+    with patch.object(service, "_send", return_value=_stream(b"x")) as send:
+        service.download_original(_APP_ID)
 
-    assert type(raised.value) is HostedAppNotFoundError
-
-
-def test_an_application_without_a_version_reads_only_the_application(service):
-    with patch(_REQUEST, side_effect=[_not_found(), _answer(_APP)]) as request:
-        with pytest.raises(HostedAppNotFoundError):
-            service.download_original(_APP_ID)
-
-    assert len(request.call_args_list) == 2
+    connect, read = send.call_args.kwargs["timeout"]
+    assert (connect, read) == (10.0, 60.0)
+    assert read > 15
