@@ -373,7 +373,7 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.message).toMatch(/increase/i);
       expect(err.message).toMatch(/decrease/i);
       expect(err.message).toMatch(/not yet available/i);
-      expect(err.message).toContain("Increase and decrease are not yet available in this SDK.");
+      expect(err.message).toContain("Change it with increase, decrease or set total (not yet available in this SDK).");
       expect(postsCount()).toBe(0);
     });
 
@@ -457,7 +457,7 @@ describe("ProjectBudgetGroupService", () => {
       expect(err.cause).toBe(conflict);
       expect(err.message).toMatch(/increase/i);
       expect(err.message).toMatch(/decrease/i);
-      expect(err.message).toContain("Increase and decrease are not yet available in this SDK.");
+      expect(err.message).toContain("Change it with increase, decrease or set total (not yet available in this SDK).");
       expect(postsCount()).toBe(1);
       expect(callsTo(GROUPS)).toHaveLength(1);
     });

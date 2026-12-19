@@ -86,7 +86,7 @@ def _already_has_budget(
     else:
         message = (
             f"project already has a budget: {project_name}. Assign refuses a project that already has a budget. "
-            "Increase and decrease are not yet available in this SDK."
+            "Change it with increase, decrease or set total (not yet available in this SDK)."
         )
     return ProjectBudgetError(
         "already_has_budget",
