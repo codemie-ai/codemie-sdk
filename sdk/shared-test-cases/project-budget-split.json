@@ -1,0 +1,500 @@
+[
+  {
+    "name": "no split gives everything to platform",
+    "categories": null,
+    "total": 2000,
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "empty split gives everything to platform",
+    "categories": {},
+    "total": 2000,
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "cli 30 leaves platform 70",
+    "categories": {
+      "cli": 30
+    },
+    "total": 2000,
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "two named categories leave the remainder to platform",
+    "categories": {
+      "cli": 30,
+      "premium_models": 20
+    },
+    "total": 500,
+    "expect": {
+      "split": {
+        "platform": 50,
+        "cli": 30,
+        "premium_models": 20
+      }
+    }
+  },
+  {
+    "name": "platform named with cli sums to 100",
+    "categories": {
+      "platform": 60,
+      "cli": 40
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 60,
+        "cli": 40
+      }
+    }
+  },
+  {
+    "name": "all three named sum to 100",
+    "categories": {
+      "platform": 50,
+      "cli": 30,
+      "premium_models": 20
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 50,
+        "cli": 30,
+        "premium_models": 20
+      }
+    }
+  },
+  {
+    "name": "named percentages above 100 are rejected",
+    "categories": {
+      "platform": 70.2,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "error": "exceed 100"
+    }
+  },
+  {
+    "name": "unknown category is rejected",
+    "categories": {
+      "gpu": 10
+    },
+    "total": 100,
+    "expect": {
+      "error": "unknown category"
+    }
+  },
+  {
+    "name": "negative percentage is rejected",
+    "categories": {
+      "cli": -1
+    },
+    "total": 100,
+    "expect": {
+      "error": "between 0 and 100"
+    }
+  },
+  {
+    "name": "percentage over 100 is rejected",
+    "categories": {
+      "cli": 101
+    },
+    "total": 100,
+    "expect": {
+      "error": "between 0 and 100"
+    }
+  },
+  {
+    "name": "NaN percentage is rejected (the string NaN stands for NaN)",
+    "categories": {
+      "cli": "NaN"
+    },
+    "total": 100,
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "cli 100 leaves nothing for platform",
+    "categories": {
+      "cli": 100
+    },
+    "total": 100,
+    "expect": {
+      "error": "nothing left for platform"
+    }
+  },
+  {
+    "name": "cli and premium models at 100 leave nothing for platform",
+    "categories": {
+      "cli": 60,
+      "premium_models": 40
+    },
+    "total": 100,
+    "expect": {
+      "error": "nothing left for platform"
+    }
+  },
+  {
+    "name": "platform 0 with cli 100 is rejected",
+    "categories": {
+      "platform": 0,
+      "cli": 100
+    },
+    "total": 100,
+    "expect": {
+      "error": "platform must be greater than 0"
+    }
+  },
+  {
+    "name": "platform named with cli 30 takes the remainder",
+    "categories": {
+      "platform": 50,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "three named summing 99 are rejected",
+    "categories": {
+      "platform": 50,
+      "cli": 30,
+      "premium_models": 19
+    },
+    "total": 100,
+    "expect": {
+      "error": "must sum to 100"
+    }
+  },
+  {
+    "name": "all three named summing 99.9 is rejected",
+    "categories": {
+      "platform": 33.3,
+      "cli": 33.3,
+      "premium_models": 33.3
+    },
+    "total": 100,
+    "expect": {
+      "error": "must sum to 100, got 99.9"
+    }
+  },
+  {
+    "name": "all three named summing 100.4 is rejected",
+    "categories": {
+      "platform": 33.3,
+      "cli": 33.3,
+      "premium_models": 33.8
+    },
+    "total": 100,
+    "expect": {
+      "error": "must sum to 100, got 100.4"
+    }
+  },
+  {
+    "name": "all three named summing 100 is accepted",
+    "categories": {
+      "platform": 60,
+      "cli": 25,
+      "premium_models": 15
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 60,
+        "cli": 25,
+        "premium_models": 15
+      }
+    }
+  },
+  {
+    "name": "all three named with thirds summing 100 is accepted (float case)",
+    "categories": {
+      "platform": 33.3,
+      "cli": 33.3,
+      "premium_models": 33.4
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 33.3,
+        "cli": 33.3,
+        "premium_models": 33.4
+      }
+    }
+  },
+  {
+    "name": "total 0 is rejected",
+    "categories": null,
+    "total": 0,
+    "expect": {
+      "error": "total must be positive"
+    }
+  },
+  {
+    "name": "negative total is rejected",
+    "categories": null,
+    "total": -5,
+    "expect": {
+      "error": "total must be positive"
+    }
+  },
+  {
+    "name": "NaN total is rejected (the string NaN stands for NaN)",
+    "categories": null,
+    "total": "NaN",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "cli 60 and premium models 50 leave nothing for platform",
+    "categories": {
+      "cli": 60,
+      "premium_models": 50
+    },
+    "total": 100,
+    "expect": {
+      "error": "nothing left for platform"
+    }
+  },
+  {
+    "name": "platform 100 alone is accepted",
+    "categories": {
+      "platform": 100
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "platform 100 with cli 0 drops cli",
+    "categories": {
+      "platform": 100,
+      "cli": 0
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "cli 0 gives everything to platform",
+    "categories": {
+      "cli": 0
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "platform 0 alone is rejected",
+    "categories": {
+      "platform": 0
+    },
+    "total": 100,
+    "expect": {
+      "error": "platform must be greater than 0"
+    }
+  },
+  {
+    "name": "sum 100.5 is rejected",
+    "categories": {
+      "platform": 70.5,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "error": "exceed 100"
+    }
+  },
+  {
+    "name": "sum 100.6 is rejected",
+    "categories": {
+      "platform": 70.6,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "error": "exceed 100"
+    }
+  },
+  {
+    "name": "sum 99.5 with platform named takes the remainder",
+    "categories": {
+      "platform": 69.5,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "sum 99.4 with platform named takes the remainder",
+    "categories": {
+      "platform": 69.4,
+      "cli": 30
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "platform named with cli 20 takes the remainder",
+    "categories": {
+      "platform": 50,
+      "cli": 20
+    },
+    "total": 100,
+    "expect": {
+      "split": {
+        "platform": 80,
+        "cli": 20
+      }
+    }
+  },
+  {
+    "name": "total minus one is rejected",
+    "categories": null,
+    "total": -1,
+    "expect": {
+      "error": "total must be positive"
+    }
+  },
+  {
+    "name": "infinite total is rejected (the string Infinity stands for Infinity)",
+    "categories": null,
+    "total": "Infinity",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "negative infinite total is rejected (the string -Infinity stands for -Infinity)",
+    "categories": null,
+    "total": "-Infinity",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "infinite percentage is rejected",
+    "categories": {
+      "cli": "Infinity"
+    },
+    "total": 100,
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "a huge total is accepted and keeps its split",
+    "categories": {
+      "cli": 30
+    },
+    "total": 1000000000000000000000,
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "platform 60 with cli 30 takes the remainder",
+    "categories": {
+      "platform": 60,
+      "cli": 30
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  },
+  {
+    "name": "platform 60 alone takes the whole remainder",
+    "categories": {
+      "platform": 60
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "split": {
+        "platform": 100
+      }
+    }
+  },
+  {
+    "name": "platform 0 with cli 50 is rejected",
+    "categories": {
+      "platform": 0,
+      "cli": 50
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "error": "platform must be greater than 0"
+    }
+  },
+  {
+    "name": "platform 0 with premium models 50 and cli 50 is rejected",
+    "categories": {
+      "platform": 0,
+      "cli": 50,
+      "premium_models": 50
+    },
+    "total": 100,
+    "duration": "30d",
+    "expect": {
+      "error": "platform must be greater than 0"
+    }
+  },
+  {
+    "name": "a missing total is required unless amounts are given",
+    "categories": null,
+    "total": null,
+    "duration": "30d",
+    "expect": {
+      "error": "total is required unless category amounts are given"
+    }
+  }
+]

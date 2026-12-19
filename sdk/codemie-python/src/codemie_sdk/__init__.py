@@ -308,6 +308,25 @@ from .models.provisioning import (
     ProvisioningBudgetResult,
 )
 from .services.provisioning import ProvisioningService
+from .models.project import (
+    ProjectSpendingDetail,
+    ProjectSpendingSummary,
+    ProjectSpendingWidget,
+    SpendAnnotations,
+    SpendingWidgetColumn,
+    SpendingWidgetData,
+    SpendingWidgetRow,
+)
+from .models.project_budget import (
+    ProjectBudgetCategory,
+    ProjectBudgetCategoryName,
+    ProjectBudgetError,
+    ProjectBudgetErrorKind,
+    ProjectBudgetGroup,
+    ProjectBudgetGroupList,
+    ProjectBudgetMember,
+    ProjectBudgetMembersResponse,
+)
 from .services.export import ExportService
 from .models.hosted_application import (
     HostedApplication,
@@ -600,6 +619,21 @@ __all__ = [
     "ProvisioningBudgetResponse",
     "ProvisioningBudgetResult",
     "ProvisioningService",
+    "ProjectSpendingDetail",
+    "ProjectSpendingSummary",
+    "ProjectSpendingWidget",
+    "SpendAnnotations",
+    "SpendingWidgetColumn",
+    "SpendingWidgetData",
+    "SpendingWidgetRow",
+    "ProjectBudgetCategory",
+    "ProjectBudgetCategoryName",
+    "ProjectBudgetError",
+    "ProjectBudgetErrorKind",
+    "ProjectBudgetGroup",
+    "ProjectBudgetGroupList",
+    "ProjectBudgetMember",
+    "ProjectBudgetMembersResponse",
     "ExportService",
     "MarketplaceStatusFilter",
     "MarketplaceGateResult",

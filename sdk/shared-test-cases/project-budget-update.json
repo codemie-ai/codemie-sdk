@@ -1,0 +1,99 @@
+[
+  {
+    "name": "total only sends the total",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": 2500 },
+    "respond": null,
+    "expect": { "body": { "total_amount": 2500 } }
+  },
+  {
+    "name": "categories and total send both",
+    "call": "update",
+    "input": {
+      "group_id": "g-1",
+      "categories": { "cli": 30, "platform": 70 },
+      "total_amount": 2500
+    },
+    "respond": null,
+    "expect": {
+      "body": {
+        "categories": { "cli": { "pct": 30 }, "platform": { "pct": 70 } },
+        "total_amount": 2500
+      }
+    }
+  },
+  {
+    "name": "no field is refused before any request",
+    "call": "update",
+    "input": { "group_id": "g-1" },
+    "respond": null,
+    "expect": { "error": { "python": "ValueError", "node": "invalid_request" } }
+  },
+  {
+    "name": "empty categories with a total is invalid_request",
+    "call": "update",
+    "input": { "group_id": "g-1", "categories": {}, "total_amount": 2500 },
+    "respond": null,
+    "expect": {
+      "error": { "python": "invalid_request", "node": "invalid_request" }
+    }
+  },
+  {
+    "name": "a NaN total is invalid_request",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": "NaN" },
+    "respond": null,
+    "expect": {
+      "error": { "python": "invalid_request", "node": "invalid_request" }
+    }
+  },
+  {
+    "name": "an infinite total is invalid_request",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": "Infinity" },
+    "respond": null,
+    "expect": {
+      "error": { "python": "invalid_request", "node": "invalid_request" }
+    }
+  },
+  {
+    "name": "a 400 answer is invalid_request in Node and raw in Python",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": 2500 },
+    "respond": {
+      "status": 400,
+      "reason": "Total amount must be a whole number of currency units"
+    },
+    "expect": {
+      "error": { "python": "raw", "node": "invalid_request" },
+      "status": 400
+    }
+  },
+  {
+    "name": "a budget-off 403 is unavailable in Node and raw in Python",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": 2500 },
+    "respond": {
+      "status": 403,
+      "reason": "Feature not available: Budget management is not enabled for this customer."
+    },
+    "expect": {
+      "error": { "python": "raw", "node": "unavailable" },
+      "status": 403
+    }
+  },
+  {
+    "name": "a 404 is not mapped",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": 2500 },
+    "respond": { "status": 404, "reason": "Project budget group not found" },
+    "expect": { "raw_status": 404 }
+  },
+  {
+    "name": "a 409 is not mapped",
+    "call": "update",
+    "input": { "group_id": "g-1", "total_amount": 2500 },
+    "respond": { "status": 409, "reason": "Budget name already in use" },
+    "expect": { "raw_status": 409 }
+  }
+]

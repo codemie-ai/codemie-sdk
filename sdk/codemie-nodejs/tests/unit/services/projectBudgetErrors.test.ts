@@ -1,0 +1,239 @@
+// Copyright 2026 EPAM Systems, Inc. ("EPAM")
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, jest } from "@jest/globals";
+import { ApiError, NotFoundError } from "../../../src/exceptions";
+import { ProjectBudgetError } from "../../../src/models/projectBudget";
+import { mapBudgetError, mapProjectListError } from "../../../src/services/projectBudgetErrors";
+import { ProjectBudgetGroupService } from "../../../src/services/projectBudgetGroups";
+import { ApiRequestHandler } from "../../../src/utils/http";
+
+jest.mock("../../../src/utils/http", () => ({
+  ApiRequestHandler: jest.fn(),
+}));
+jest.mock("../../../src/auth/credentials");
+
+interface ErrorCase {
+  name: string;
+  call: "typed" | "list" | "existence_read" | "group_read";
+  filter?: boolean;
+  status: number;
+  body?: unknown;
+  body_text?: string;
+  expect:
+    | { kind: "unmapped" }
+    | {
+        kind: "unavailable" | "access_denied";
+        status: number;
+        reason?: string;
+        reason_contains?: string;
+      };
+}
+
+interface UpdateCase {
+  name: string;
+  call: "update";
+  input: { group_id: string; categories?: Record<string, number>; total_amount?: number | string };
+  respond: { status: number; reason: string } | null;
+  expect: {
+    body?: unknown;
+    error?: { python: string; node: string };
+    status?: number;
+    raw_status?: number;
+  };
+}
+
+const load = (file: string): unknown =>
+  JSON.parse(readFileSync(path.resolve(__dirname, "../../../../shared-test-cases", file), "utf-8"));
+
+const cases = load("project-budget-errors.json") as ErrorCase[];
+const updateCases = load("project-budget-update.json") as UpdateCase[];
+
+const toApiError = (c: ErrorCase): ApiError =>
+  c.body_text !== undefined
+    ? new ApiError("API request failed", c.status, undefined, undefined, c.body_text)
+    : new ApiError("API request failed", c.status, undefined, undefined, c.body);
+
+describe("shared error case table", () => {
+  describe.each(cases)("$name", (c) => {
+    it("maps as the table expects", () => {
+      const error = toApiError(c);
+      const result =
+        c.call === "list"
+          ? mapProjectListError(error, c.filter === true)
+          : mapBudgetError(error, "demo");
+
+      if (c.expect.kind === "unmapped") {
+        expect(result).toBe(error);
+        return;
+      }
+      expect(result).toBeInstanceOf(ProjectBudgetError);
+      const mapped = result as ProjectBudgetError;
+      expect(mapped.kind).toBe(c.expect.kind);
+      expect(mapped.status).toBe(c.expect.status);
+      expect(mapped.cause).toBe(error);
+      if (c.expect.reason !== undefined) {
+        expect(mapped.reason).toBe(c.expect.reason);
+        expect(mapped.message).toBe(c.expect.reason);
+      }
+      if (c.expect.reason_contains !== undefined) {
+        expect(mapped.reason).toContain(c.expect.reason_contains);
+      }
+    });
+  });
+});
+
+describe("shared update case table", () => {
+  const config = { apiDomain: "https://api.example.com", token: "t" };
+  const NON_FINITE: Record<string, number> = {
+    NaN: Number.NaN,
+    Infinity: Number.POSITIVE_INFINITY,
+  };
+
+  describe.each(updateCases)("$name", (c) => {
+    it("behaves as the table expects", async () => {
+      const put = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+      if (c.respond === null) {
+        put.mockResolvedValue({});
+      } else if (c.respond.status === 404) {
+        put.mockRejectedValue(
+          new NotFoundError("Budget group", c.input.group_id, {
+            body: { error: { message: c.respond.reason } },
+          }),
+        );
+      } else {
+        put.mockRejectedValue(
+          new ApiError("API request failed", c.respond.status, undefined, undefined, {
+            error: { message: c.respond.reason },
+          }),
+        );
+      }
+      (ApiRequestHandler as unknown as jest.Mock).mockImplementation(() => ({ put }));
+      const service = new ProjectBudgetGroupService(config);
+
+      const { group_id, ...rest } = c.input;
+      const options: Record<string, unknown> = { ...rest };
+      if (typeof rest.total_amount === "string") {
+        options.total_amount = NON_FINITE[rest.total_amount];
+      }
+
+      const outcome = await service
+        .update(group_id, options as { categories?: Record<string, number>; total_amount?: number })
+        .then(
+          () => undefined,
+          (error: unknown) => ({ error }),
+        );
+
+      if (c.expect.body !== undefined) {
+        expect(outcome).toBeUndefined();
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(put.mock.calls[0][1]).toEqual(c.expect.body);
+        return;
+      }
+
+      expect(outcome).toBeDefined();
+      const thrown = (outcome as { error: unknown }).error;
+      if (c.expect.raw_status !== undefined) {
+        expect(thrown).toBeInstanceOf(ApiError);
+        expect(thrown).not.toBeInstanceOf(ProjectBudgetError);
+        expect((thrown as ApiError).statusCode).toBe(c.expect.raw_status);
+        return;
+      }
+
+      expect(thrown).toBeInstanceOf(ProjectBudgetError);
+      const mapped = thrown as ProjectBudgetError;
+      expect(mapped.kind).toBe(c.expect.error?.node);
+      if (c.expect.status !== undefined) {
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(mapped.status).toBe(c.expect.status);
+        expect(mapped.reason).toBe(c.respond?.reason);
+      } else {
+        expect(put).not.toHaveBeenCalled();
+      }
+    });
+  });
+});
+
+describe("mapBudgetError", () => {
+  it("passes a budget error through unchanged", () => {
+    const original = new ProjectBudgetError("no_budget", "project has no budget: demo");
+    expect(mapBudgetError(original, "demo")).toBe(original);
+  });
+
+  it("passes a non-API error through unchanged", () => {
+    const original = new Error("connect ECONNREFUSED");
+    expect(mapBudgetError(original, "demo")).toBe(original);
+  });
+
+  it("keeps a 403 without a body as access_denied with the SDK message", () => {
+    const error = new ApiError("Forbidden here", 403);
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.message).toBe("Forbidden here");
+  });
+
+  it("keeps the status and no reason for a body JSON cannot encode", () => {
+    const error = new ApiError("Forbidden here", 403, undefined, undefined, { detail: BigInt(1) });
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBeUndefined();
+    expect(mapped.message).toBe("Forbidden here");
+  });
+
+  it("takes the details as the reason when the message is empty", () => {
+    const error = new ApiError("x", 403, {
+      error: { message: "", details: "Only maintainers can change this budget." },
+    });
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBe("Only maintainers can change this budget.");
+    expect(mapped.message).toBe("Only maintainers can change this budget.");
+  });
+
+  it("keeps the JSON text of an envelope with neither message nor details as the reason", () => {
+    const body = { error: { message: "", details: "" } };
+    const error = new ApiError("Forbidden here", 403, body);
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBe(JSON.stringify(body));
+  });
+
+  it.each([
+    ["an empty string", ""],
+    ["null", null],
+  ])("keeps no reason for a 403 whose body is %s", (_label, body) => {
+    const error = new ApiError("Forbidden here", 403, undefined, undefined, body);
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.kind).toBe("access_denied");
+    expect(mapped.reason).toBeUndefined();
+    expect(mapped.message).toBe("Forbidden here");
+  });
+
+  it("keeps the mapped project name", () => {
+    const error = new ApiError("x", 403, {
+      error: { message: "Feature not available", details: "Budget management is off" },
+    });
+    const mapped = mapBudgetError(error, "demo") as ProjectBudgetError;
+    expect(mapped.project).toBe("demo");
+  });
+});
+
+describe("mapProjectListError", () => {
+  it("passes a non-API error through unchanged", () => {
+    const original = new Error("timeout");
+    expect(mapProjectListError(original, true)).toBe(original);
+  });
+});
