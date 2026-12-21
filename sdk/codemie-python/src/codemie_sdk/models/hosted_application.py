@@ -169,6 +169,25 @@ class HostedApplicationUploadResult(HostedApplicationVersionQueued):
     version_id: str
 
 
+class HostedApplicationWorkspaceSend(BaseModel):
+    """Answer of ``send_workspace_artifact``: the application and the version the send stored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    app_id: str
+    name: str
+    version_id: str
+    validation_state: str
+    excluded: list[str] = Field(
+        default_factory=list,
+        description="Workspace paths the packer left out of the ZIP",
+    )
+    content_changed: bool = Field(
+        default=False,
+        description="A retry of the same send key found other workspace bytes; the earlier version was kept",
+    )
+
+
 class HostedApplicationVersion(BaseModel):
     """A version of an application with its validation state."""
 

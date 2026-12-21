@@ -69,6 +69,7 @@ from ..models.hosted_application import (
     HostedApplicationVersionList,
     HostedApplicationVersionQueued,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from ..utils import ApiRequestHandler, TokenSource
 
@@ -725,6 +726,64 @@ class HostedApplicationService:
             "GET",
             self._path(app_id, "deletion-status"),
             HostedApplicationDeletionStatus,
+        )
+
+    def send_workspace_artifact(
+        self,
+        conversation_id: str,
+        mode: Literal["file", "folder"],
+        paths: list[str],
+        folder: str = "",
+        new_app: dict[str, Any] | None = None,
+        app_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> HostedApplicationWorkspaceSend:
+        """Send files of a chat workspace as a new application or as a new version of one.
+
+        The platform reads the selected files of the caller's conversation workspace once, packs
+        them (one HTML file as it is, a folder as one ZIP of the selected paths relative to the
+        folder), and runs the same create, upload and complete steps as a browser upload, so every
+        hosted limit and validation rule applies. Nothing goes live: the version enters validation.
+
+        The same ``idempotency_key`` repeats the send safely: the answer names the same
+        application and version, and ``content_changed`` is true when the workspace holds other
+        bytes by then. Without a key the service generates a fresh one per call, so a retry is
+        not protected.
+
+        Args:
+            conversation_id: Conversation that owns the workspace
+            mode: ``file`` for one .html or .htm file, ``folder`` for a ZIP of the paths
+            paths: Workspace paths to send; one for ``file``, every file of a folder for ``folder``
+            folder: Folder the paths are relative to; empty for the workspace root
+            new_app: Fields of the new application (``name``, ``description``, ``project`` and
+                optionally ``shared`` and ``categories``), to create it with this send
+            app_id: Application that gets the version, when ``new_app`` is left out
+            idempotency_key: Key to repeat the send safely
+
+        Raises:
+            InvalidRequestError: Both or neither of ``new_app`` and ``app_id`` are given, or the
+                key is malformed; nothing is sent
+            HostedAppError: The platform refused the send (``WORKSPACE_SEND_INVALID``,
+                ``PROJECT_ACCESS_DENIED``, a hosted limit, ...)
+        """
+        if (new_app is None) == (app_id is None):
+            raise InvalidRequestError(
+                "Send to an existing application (app_id) or a new one (new_app), not both",
+                code="INVALID_REQUEST",
+            )
+        body: dict[str, Any] = {
+            "conversation_id": conversation_id,
+            "mode": mode,
+            "folder": folder,
+            "paths": paths,
+            **({"new_app": new_app} if new_app is not None else {"app_id": app_id}),
+        }
+        return self._send(
+            "POST",
+            f"{_BASE}/workspace-sends",
+            HostedApplicationWorkspaceSend,
+            json_data=body,
+            idempotency_key=idempotency_key,
         )
 
     def start_version(
