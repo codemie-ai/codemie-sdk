@@ -41,6 +41,7 @@ from ..models.assistant import (
 )
 from ..models.common import PaginationParams
 from ..models.conversation import BaseResponse, ConversationMetrics
+from ..streaming import DEFAULT_READ_TIMEOUT, SseStream, open_sse_stream, sse_headers
 from ..utils import ApiRequestHandler, TokenSource
 from ..utils.payload import without_none
 
@@ -509,6 +510,42 @@ class AssistantService:
             response.generated = pydantic_schema.model_validate(response.generated)
 
         return response
+
+    def chat_sse(
+        self,
+        assistant_id: str,
+        request: AssistantChatRequest,
+        headers: dict[str, str] | None = None,
+        timeout: float | tuple[float, float] | None = DEFAULT_READ_TIMEOUT,
+    ) -> SseStream:
+        """Send a chat request and read the answer as Server-Sent Events.
+
+        The request is sent before this method returns, so a refusal raises here.
+        The given request is not changed; the body is sent with ``stream=True`` and
+        ``stream_format="sse"``.
+
+        Args:
+            assistant_id: ID of the assistant to chat with
+            request: Chat request details
+            headers: Optional additional HTTP headers (e.g., X-* for MCP propagation)
+            timeout: Seconds to wait for the server, as for ``requests``; None waits forever
+
+        Returns:
+            The stream of events
+        """
+        body = request.model_copy(update={"stream": True, "stream_format": "sse"})
+        if inspect.isclass(body.output_schema) and issubclass(
+            body.output_schema, BaseModel
+        ):
+            body.output_schema = body.output_schema.model_json_schema()
+        return open_sse_stream(
+            self._api,
+            "POST",
+            f"/v1/assistants/{assistant_id}/model",
+            json_data=body.model_dump(exclude_none=True, by_alias=True),
+            extra_headers=sse_headers(extra=headers),
+            timeout=timeout,
+        )
 
     def chat_with_version(
         self,

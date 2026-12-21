@@ -159,6 +159,17 @@ class SseStream:
         self.close()
 
 
+def sse_headers(
+    last_event_id: str | None = None, extra: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Request headers for an SSE call; ``Last-Event-ID`` only when an id is given."""
+    headers = dict(extra or {})
+    headers["Accept"] = "text/event-stream"
+    if last_event_id is not None:
+        headers["Last-Event-ID"] = last_event_id
+    return headers
+
+
 def open_sse_stream(
     api: ApiRequestHandler,
     method: str,
