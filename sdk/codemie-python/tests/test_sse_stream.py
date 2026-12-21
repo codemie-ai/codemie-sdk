@@ -271,3 +271,56 @@ def test_http_errors_map_by_status(status, cls):
 def test_connection_failures_raise_network_error(error):
     with pytest.raises(SseNetworkError):
         open_sse_stream(_api(error=error), "GET", "/v1/x")
+
+
+def test_id_only_frame_moves_last_event_id_and_is_not_yielded():
+    stream, _ = _stream("id: 5\n\ndata: a\n\ndata: [DONE]\n\n")
+    (event,) = list(stream)
+    assert event.data == "a"
+    assert stream.last_event_id == "5"
+
+
+def test_empty_id_does_not_reset_last_event_id():
+    stream, _ = _stream("id: 5\ndata: a\n\nid:\ndata: b\n\ndata: [DONE]\n\n")
+    list(stream)
+    assert stream.last_event_id == "5"
+
+
+def test_accept_header_replaces_caller_accept_case_insensitively():
+    from codemie_sdk.streaming import sse_headers
+
+    headers = sse_headers("", {"accept": "x/y", "X-A": "1"})
+    assert headers == {"X-A": "1", "Accept": "text/event-stream"}
+
+
+def test_content_decoding_error_is_wrapped_and_closed():
+    stream, response = _stream(
+        "data: a\n\n", error=requests.exceptions.ContentDecodingError("bad gzip")
+    )
+    with pytest.raises(SseNetworkError):
+        list(stream)
+    assert response.closed
+
+
+def test_iterating_after_network_error_raises_again():
+    stream, _ = _stream("data: a\n\n", error=requests.ConnectionError("x"))
+    with pytest.raises(SseNetworkError):
+        list(stream)
+    with pytest.raises(SseNetworkError):
+        next(stream)
+    assert stream.ended_by is None
+
+
+def test_invalid_utf8_does_not_raise():
+    response = FakeResponse([b"data: \xff", b"", b"data: [DONE]", b""])
+    (event,) = list(SseStream(response))
+    assert "�" in event.data
+
+
+def test_error_body_is_included_in_message():
+    api = MagicMock()
+    failed = MagicMock(status_code=500, text="boom detail")
+    api.request.side_effect = requests.HTTPError("500 Server Error", response=failed)
+    with pytest.raises(SseStreamError, match="boom detail"):
+        open_sse_stream(api, "GET", "/x")
+    failed.close.assert_called_once()

@@ -23,10 +23,12 @@ from .utils import ApiRequestHandler
 DEFAULT_READ_TIMEOUT = 45.0
 
 _DONE = "[DONE]"
+_MAX_ERROR_BODY = 500
 _NETWORK_ERRORS = (
     requests.ConnectionError,
     requests.Timeout,
     requests.exceptions.ChunkedEncodingError,
+    requests.exceptions.ContentDecodingError,
 )
 _ERRORS_BY_STATUS: dict[int, type[SseStreamError]] = {
     401: SseAuthenticationError,
@@ -63,14 +65,14 @@ def _read_frames(lines: Iterable[bytes]) -> Iterator[tuple[str, str | None, str]
     event_id: str | None = None
     data: list[str] = []
     for raw in lines:
-        line = raw.decode("utf-8")
+        line = raw.decode("utf-8", errors="replace")
         if line:
             field, _, value = line.partition(":")
             value = value[1:] if value.startswith(" ") else value
             if field == "event":
                 name = value
             elif field == "id":
-                event_id = value
+                event_id = value or None  # an empty id carries nothing to resume from
             elif field == "data":
                 data.append(value)
             continue
@@ -97,6 +99,7 @@ class SseStream:
         self.last_event_id: str | None = None
         self.execution_id: str | None = None
         self.ended_by: EndedBy | None = None
+        self._failure: SseNetworkError | None = None
 
     @property
     def done(self) -> bool:
@@ -113,9 +116,14 @@ class SseStream:
         return self
 
     def __next__(self) -> SseEvent:
+        if self._failure is not None:
+            raise self._failure
         while self.ended_by is None:
             try:
                 name, event_id, raw = next(self._frames)
+            except SseNetworkError as exc:
+                self._failure = exc
+                raise
             except StopIteration:
                 self._end("eof")
                 break
@@ -163,11 +171,24 @@ def sse_headers(
     last_event_id: str | None = None, extra: dict[str, str] | None = None
 ) -> dict[str, str]:
     """Request headers for an SSE call; ``Last-Event-ID`` only when an id is given."""
-    headers = dict(extra or {})
+    headers = {k: v for k, v in (extra or {}).items() if k.lower() != "accept"}
     headers["Accept"] = "text/event-stream"
-    if last_event_id is not None:
+    if last_event_id:
         headers["Last-Event-ID"] = last_event_id
     return headers
+
+
+def _error_detail(failed: requests.Response | None) -> str:
+    """Bounded body text of a failed response, closing it; empty when unreadable."""
+    if failed is None:
+        return ""
+    try:
+        body = failed.text[:_MAX_ERROR_BODY]
+    except Exception:  # noqa: BLE001 - detail is best effort
+        body = ""
+    finally:
+        failed.close()
+    return f": {body}" if body else ""
 
 
 def open_sse_stream(
@@ -205,10 +226,9 @@ def open_sse_stream(
     except requests.HTTPError as exc:
         failed = exc.response
         status = getattr(failed, "status_code", None)
-        if failed is not None:
-            failed.close()
+        detail = _error_detail(failed)
         error_class = _ERRORS_BY_STATUS.get(status, SseStreamError)
-        raise error_class(str(exc), status_code=status) from exc
+        raise error_class(f"{exc}{detail}", status_code=status) from exc
     except _NETWORK_ERRORS as exc:
         raise SseNetworkError(f"SSE connection failed: {exc}") from exc
     return SseStream(response)

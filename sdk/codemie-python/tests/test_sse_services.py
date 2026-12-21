@@ -146,3 +146,17 @@ def test_refused_start_raises_at_the_call():
     api.request.side_effect = requests.HTTPError("nope", response=bad)
     with pytest.raises(SseNotFoundError):
         _assistant_service(api).chat_sse("a1", AssistantChatRequest(text="hi"))
+
+
+def test_assistant_chat_sse_converts_output_schema_class():
+    from pydantic import BaseModel
+
+    class Answer(BaseModel):
+        value: str
+
+    api = _api()
+    _assistant_service(api).chat_sse(
+        "a1", AssistantChatRequest(text="hi", output_schema=Answer)
+    )
+    body = api.request.call_args.kwargs["json_data"]
+    assert body["output_schema"] == Answer.model_json_schema()

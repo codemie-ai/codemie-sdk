@@ -46,18 +46,19 @@ def print_events(stream: SseStream, stop_after: int | None = None) -> str:
     return text
 
 
-def resume_conversation(client: CodeMieClient, last_event_id: str | None) -> None:
-    """Resume a dropped assistant run from the last event seen."""
+def resume_conversation(client: CodeMieClient, last_event_id: str | None) -> str:
+    """Resume a dropped assistant run from the last event seen; return the resumed text."""
     with client.conversations.stream_sse(
         CONVERSATION_ID, last_event_id=last_event_id
     ) as stream:
-        print_events(stream)
+        text = print_events(stream)
         if stream.ended_by == "nothing_to_replay":
             # Nothing buffered to replay (best effort, same server instance only):
             # read the persisted state instead.
             details = client.conversations.get_conversation(CONVERSATION_ID)
             print(f"\nPersisted conversation: {details}")
         print(f"\nended_by={stream.ended_by} done={stream.done}")
+    return text
 
 
 def run_assistant(client: CodeMieClient) -> None:
@@ -65,11 +66,12 @@ def run_assistant(client: CodeMieClient) -> None:
         text="Say hello in three words", conversation_id=CONVERSATION_ID
     )
     with client.assistants.chat_sse(ASSISTANT_ID, request) as stream:
-        print_events(stream, stop_after=3)  # deliberate drop after three events
+        text = print_events(stream, stop_after=3)  # deliberate drop after three events
         last_event_id = stream.last_event_id
     # Leaving the block closed the stream. To cancel the run itself, use the existing
     # abort calls (for example client.conversations.stop(...)); closing only disconnects.
-    resume_conversation(client, last_event_id)
+    text += resume_conversation(client, last_event_id)
+    print(f"\nFinal assistant result: {text}")
 
 
 def run_workflow(client: CodeMieClient) -> None:
@@ -86,6 +88,7 @@ def run_workflow(client: CodeMieClient) -> None:
         if stream.ended_by == "nothing_to_replay":
             print(f"\nPersisted execution: {executions.get(execution_id)}")
         print(f"\nended_by={stream.ended_by} done={stream.done}")
+    print(f"\nFinal workflow result: {executions.get(execution_id)}")
 
 
 def main() -> None:
