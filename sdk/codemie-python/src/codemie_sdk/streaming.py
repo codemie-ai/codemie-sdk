@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from types import TracebackType
@@ -46,6 +47,27 @@ class SseEvent:
     event: str
     id: str | None
     data: Any
+
+
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+
+
+def _split_lines(chunks: Iterable[bytes]) -> Iterator[bytes]:
+    """Split byte chunks into lines on CR, LF or CRLF only, as soon as a line is complete.
+
+    Never ``str.splitlines``, so U+2028 and U+0085 stay inside a payload. A trailing CR is held
+    back until the next chunk shows whether an LF follows it.
+    """
+    pending = b""
+    for chunk in chunks:
+        pending += chunk
+        held = pending.endswith(b"\r")
+        parts = _LINE_END.split(pending[:-1] if held else pending)
+        pending = parts.pop() + (b"\r" if held else b"")
+        yield from parts
+    pending = pending.rstrip(b"\r")
+    if pending:
+        yield pending
 
 
 def _parse_data(raw: str) -> Any:
@@ -107,7 +129,8 @@ class SseStream:
 
     def _byte_lines(self) -> Iterator[bytes]:
         try:
-            yield from self._response.iter_lines()
+            # chunk_size=None yields data as it arrives; the default 512 bytes would buffer.
+            yield from _split_lines(self._response.iter_content(chunk_size=None))
         except _NETWORK_ERRORS as exc:
             self.close()
             raise SseNetworkError(f"SSE connection lost: {exc}") from exc

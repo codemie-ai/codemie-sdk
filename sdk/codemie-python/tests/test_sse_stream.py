@@ -30,8 +30,8 @@ class FakeResponse:
         self.closed = False
         self.status_code = 200
 
-    def iter_lines(self, *args, **kwargs):
-        yield from self._lines
+    def iter_content(self, *args, **kwargs):
+        yield from (line + b"\n" for line in self._lines)
         if self._error:
             raise self._error
 
@@ -324,3 +324,52 @@ def test_error_body_is_included_in_message():
     with pytest.raises(SseStreamError, match="boom detail"):
         open_sse_stream(api, "GET", "/x")
     failed.close.assert_called_once()
+
+
+class _SlowResponse:
+    """Sends frames one by one; like requests, buffers a chunk_size unless it is None."""
+
+    def __init__(self, frames):
+        self._frames = frames
+        self.sent = 0
+        self.closed = False
+
+    def iter_content(self, chunk_size=1, **kwargs):
+        buffered = b""
+        for frame in self._frames:
+            self.sent += 1
+            if chunk_size is None:
+                yield frame
+                continue
+            buffered += frame
+            if len(buffered) >= chunk_size:
+                yield buffered
+                buffered = b""
+        if buffered:
+            yield buffered
+
+    def iter_lines(self, chunk_size=512, **kwargs):
+        for chunk in self.iter_content(chunk_size=chunk_size):
+            yield from chunk.splitlines()
+
+    def close(self):
+        self.closed = True
+
+
+def test_each_event_is_yielded_before_the_next_frame_is_sent():
+    response = _SlowResponse(
+        [b'data: {"n": 1}\n\n', b'data: {"n": 2}\n\n', b"data: [DONE]\n\n"]
+    )
+    stream = SseStream(response)
+    assert next(stream).data == {"n": 1}
+    assert response.sent == 1
+    assert next(stream).data == {"n": 2}
+    assert response.sent == 2
+
+
+def test_crlf_split_across_chunks_does_not_add_a_blank_line():
+    response = _SlowResponse(
+        [b"data: a\r", b"\ndata: b\r\n\r", b"\n", b"data: [DONE]\r\n\r\n"]
+    )
+    (event,) = list(SseStream(response))
+    assert event.data == "a\nb"

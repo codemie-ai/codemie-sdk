@@ -18,8 +18,8 @@ class FakeResponse:
         self._lines = text.encode().split(b"\n")
         self.closed = False
 
-    def iter_lines(self, *args, **kwargs):
-        yield from self._lines
+    def iter_content(self, *args, **kwargs):
+        yield from (line + b"\n" for line in self._lines)
 
     def close(self):
         self.closed = True
