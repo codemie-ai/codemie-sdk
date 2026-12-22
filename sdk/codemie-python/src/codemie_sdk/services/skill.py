@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from ..models.skill import (
     SkillAttachRequest,
     SkillBulkAttachRequest,
+    SkillBundlePreviewResponse,
     SkillCategory,
     SkillCompanionFileMetadata,
     SkillCompanionFilePayload,
@@ -167,6 +169,37 @@ class SkillService:
             SkillDetailResponse,
             json_data=request.model_dump(exclude_none=True),
         )
+
+    def import_bundle_preview(
+        self, file_path: str | Path, filename: str | None = None
+    ) -> SkillBundlePreviewResponse:
+        """Unpack a skill bundle zip (SKILL.md plus bundled files) for preview.
+
+        Nothing is stored. To import the bundle, pass the returned name,
+        description, content and companion_files to create(). Check
+        bundle_warning first: when set, it names the bundled files an
+        assistant workspace would not receive.
+
+        Args:
+            file_path: Path to the zip archive
+            filename: Name sent for the upload; defaults to the file's name
+
+        Returns:
+            Parsed skill fields and companion files
+        """
+        path = Path(file_path)
+        with path.open("rb") as archive:
+            return self._api.post_multipart(
+                "/v1/skills/import-bundle-preview",
+                SkillBundlePreviewResponse,
+                files=[
+                    (
+                        "file",
+                        (filename or path.name, archive, "application/zip"),
+                    )
+                ],
+                wrap_response=False,
+            )
 
     def export(self, skill_id: str) -> str:
         """Export skill.

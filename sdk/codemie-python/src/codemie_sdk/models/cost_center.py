@@ -29,8 +29,41 @@ class CostCenterResponse(BaseModel):
     name: str
     description: str | None = None
     created_by: str
+    created_by_name: str | None = None
     created_at: datetime
     project_count: int = 0
+
+
+class CostCenterLinkedProject(BaseModel):
+    """A project linked to a cost center, as listed in the cost center detail."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    display_name: str | None = None
+    description: str | None = None
+    project_type: str | None = None
+    created_by: str | None = None
+    created_by_name: str | None = None
+    created_at: datetime | None = None
+    user_count: int = 0
+    admin_count: int = 0
+    cost_center_id: UUID | None = None
+    cost_center_name: str | None = None
+
+
+class CostCenterDetailResponse(CostCenterResponse):
+    """A cost center with the projects linked to it."""
+
+    projects: list[CostCenterLinkedProject] = []
+
+
+class UpdateCostCenterRequest(BaseModel):
+    """Request model for updating a cost center."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    description: str | None = None
 
 
 class CreateCostCenterRequest(BaseModel):
