@@ -17,7 +17,48 @@
 from codemie_sdk.models.cost_center import (
     CostCenterAssignedBudgetSummary,
     CostCenterBudgetSummary,
+    CostCenterResponse,
 )
+
+_COST_CENTER_ID = "123e4567-e89b-12d3-a456-426614174000"
+
+
+def _cost_center_payload(**overrides):
+    payload = {
+        "id": _COST_CENTER_ID,
+        "name": "Platform",
+        "description": None,
+        "created_by": "user-1",
+        "created_at": "2026-01-15T10:00:00Z",
+        "project_count": 3,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_cost_center_response_parses_created_by_name():
+    center = CostCenterResponse.model_validate(
+        _cost_center_payload(created_by_name="Alice Smith")
+    )
+
+    assert center.created_by_name == "Alice Smith"
+    assert center.created_by == "user-1"
+
+
+def test_cost_center_response_accepts_null_created_by_name():
+    center = CostCenterResponse.model_validate(
+        _cost_center_payload(created_by_name=None)
+    )
+
+    assert center.created_by_name is None
+    assert center.created_by == "user-1"
+
+
+def test_cost_center_response_without_created_by_name_defaults_to_none():
+    center = CostCenterResponse.model_validate(_cost_center_payload())
+
+    assert center.created_by_name is None
+    assert center.created_by == "user-1"
 
 
 def _category_payload(**overrides):
