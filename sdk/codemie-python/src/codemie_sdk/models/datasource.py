@@ -331,7 +331,10 @@ class BaseDataSourceRequest(BaseModel):
 
     name: str = Field(
         ...,
-        description="Name must contain only lowercase letters and underscores.",
+        description=(
+            "Name must contain only letters, digits, underscores and hyphens, "
+            "and start with a letter or digit."
+        ),
         max_length=50,
     )
     project_name: str
@@ -350,9 +353,10 @@ class BaseDataSourceRequest(BaseModel):
 
     @field_validator("name")
     def validate_name_field(cls, value):
-        if not re.fullmatch(r"^[a-z][a-z_-]*$", value):
+        if not re.fullmatch(r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$", value):
             raise ValueError(
-                "Name must contain only lowercase letters and underscores, and cannot begin with '_' or '-'."
+                "Name must contain only letters, digits, underscores and hyphens, "
+                "and cannot begin with '_' or '-'."
             )
         return value
 
