@@ -20,6 +20,7 @@ import type {
   ProjectUpdateResponse,
 } from "../models/project";
 import { ApiRequestHandler } from "../utils/http";
+import { mapProjectListError } from "./projectBudgetErrors";
 
 const bulkAssignSchema = z
   .array(z.object({ user_id: z.string(), is_project_admin: z.boolean() }))
@@ -56,6 +57,17 @@ export class ProjectService {
 
   /** GET /v1/projects (raw body, no envelope) */
   async listProjects(options: ListProjectsOptions = {}): Promise<PaginatedProjectList> {
+    try {
+      return await this.requestProjects(options);
+    } catch (error) {
+      throw mapProjectListError(
+        error,
+        options.has_assigned_budgets === true || Boolean(options.budget_category),
+      );
+    }
+  }
+
+  private async requestProjects(options: ListProjectsOptions): Promise<PaginatedProjectList> {
     const params: Record<string, unknown> = {
       page: options.page ?? 0,
       per_page: options.per_page ?? 20,
@@ -66,6 +78,8 @@ export class ProjectService {
     };
     if (options.search !== undefined) params.search = options.search;
     if (options.sort_by !== undefined) params.sort_by = options.sort_by;
+    if (options.include_spending) params.include_spending = flag(true);
+    if (options.budget_category) params.budget_category = options.budget_category;
 
     const ids = options.cost_center_ids;
     if (ids?.length) {
@@ -79,8 +93,15 @@ export class ProjectService {
   }
 
   /** GET /v1/projects/{name} */
-  async getProjectDetail(projectName: string): Promise<ProjectDetail> {
-    return unwrap(await this.api.get<unknown>(`/v1/projects/${enc(projectName)}`));
+  async getProjectDetail(
+    projectName: string,
+    options: { include_spending?: boolean } = {},
+  ): Promise<ProjectDetail> {
+    const url = `/v1/projects/${enc(projectName)}`;
+    if (options.include_spending) {
+      return unwrap(await this.api.get<unknown>(url, { include_spending: flag(true) }));
+    }
+    return unwrap(await this.api.get<unknown>(url));
   }
 
   /** PATCH /v1/projects/{name}; the clear_* flags are always sent. */

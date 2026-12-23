@@ -1,0 +1,5 @@
+{
+  "budget_off_reason": "Feature not available: Budget management is not enabled for this customer.",
+  "enforcement_off_reason": "Project budget filtering requires budget enforcement provider configuration",
+  "source": "Platform wording of the budget feature gate (403) and of the project list budget filter (400), as found in the platform repository, which is not part of this repository. Both SDKs must classify these reasons; a change of wording fails their wording tests."
+}

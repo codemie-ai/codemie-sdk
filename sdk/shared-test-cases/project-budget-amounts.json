@@ -1,0 +1,275 @@
+[
+  {
+    "name": "platform and cli amounts give 70 and 30",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1400,
+      "cli": 600
+    },
+    "duration": "30d",
+    "expect": {
+      "total": 2000.0,
+      "split": {
+        "platform": 70.0,
+        "cli": 30.0
+      }
+    }
+  },
+  {
+    "name": "all three categories named",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1000,
+      "cli": 600,
+      "premium_models": 400
+    },
+    "duration": "30d",
+    "expect": {
+      "total": 2000.0,
+      "split": {
+        "platform": 50.0,
+        "cli": 30.0,
+        "premium_models": 20.0
+      }
+    }
+  },
+  {
+    "name": "a total equal to the sum of the amounts is kept",
+    "total": 2000,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1400,
+      "cli": 600
+    },
+    "duration": "30d",
+    "expect": {
+      "total": 2000,
+      "split": {
+        "platform": 70.0,
+        "cli": 30.0
+      }
+    }
+  },
+  {
+    "name": "only cli named leaves nothing for platform",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "cli": 500
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "name platform among the amounts"
+    }
+  },
+  {
+    "name": "cli and premium models named leave nothing for platform",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "cli": 300,
+      "premium_models": 200
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "name platform among the amounts"
+    }
+  },
+  {
+    "name": "zero amount is rejected",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 100,
+      "cli": 0
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "must be positive"
+    }
+  },
+  {
+    "name": "negative amount is rejected",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 100,
+      "cli": -5
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "must be positive"
+    }
+  },
+  {
+    "name": "NaN amount is rejected (the string NaN stands for NaN)",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": "NaN",
+      "cli": 10
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "infinite amount is rejected (the string Infinity stands for Infinity)",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": "Infinity"
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "unknown category in amounts is rejected",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 100,
+      "gpu": 10
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "unknown category"
+    }
+  },
+  {
+    "name": "amounts together with percentages are rejected",
+    "total": null,
+    "categories": {
+      "cli": 30
+    },
+    "category_amounts": {
+      "platform": 1400,
+      "cli": 600
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "mutually exclusive"
+    }
+  },
+  {
+    "name": "a category whose share rounds to zero is refused, not dropped",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1000000000,
+      "cli": 0.001
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "amount for cli is too small to represent"
+    }
+  },
+  {
+    "name": "a total that differs from the sum is rejected",
+    "total": 1500,
+    "categories": null,
+    "category_amounts": {
+      "platform": 1000,
+      "cli": 600
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "does not match the sum"
+    }
+  },
+  {
+    "name": "a total off by two cents is rejected",
+    "total": 1000,
+    "categories": null,
+    "category_amounts": {
+      "platform": 500,
+      "cli": 499.98
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "does not match the sum"
+    }
+  },
+  {
+    "name": "thirds rounded to cents are summed without a total",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 333.33,
+      "cli": 333.33,
+      "premium_models": 333.33
+    },
+    "duration": "30d",
+    "expect": {
+      "total": 999.99,
+      "split": {
+        "platform": 33.333333333,
+        "cli": 33.333333333,
+        "premium_models": 33.333333333
+      }
+    }
+  },
+  {
+    "name": "float noise in the sum is removed from the total",
+    "total": null,
+    "categories": null,
+    "category_amounts": {
+      "platform": 0.1,
+      "cli": 0.2
+    },
+    "duration": "30d",
+    "expect": {
+      "total": 0.3,
+      "split": {
+        "platform": 33.333333333,
+        "cli": 66.666666667
+      }
+    }
+  },
+  {
+    "name": "a negative total with amounts is refused",
+    "total": -10,
+    "categories": null,
+    "category_amounts": {
+      "platform": 5,
+      "cli": 5
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "does not match the sum"
+    }
+  },
+  {
+    "name": "an infinite total with amounts is rejected (the string Infinity stands for Infinity)",
+    "total": "Infinity",
+    "categories": null,
+    "category_amounts": {
+      "platform": 5
+    },
+    "duration": "30d",
+    "expect": {
+      "error": "must be finite"
+    }
+  },
+  {
+    "name": "empty amounts fall back to the percentages",
+    "total": 2000,
+    "categories": {
+      "cli": 30
+    },
+    "category_amounts": {},
+    "duration": "30d",
+    "expect": {
+      "total": 2000,
+      "split": {
+        "platform": 70,
+        "cli": 30
+      }
+    }
+  }
+]

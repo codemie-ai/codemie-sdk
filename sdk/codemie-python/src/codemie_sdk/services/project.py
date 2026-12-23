@@ -45,6 +45,7 @@ from ..models.project import (
     UserModelOverrideResponse,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
+from .project_budget_errors import map_list_error
 
 
 class ProjectService:
@@ -118,11 +119,13 @@ class ProjectService:
         sort_order: Literal["asc", "desc"] = "asc",
         cost_center_ids: list[UUID] | None = None,
         budget_category: str | None = None,
+        include_spending: bool = False,
     ) -> PaginatedProjectListResponse:
         """List projects visible to current user with pagination and search.
 
         Args:
-            search: Search by project name or description (substring match)
+            search: Search by display name, technical name or description (substring match;
+                an exact match of either name is matched too)
             page: Page number (0-indexed)
             per_page: Items per page (10-100)
             include_budgets: Include compact assigned budget summaries for project rows
@@ -137,6 +140,10 @@ class ProjectService:
                 True, each project's budget summaries are also limited to this category.
                 Omitted when None or empty. The server answers 422 for an unknown
                 category and 400 when budget enforcement is off.
+            include_spending: Add a spending summary to each project row. Sent only when
+                True: the server computes spend once per reset period for every row, up
+                to 100 projects per page. A row without ``spending`` means it was not
+                provided (no access or budget management off), not zero.
 
         Returns:
             PaginatedProjectListResponse with projects and pagination info
@@ -154,6 +161,8 @@ class ProjectService:
             "sort_order": sort_order,
         }
 
+        if include_spending:
+            params["include_spending"] = True
         if search is not None:
             params["search"] = search
         if sort_by is not None:
@@ -169,21 +178,33 @@ class ProjectService:
                 self._cost_center_id(item) for item in cost_center_ids
             ]
 
-        return self._api.get(
-            "/v1/projects",
-            response_model=PaginatedProjectListResponse,
-            params=params,
-            wrap_response=False,
-        )
+        try:
+            return self._api.get(
+                "/v1/projects",
+                response_model=PaginatedProjectListResponse,
+                params=params,
+                wrap_response=False,
+            )
+        except requests.exceptions.HTTPError as error:
+            mapped = map_list_error(
+                error, filtered=bool(has_assigned_budgets or budget_category)
+            )
+            if mapped is None:
+                raise
+            raise mapped from error
 
     def get_project_detail(
         self,
         project_name: str,
+        include_spending: bool = False,
     ) -> ProjectDetailResponse:
         """Get project detail with member list.
 
         Args:
             project_name: Project name
+            include_spending: Add ``spending`` and ``spending_widget`` to the detail.
+                Sent only when True. Both stay None when the server does not provide
+                them (no access or budget management off).
 
         Returns:
             ProjectDetailResponse with project details and member list
@@ -194,6 +215,7 @@ class ProjectService:
         return self._api.get(
             f"/v1/projects/{project_name}",
             response_model=ProjectDetailResponse,
+            params={"include_spending": True} if include_spending else None,
         )
 
     def project_exists(self, project_name: str) -> bool:

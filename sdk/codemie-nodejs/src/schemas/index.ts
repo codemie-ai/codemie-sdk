@@ -1,6 +1,7 @@
 export * from "./analytics";
 export * from "./assistant";
 export * from "./project";
+export * from "./projectBudget";
 export * from "./conversation";
 export * from "./headroom";
 export * from "./hosted_application";
