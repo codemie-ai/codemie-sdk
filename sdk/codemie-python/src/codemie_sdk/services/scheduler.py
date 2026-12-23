@@ -14,6 +14,7 @@
 
 """Scheduler service for the CodeMie SDK."""
 
+from ..models.scheduler import SchedulerFilterOptions
 from ..models.scheduler import SchedulerListResponse
 from ..models.scheduler import SchedulerListItem
 from ..models.scheduler import SchedulerRunDetail
@@ -49,8 +50,8 @@ class SchedulerService:
         Args:
             page: Page number (0-indexed)
             per_page: Items per page (1 to 100)
-            owner_type: Optional owner filter, ``"user"`` or ``"project"``. ``None``
-                omits the parameter, which is the API's default listing.
+            owner_type: Optional scope view, ``"all"``, ``"user"`` or ``"project"``.
+                ``None`` omits the parameter, which is the API's default listing.
 
         Returns:
             SchedulerListResponse with the scheduler rows and pagination info
@@ -65,6 +66,34 @@ class SchedulerService:
         return self._api.get(
             "/v1/schedulers",
             SchedulerListResponse,
+            params=params,
+            wrap_response=False,
+        )
+
+    def filter_options(self, owner_type: str | None = None) -> SchedulerFilterOptions:
+        """Get the resources and projects the scheduler list can be filtered by.
+
+        Calls ``GET /v1/schedulers/filter-options``. The scope is sent as
+        ``ownerType``, the name the API defines.
+
+        Args:
+            owner_type: Optional scope view, ``"all"``, ``"user"`` or ``"project"``.
+                ``None`` omits the parameter, which is the API's default options.
+
+        Returns:
+            SchedulerFilterOptions with the resources and projects of the schedulers
+            visible in that scope
+
+        Raises:
+            HTTPError: If the request fails
+        """
+        params: dict[str, str] = {}
+        if owner_type is not None:
+            params["ownerType"] = owner_type
+
+        return self._api.get(
+            "/v1/schedulers/filter-options",
+            SchedulerFilterOptions,
             params=params,
             wrap_response=False,
         )

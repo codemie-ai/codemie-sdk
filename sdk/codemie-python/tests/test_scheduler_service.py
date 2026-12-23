@@ -32,6 +32,7 @@ _BODY = {
                 "nextRunAt": "2026-01-01T01:00:00+00:00",
             },
             "isEnabled": False,
+            "scope": "project",
             "lastRun": None,
         }
     ],
@@ -84,6 +85,7 @@ def test_list_parses_items_and_pagination():
     assert item.resource.type == "Assistant"
     assert item.project.name == "demo"
     assert item.is_enabled is False
+    assert item.scope == "project"
     assert item.schedule.next_run_at == "2026-01-01T01:00:00+00:00"
     assert item.last_run is None
     assert result.pagination.total == 1
@@ -99,6 +101,43 @@ def test_update_sends_is_enabled_and_parses_the_item():
     assert kwargs["json"] == {"isEnabled": False}
     assert result.id == "scheduler-1"
     assert result.is_enabled is False
+    assert result.scope == "project"
+
+
+def test_list_item_without_scope_parses_with_scope_none():
+    item = {key: value for key, value in _BODY["items"][0].items() if key != "scope"}
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response({**_BODY, "items": [item]})
+        result = _service().list()
+
+    assert result.items[0].scope is None
+
+
+_FILTER_OPTIONS_BODY = {
+    "resources": [{"id": "assistant-1", "name": "Helper", "type": "Assistant"}],
+    "projects": [{"id": "demo", "name": "demo"}],
+}
+
+
+def test_filter_options_omits_owner_type_by_default():
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(_FILTER_OPTIONS_BODY)
+        _service().filter_options()
+
+    kwargs = get.call_args.kwargs
+    assert kwargs["url"] == "https://api.example.com/v1/schedulers/filter-options"
+    assert not kwargs["params"]
+
+
+def test_filter_options_sends_owner_type_and_parses_the_options():
+    with patch("codemie_sdk.utils.http.requests.get") as get:
+        get.return_value = _ok_response(_FILTER_OPTIONS_BODY)
+        result = _service().filter_options(owner_type="project")
+
+    assert get.call_args.kwargs["params"] == {"ownerType": "project"}
+    assert result.resources[0].id == "assistant-1"
+    assert result.resources[0].name == "Helper"
+    assert result.projects[0].name == "demo"
 
 
 _RUN_ROW = {
