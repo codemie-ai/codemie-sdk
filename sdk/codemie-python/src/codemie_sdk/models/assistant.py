@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 from enum import Enum
-from typing import Any, Type, Optional, List, Union, Dict
+from typing import Any, Literal, Type, Optional, List, Union, Dict
 
 from pydantic import AliasChoices, BaseModel, Field, ConfigDict, model_validator
 
@@ -645,6 +645,10 @@ class AssistantChatRequest(BaseModel):
         default=None, description="DataSource in conversation history"
     )
     stream: bool = Field(default=False, description="Enable streaming response")
+    stream_format: Literal["sse", "ndjson"] | None = Field(
+        default=None,
+        description="Wire format of a streamed response. If not specified, the server default applies.",
+    )
     propagate_headers: bool = Field(
         default=False,
         description="Enable propagation of X-* HTTP headers to MCP servers during tool execution",

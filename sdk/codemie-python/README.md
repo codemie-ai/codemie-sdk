@@ -53,6 +53,7 @@ See the [parity guide](../../docs/PARITY.md) for how this SDK relates to the Nod
     - [Vendor Workflow Service](#vendor-workflow-service)
     - [Vendor Knowledge Base Service](#vendor-knowledge-base-service)
     - [Vendor Guardrail Service](#vendor-guardrail-service)
+- [Streaming (SSE)](#streaming-sse)
 - [Error Handling](#error-handling-1)
 - [Authentication](#authentication)
   - [Required Parameters](#required-parameters)
@@ -1890,6 +1891,68 @@ response = client.vendor_guardrails.uninstall_guardrail(
     guardrail_id="guardrail-id"
 )
 ```
+
+## Streaming (SSE)
+
+`chat_sse` (assistants) and `create_sse` (workflow executions) send the request with `stream=true` and `stream_format="sse"` and return an `SseStream`. The existing `chat` and `create` calls and their NDJSON bodies are unchanged. The request is sent when you call the method, so a refused start raises there, before any event.
+
+```python
+from codemie_sdk.models.assistant import AssistantChatRequest
+
+request = AssistantChatRequest(text="Hello", conversation_id="conversation-id")
+with client.assistants.chat_sse("assistant-id", request) as stream:
+    for event in stream:  # SseEvent(event, id, data)
+        print(event.event, event.data)
+```
+
+Unnamed frames have `event="message"` (chat-completion chunks). Named frames keep their name and payload. Unknown event names, including `error`, are yielded as they are. `[DONE]` ends the iteration and is not yielded. The stream closes itself at the end; `close()`, a `with` block or an early `break` also release the connection. A full example is in `examples/sse_streaming.py`.
+
+### Resume
+
+Resume a dropped run with the last id you saw:
+
+```python
+last_id = stream.last_event_id
+with client.conversations.stream_sse("conversation-id", last_event_id=last_id) as stream:
+    ...
+with client.workflows.executions("workflow-id").stream_sse(execution_id, last_event_id=last_id) as stream:
+    ...
+```
+
+`stream.execution_id` is `None` until an event carries `workflow_execution_id`. If the connection drops before that, list the workflow's executions to find the run. Resume is best effort and works against the same server instance only. The SDK never reconnects or polls on its own.
+
+Reconnect events, all yielded:
+
+| Event | Meaning |
+|-------|---------|
+| `id_not_recognised` | The id is unknown; replay may be incomplete. Iteration continues |
+| `replay_unavailable` | The server could not replay buffered events. Iteration continues |
+| `nothing_to_replay` | Nothing is buffered. Iteration ends after this event; read the persisted state with `client.conversations.get_conversation(...)` or `client.workflows.executions(...).get(...)` |
+
+### How a stream ended
+
+| `ended_by` | Meaning | `done` |
+|------------|---------|--------|
+| `None` | Still open | `False` |
+| `"done"` | `[DONE]` received | `True` |
+| `"nothing_to_replay"` | Resume had nothing to replay | `False` |
+| `"eof"` | The body ended without `[DONE]` | `False` |
+
+### Timeout
+
+`timeout` (default `DEFAULT_READ_TIMEOUT`, 45 seconds) is the `requests` timeout: the wait for the connection and between bytes. It is about three keepalives and has not been measured against the idle time of any proxy. A buffering proxy can delay the first events. Pass your own value, or `None` to wait without limit.
+
+### Errors
+
+| Failure | Raised | Catch |
+|---------|--------|-------|
+| 401 | `SseAuthenticationError` | `SseStreamError`, `ApiError` |
+| 403 | `SseForbiddenError` | `SseStreamError`, `ApiError` |
+| 404 | `SseNotFoundError` (not a `NotFoundError`) | `SseStreamError`, `ApiError` |
+| Other error status, such as 429 | `SseStreamError` with `status_code` | `ApiError` |
+| Connection error, timeout, or a cut during iteration | `SseNetworkError` | `CodeMieError` |
+
+Closing a stream only disconnects. To stop the run itself use the existing abort calls (`client.conversations.stop(...)`, the workflow execution `abort(...)`).
 
 ## Error Handling
 

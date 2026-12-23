@@ -344,6 +344,11 @@ from .services.hosted_application import (
 from .exceptions import (
     HostedAppError,
     HostedAppNotFoundError,
+    SseAuthenticationError,
+    SseForbiddenError,
+    SseNetworkError,
+    SseNotFoundError,
+    SseStreamError,
     RevisionConflictError,
     RevisionRequiredError,
     IdempotencyConflictError,
@@ -379,6 +384,7 @@ from .models.scheduler import (
     SchedulerSchedule,
 )
 from .services.scheduler import SchedulerService
+from .streaming import DEFAULT_READ_TIMEOUT, SseEvent, SseStream
 
 try:
     __version__ = _pkg_version("codemie-sdk-python")
@@ -660,6 +666,14 @@ __all__ = [
     "RETRYABLE_VALIDATION_CODES",
     "HostedAppError",
     "HostedAppNotFoundError",
+    "SseAuthenticationError",
+    "SseForbiddenError",
+    "SseNetworkError",
+    "SseNotFoundError",
+    "SseStreamError",
+    "SseEvent",
+    "SseStream",
+    "DEFAULT_READ_TIMEOUT",
     "RevisionConflictError",
     "RevisionRequiredError",
     "IdempotencyConflictError",

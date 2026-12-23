@@ -56,6 +56,26 @@ class NotFoundError(ApiError):
         )
 
 
+class SseNetworkError(CodeMieError):
+    """The SSE connection failed, timed out or was cut before the stream ended."""
+
+
+class SseStreamError(ApiError):
+    """The server refused to open an SSE stream; ``status_code`` holds the HTTP status."""
+
+
+class SseAuthenticationError(SseStreamError):
+    """The stream was refused with 401."""
+
+
+class SseForbiddenError(SseStreamError):
+    """The stream was refused with 403."""
+
+
+class SseNotFoundError(SseStreamError):
+    """The stream was refused with 404; it is not a ``NotFoundError``."""
+
+
 POLICY_LABEL = "toolkit-management policy"
 
 
