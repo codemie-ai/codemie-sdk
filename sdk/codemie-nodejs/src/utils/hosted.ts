@@ -51,11 +51,6 @@ export function managesApp(app: Pick<HostedApplication, "etag">): boolean {
   return typeof app.etag === "string" && app.etag.length > 0;
 }
 
-/** True when the caller's abilities on the application include `write`. */
-export function canWriteApp(app: Pick<HostedApplication, "user_abilities">): boolean {
-  return Array.isArray(app.user_abilities) && app.user_abilities.includes("write");
-}
-
 /**
  * Checks caller input against its zod schema and gives the parsed value.
  *
