@@ -23,6 +23,8 @@ from ..models.project import (
     BulkAssignmentRequest,
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
+    BulkSetDefaultRequest,
+    BulkSetDefaultResponse,
     CsvImportValidationResponse,
     PaginatedProjectListResponse,
     ProjectAllowedModelsResponse,
@@ -609,6 +611,38 @@ class ProjectService:
             f"/v1/projects/{project_name}/assignments",
             response_model=BulkAssignmentResponse,
             json_data=payload.model_dump(exclude_defaults=True),
+        )
+
+    def set_default_for_members(
+        self,
+        project_name: str,
+        user_ids: list[str],
+    ) -> BulkSetDefaultResponse:
+        """Make a project the default project of some of its members.
+
+        The change is all-or-nothing: when one user is refused, no default changes.
+        The list size is not checked here; the platform refuses an empty list or
+        more than 100 ids.
+
+        Args:
+            project_name: Project name
+            user_ids: IDs of the project members (1-100)
+
+        Returns:
+            BulkSetDefaultResponse with the project name and the number of members updated
+
+        Raises:
+            HTTPError: 400 when the project is personal or has no active budget
+                assignment; 404 when a user is not a member of the project or the caller
+                cannot administer it; 422 when the list is empty or longer than 100
+        """
+        payload = BulkSetDefaultRequest(user_ids=user_ids)
+
+        return self._api.post(
+            f"/v1/projects/{project_name}/assignments/default",
+            response_model=BulkSetDefaultResponse,
+            json_data=payload.model_dump(mode="json"),
+            wrap_response=False,
         )
 
     def bulk_remove_users_from_project(

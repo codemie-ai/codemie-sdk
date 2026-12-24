@@ -180,6 +180,7 @@ from .models.skill import (
     SkillCreateRequest,
     SkillUpdateRequest,
     SkillImportRequest,
+    SkillBundlePreviewResponse,
     SkillDetailResponse,
     SkillListResponse,
     SkillListPaginatedResponse,
@@ -334,6 +335,7 @@ from .models.hosted_application import (
     HostedApplicationVersionList,
     HostedApplicationVersionQueued,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from .services.hosted_application import (
     RETRYABLE_VALIDATION_CODES,
@@ -514,6 +516,7 @@ __all__ = [
     "SkillCreateRequest",
     "SkillUpdateRequest",
     "SkillImportRequest",
+    "SkillBundlePreviewResponse",
     "SkillDetailResponse",
     "SkillListResponse",
     "SkillListPaginatedResponse",
@@ -652,6 +655,7 @@ __all__ = [
     "HostedApplicationVersionList",
     "HostedApplicationVersionQueued",
     "HostedApplicationVersionStart",
+    "HostedApplicationWorkspaceSend",
     "HostedApplicationService",
     "RETRYABLE_VALIDATION_CODES",
     "HostedAppError",

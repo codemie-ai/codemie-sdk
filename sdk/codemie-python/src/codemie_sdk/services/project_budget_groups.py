@@ -141,6 +141,27 @@ class ProjectBudgetGroupsService:
             wrap_response=False,
         )
 
+    def reset(self, group_id: str) -> dict:
+        """Reset the spend counters of every category budget of a project budget group.
+
+        Maintainer only: a caller who is not a maintainer (403) and an unknown group id
+        (404) raise ``requests.HTTPError``.
+
+        Args:
+            group_id: The budget group identifier
+
+        Returns:
+            The budget group after the reset, as the API returns it (``group_id``,
+            ``project_name``, ``categories`` with each category's ``budget_reset_at``).
+        """
+        if not group_id:
+            raise ValueError("group_id must be a non-empty string")
+        return self._api.post(
+            f"/v1/admin/project-budget-groups/{group_id}/reset",
+            dict,
+            wrap_response=False,
+        )
+
     def delete(self, group_id: str) -> None:
         """Delete a project budget group by its UUID.
 
