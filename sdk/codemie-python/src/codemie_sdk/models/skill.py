@@ -19,12 +19,12 @@ class SkillVisibility(str, Enum):
 
 
 class SkillCategory(BaseModel):
-    """Skill category model."""
+    """Skill category: `value` is a platform category id, `label` its name."""
 
     model_config = ConfigDict(extra="ignore")
 
-    value: str  # Category value (e.g., "development", "testing")
-    label: str  # Human-readable label (e.g., "Development", "Testing")
+    value: str  # Platform category id (e.g., "engineering")
+    label: str  # Category name (e.g., "Engineering")
     description: str | None = None
 
 
