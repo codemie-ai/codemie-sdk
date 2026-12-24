@@ -118,6 +118,7 @@ from .models.headroom import (
     HeadroomSavings,
     HeadroomStrategy,
 )
+from .models.workflow import RecoveryView
 from .models.workflow_validation import (
     OUTCOME_ERROR,
     OUTCOME_UNVERIFIED,
@@ -700,6 +701,7 @@ __all__ = [
     "ContractIssueMeta",
     "WorkflowSaveResult",
     "WorkflowDryRunResult",
+    "RecoveryView",
     "WorkflowFinding",
     "ContractValidationError",
 ]

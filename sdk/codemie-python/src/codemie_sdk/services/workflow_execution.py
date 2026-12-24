@@ -146,8 +146,11 @@ class WorkflowExecutionService:
         Returns:
             dict: Updated workflow execution details
         """
+        # The endpoint takes no body; the handler requires one, so send an empty object.
         return self._api.put(
-            f"/v1/workflows/{self._workflow_id}/executions/{execution_id}/abort", dict
+            f"/v1/workflows/{self._workflow_id}/executions/{execution_id}/abort",
+            dict,
+            json_data={},
         )
 
     def resume(
