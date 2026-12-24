@@ -82,6 +82,8 @@ class MCPConfigsService:
         is_public: bool | None = None,
         active_only: bool | None = None,
         category: str | None = None,
+        sort_by: Literal["name"] | None = None,
+        sort_order: Literal["asc", "desc"] | None = None,
     ) -> MCPConfigListResponse:
         """List global MCP configuration entries as one page with its total.
 
@@ -96,6 +98,10 @@ class MCPConfigsService:
             active_only: Only active configurations (the server default is True).
             category: Optional category filter, applied by the server so ``total``
                 counts only that category.
+            sort_by: Optional sort key; ``"name"`` orders by name, case-insensitively,
+                ties by id. Without it the server orders by name in code-point order.
+            sort_order: ``"asc"`` or ``"desc"`` (the server default is ``"asc"``);
+                ignored by the server without ``sort_by``. ``sort_by_usage`` wins over both.
 
         Returns:
             MCPConfigListResponse with ``configs``, ``total``, ``page`` and ``per_page``.
@@ -113,6 +119,10 @@ class MCPConfigsService:
             params["active_only"] = active_only
         if category is not None:
             params["category"] = category
+        if sort_by is not None:
+            params["sort_by"] = sort_by
+        if sort_order is not None:
+            params["sort_order"] = sort_order
 
         return self._api.get(
             "/v1/mcp-configs",

@@ -411,6 +411,7 @@ class Assistant(AssistantBase):
     headroom_config: HeadroomConfig | None = None
     interactive_enabled: bool = False
     enable_image_generation: bool | None = False
+    image_generation_model: str | None = None
     file_attachment_enabled: bool | None = None
     disabled_context_tools: list[str] = Field(default_factory=list)
     nested_assistants: list[NestedAssistant] | None = Field(
@@ -461,6 +462,7 @@ class AssistantRequestBase(AssistantBase):
     # None (not sent) on requests so an update never resets the stored flag.
     interactive_enabled: bool | None = None
     enable_image_generation: bool | None = None
+    image_generation_model: str | None = None
     file_attachment_enabled: bool | None = None
     disabled_context_tools: list[str] | None = None
 
@@ -575,6 +577,7 @@ class AssistantVersion(BaseModel):
     description: str | None = None
     system_prompt: str
     llm_model_type: str | None = None
+    image_generation_model: str | None = None
     temperature: float | None = None
     top_p: float | None = None
     context: list[Context] = Field(default_factory=list)
@@ -694,6 +697,17 @@ class AssistantChatRequest(BaseModel):
             "An empty list is sent as given; the server treats it like an absent "
             "field, so the assistant's own datasources are used. It applies to the "
             "assistant chat endpoints only; the conversations endpoint ignores it."
+        ),
+    )
+    skill_ids: list[str] | None = Field(
+        default=None,
+        description=(
+            "Skill IDs to add for this request. The server merges them with the "
+            "assistant's own skill_ids. It applies to the assistant chat calls "
+            "(chat, chat_by_slug, chat_with_version) and to "
+            "POST /v1/conversations/{id}/messages. ConversationService.chat sends "
+            "it, but its route (PUT /v1/conversations/{id}) updates the "
+            "conversation and ignores it, so no skill is added there."
         ),
     )
 
