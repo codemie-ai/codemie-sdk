@@ -70,6 +70,7 @@ class SchedulerListItem(BaseModel):
     project: SchedulerProjectRef
     schedule: SchedulerSchedule
     is_enabled: bool = Field(alias="isEnabled")
+    scope: str | None = None
     last_run: SchedulerLastRun | None = Field(default=None, alias="lastRun")
 
 
@@ -91,6 +92,15 @@ class SchedulerListResponse(BaseModel):
 
     items: list[SchedulerListItem]
     pagination: SchedulerPagination
+
+
+class SchedulerFilterOptions(BaseModel):
+    """The resources and projects the scheduler list can be filtered by."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    resources: list[SchedulerResourceRef]
+    projects: list[SchedulerProjectRef]
 
 
 class SchedulerRunNowResponse(BaseModel):
