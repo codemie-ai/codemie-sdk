@@ -71,6 +71,7 @@ class SkillListResponse(SkillBase):
     is_attached: bool | None = Field(None, alias="is_attached")
     reactions_count: int | None = Field(None, alias="reactionsCount")
     assistants_count: int | None = Field(None, alias="assistantsCount")
+    version: int | None = None
 
 
 class SkillDetailResponse(SkillListResponse):
@@ -81,6 +82,38 @@ class SkillDetailResponse(SkillListResponse):
     icon_url: str | None = Field(None, alias="iconUrl")
     companion_files: list[SkillCompanionFileMetadata] = Field(default_factory=list)
     bundle_warning: str | None = None
+
+
+class SkillVersionSummary(BaseModel):
+    """One entry of a skill's version history."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    version_number: int
+    created_date: datetime
+    created_by: User | None = None
+    change_notes: str | None = None
+    has_no_categories: bool = False
+
+
+class SkillVersion(BaseModel):
+    """Content of a skill as it was in one version."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    version_number: int
+    created_date: datetime
+    created_by: User | None = None
+    change_notes: str | None = None
+    name: str
+    description: str
+    content: str
+    categories: list[str] = Field(default_factory=list)
+    toolkits: list[dict] = Field(default_factory=list)
+    mcp_servers: list[dict] = Field(default_factory=list)
+    companion_files: list[SkillCompanionFileMetadata] = Field(default_factory=list)
+    enabled_builtin_subagents: list[str] = Field(default_factory=list)
+    unresolved_requirements: list[dict] = Field(default_factory=list)
 
 
 class SkillCreateRequest(BaseModel):

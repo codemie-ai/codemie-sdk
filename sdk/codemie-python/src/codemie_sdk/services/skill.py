@@ -23,6 +23,8 @@ from ..models.skill import (
     SkillListResponse,
     SkillStatsItem,
     SkillUpdateRequest,
+    SkillVersion,
+    SkillVersionSummary,
     SingleSkillStatsResponse,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
@@ -151,6 +153,104 @@ class SkillService:
             f"/v1/skills/{skill_id}/companion-files/content",
             SkillCompanionFilePayload,
             params={"path": path},
+        )
+
+    # Version History
+
+    def list_versions(
+        self, skill_id: str, page: int = 0, per_page: int | None = None
+    ) -> list[SkillVersionSummary]:
+        """List one page of a skill's versions, newest first.
+
+        Requires edit access to the skill, as all version routes do.
+
+        One call returns one page (20 versions by default, at most 100) with no
+        total. To read the whole history, request page 0, 1, ... with an explicit
+        per_page until fewer than per_page items come back.
+
+        Args:
+            skill_id: Skill identifier
+            page: Page number (0-based)
+            per_page: Number of items per page; the server default when omitted
+
+        Returns:
+            Version number, time, author and change note of each version
+
+        Raises:
+            ValueError: If the response carries no list of versions
+        """
+        params = without_none({"page": page, "per_page": per_page})
+        response = self._api.get(
+            f"/v1/skills/{skill_id}/versions",
+            dict,
+            params=params,
+            wrap_response=False,
+        )
+        versions = response.get("versions") if isinstance(response, dict) else None
+        if not isinstance(versions, list):
+            raise ValueError("Skill version list response has no 'versions' list")
+        return [SkillVersionSummary.model_validate(item) for item in versions]
+
+    def get_version(self, skill_id: str, version_number: int) -> SkillVersion:
+        """Get the content of one version of a skill.
+
+        Requires edit access to the skill, as all version routes do.
+
+        The result can differ from compare_versions() for the same version: this
+        call disables unavailable MCP links and fills unresolved_requirements.
+
+        Args:
+            skill_id: Skill identifier
+            version_number: Version number
+
+        Returns:
+            The skill content as it was in that version
+        """
+        return self._api.get(
+            f"/v1/skills/{skill_id}/versions/{version_number}",
+            SkillVersion,
+            wrap_response=False,
+        )
+
+    def compare_versions(self, skill_id: str, v1: int, v2: int) -> dict[str, Any]:
+        """Compare two versions of a skill.
+
+        Requires edit access to the skill, as all version routes do.
+
+        Args:
+            skill_id: Skill identifier
+            v1: First version number
+            v2: Second version number
+
+        Returns:
+            Dict with `version1`, `version2` and their `differences`
+        """
+        return self._api.get(
+            f"/v1/skills/{skill_id}/versions/{v1}/compare/{v2}",
+            dict,
+            wrap_response=False,
+        )
+
+    def get_version_companion_file(
+        self, skill_id: str, version_number: int, path: str
+    ) -> SkillCompanionFilePayload:
+        """Get one companion file, with its content, as it was in a version.
+
+        Requires edit access to the skill, as all version routes do.
+
+        Args:
+            skill_id: Skill identifier
+            version_number: Version number
+            path: Relative companion file path, e.g. ``references/guide.md``
+
+        Returns:
+            The companion file including its content in that version
+        """
+        return self._api.get(
+            f"/v1/skills/{skill_id}/versions/{version_number}/companion-files/content",
+            SkillCompanionFilePayload,
+            params={"path": path},
+            wrap_response=False,
         )
 
     # Import/Export Operations
