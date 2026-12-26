@@ -40,6 +40,8 @@ export interface SkillListItem {
   user_abilities: string[];
   unique_likes_count: number;
   unique_dislikes_count: number;
+  /** Current version number; 0 for a skill that was never saved as a version. */
+  version?: number;
 }
 
 export interface SkillDetail extends SkillListItem {
@@ -98,6 +100,33 @@ export interface SkillCompanionFilePayload {
   mime_type?: string;
   encoding: SkillCompanionFileEncoding;
   size_bytes?: number;
+}
+
+/** One entry of a skill's version history, returned by `listVersions()`. */
+export interface SkillVersionSummary {
+  version_number: number;
+  created_date: string;
+  created_by: SkillCreatedBy | null;
+  change_notes: string | null;
+  has_no_categories: boolean;
+}
+
+/** Content of a skill as it was in one version, returned by `getVersion()`. */
+export interface SkillVersion {
+  version_number: number;
+  created_date: string;
+  created_by: SkillCreatedBy | null;
+  change_notes: string | null;
+  name: string;
+  description: string;
+  content: string;
+  categories: string[];
+  toolkits: Record<string, unknown>[];
+  mcp_servers: Record<string, unknown>[];
+  /** Metadata only; fetch content with `getVersionCompanionFile()`. */
+  companion_files: SkillCompanionFileMetadata[];
+  enabled_builtin_subagents: string[];
+  unresolved_requirements: Record<string, unknown>[];
 }
 
 /** Skill category API response item. `value` is a platform category id, `label` its name. */

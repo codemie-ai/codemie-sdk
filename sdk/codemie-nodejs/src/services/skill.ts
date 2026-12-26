@@ -10,8 +10,15 @@ import type {
   SkillListItem,
   SkillListPaginatedResponse,
   SkillUpdateParams,
+  SkillVersion,
+  SkillVersionSummary,
 } from "../models/skill";
-import { SkillListParamsSchema, type SkillListParams } from "../schemas/skill";
+import {
+  SkillListParamsSchema,
+  SkillVersionsListParamsSchema,
+  type SkillListParams,
+  type SkillVersionsListParams,
+} from "../schemas/skill";
 import { ApiRequestHandler } from "../utils/http";
 
 export class SkillService {
@@ -140,6 +147,70 @@ export class SkillService {
     return this.api.get<SkillCompanionFile>(`/v1/skills/${skillId}/companion-files/content`, {
       path,
     });
+  }
+
+  /**
+   * List one page of a skill's versions, newest first.
+   *
+   * Requires edit access to the skill, as all version routes do.
+   *
+   * One call returns one page (20 versions by default, at most 100) with no total. To read the
+   * whole history, request page 0, 1, ... with an explicit `per_page` until fewer than `per_page`
+   * items come back.
+   *
+   * @throws Error if the response carries no list of versions.
+   */
+  async listVersions(
+    skillId: string,
+    params: SkillVersionsListParams = {},
+  ): Promise<SkillVersionSummary[]> {
+    const response = await this.api.get<{ versions?: SkillVersionSummary[] }>(
+      `/v1/skills/${skillId}/versions`,
+      SkillVersionsListParamsSchema.parse(params),
+    );
+    if (!Array.isArray(response?.versions)) {
+      throw new Error("Skill version list response has no 'versions' list");
+    }
+    return response.versions;
+  }
+
+  /**
+   * Get the content of one version of a skill.
+   *
+   * Requires edit access to the skill, as all version routes do.
+   *
+   * The result can differ from `compareVersions()` for the same version: this call disables
+   * unavailable MCP links and fills `unresolved_requirements`.
+   */
+  async getVersion(skillId: string, versionNumber: number): Promise<SkillVersion> {
+    return this.api.get<SkillVersion>(`/v1/skills/${skillId}/versions/${versionNumber}`);
+  }
+
+  /**
+   * Compare two versions of a skill: `version1`, `version2` and their `differences`.
+   *
+   * Requires edit access to the skill, as all version routes do.
+   */
+  async compareVersions(skillId: string, v1: number, v2: number): Promise<Record<string, unknown>> {
+    return this.api.get<Record<string, unknown>>(
+      `/v1/skills/${skillId}/versions/${v1}/compare/${v2}`,
+    );
+  }
+
+  /**
+   * Get one companion file, including its content, as it was in a version.
+   *
+   * Requires edit access to the skill, as all version routes do.
+   */
+  async getVersionCompanionFile(
+    skillId: string,
+    versionNumber: number,
+    path: string,
+  ): Promise<SkillCompanionFile> {
+    return this.api.get<SkillCompanionFile>(
+      `/v1/skills/${skillId}/versions/${versionNumber}/companion-files/content`,
+      { path },
+    );
   }
 
   /**

@@ -13,3 +13,12 @@ export const SkillListParamsSchema = z
   .readonly();
 
 export type SkillListParams = Partial<z.infer<typeof SkillListParamsSchema>>;
+
+export const SkillVersionsListParamsSchema = z
+  .object({
+    page: z.number().default(0),
+    per_page: z.number().optional(),
+  })
+  .readonly();
+
+export type SkillVersionsListParams = Partial<z.infer<typeof SkillVersionsListParamsSchema>>;
