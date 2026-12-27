@@ -8,6 +8,7 @@ import pytest
 import requests
 
 import codemie_sdk
+from codemie_sdk.exceptions import ApiError
 from codemie_sdk.models.skill import SkillDetailResponse, SkillListResponse
 from codemie_sdk.services.skill import SkillService
 
@@ -126,8 +127,47 @@ def test_list_versions_keeps_order_and_exposes_fields(service, http_get):
 def test_list_versions_rejects_body_without_versions_list(service, http_get, body):
     http_get.return_value = _response(body)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ApiError):
         service.list_versions("s1")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.get_version("s1", 1),
+        lambda s: s.compare_versions("s1", 1, 2),
+        lambda s: s.get_version_companion_file("s1", 1, "a.md"),
+    ],
+    ids=["get", "compare", "file"],
+)
+def test_empty_reply_raises_api_error(service, http_get, call):
+    response = _response(None)
+    response._content = b""
+    http_get.return_value = response
+
+    with pytest.raises(ApiError):
+        call(service)
+
+
+@pytest.mark.parametrize(
+    "call, body",
+    [
+        (lambda s, i: s.list_versions(i), {"versions": []}),
+        (lambda s, i: s.get_version(i, 3), _VERSION),
+        (lambda s, i: s.compare_versions(i, 1, 2), {"differences": {}}),
+        (
+            lambda s, i: s.get_version_companion_file(i, 1, "a.md"),
+            {"path": "a.md", "content": "x"},
+        ),
+    ],
+    ids=["list", "get", "compare", "file"],
+)
+def test_skill_id_is_encoded_in_the_path(service, http_get, call, body):
+    http_get.return_value = _response(body)
+
+    call(service, "a/b?c#d")
+
+    assert "/v1/skills/a%2Fb%3Fc%23d/versions" in _call(http_get)[0]
 
 
 def test_get_version_returns_every_versioned_field(service, http_get):

@@ -13,9 +13,14 @@ describe("SkillService version history", () => {
   let apiHandler: jest.Mocked<ApiRequestHandler>;
 
   beforeEach(() => {
-    apiHandler = { get: jest.fn() } as unknown as jest.Mocked<ApiRequestHandler>;
+    apiHandler = {
+      get: jest.fn(),
+    } as unknown as jest.Mocked<ApiRequestHandler>;
     (ApiRequestHandler as jest.Mock).mockImplementation(() => apiHandler);
-    service = new SkillService({ apiDomain: "https://api.example.com", token: "t" });
+    service = new SkillService({
+      apiDomain: "https://api.example.com",
+      token: "t",
+    });
   });
 
   const versions: SkillVersionSummary[] = [
@@ -41,7 +46,9 @@ describe("SkillService version history", () => {
 
       await expect(service.listVersions("s1")).resolves.toEqual([]);
 
-      expect(apiHandler.get).toHaveBeenCalledWith("/v1/skills/s1/versions", { page: 0 });
+      expect(apiHandler.get).toHaveBeenCalledWith("/v1/skills/s1/versions", {
+        page: 0,
+      });
     });
 
     it("sends page and per_page when given", async () => {
@@ -66,9 +73,19 @@ describe("SkillService version history", () => {
       async (body) => {
         apiHandler.get.mockResolvedValueOnce(body);
 
-        await expect(service.listVersions("s1")).rejects.toThrow("versions");
+        const result = service.listVersions("s1");
+
+        await expect(result).rejects.toThrow(ApiError);
       },
     );
+
+    it("rejects a misspelled paging key without calling the API", async () => {
+      const params = { perPage: 50 } as unknown as { per_page: number };
+
+      await expect(service.listVersions("s1", params)).rejects.toThrow("perPage");
+
+      expect(apiHandler.get).not.toHaveBeenCalled();
+    });
   });
 
   it("gets one version", async () => {
@@ -84,7 +101,12 @@ describe("SkillService version history", () => {
       toolkits: [{ toolkit: "Git" }],
       mcp_servers: [{ name: "custom-server" }],
       companion_files: [
-        { path: "docs/guide.md", mime_type: "text/markdown", encoding: "text", size_bytes: 12 },
+        {
+          path: "docs/guide.md",
+          mime_type: "text/markdown",
+          encoding: "text",
+          size_bytes: 12,
+        },
       ],
       enabled_builtin_subagents: ["explore"],
       unresolved_requirements: [{ type: "mcp" }],
@@ -97,7 +119,11 @@ describe("SkillService version history", () => {
   });
 
   it("compares two versions", async () => {
-    const body = { version1: {}, version2: {}, differences: { content: { changed: true } } };
+    const body = {
+      version1: {},
+      version2: {},
+      differences: { content: { changed: true } },
+    };
     apiHandler.get.mockResolvedValueOnce(body);
 
     await expect(service.compareVersions("s1", 1, 2)).resolves.toEqual(body);
@@ -123,6 +149,32 @@ describe("SkillService version history", () => {
         path: "docs/a b#1.md",
       },
     );
+  });
+
+  const reads: [string, (s: SkillService, id: string) => Promise<unknown>, unknown][] = [
+    ["listVersions", (s, id) => s.listVersions(id), { versions: [{ version_number: "1" }] }],
+    ["getVersion", (s, id) => s.getVersion(id, 1), { version_number: 1 }],
+    ["compareVersions", (s, id) => s.compareVersions(id, 1, 2), { version1: {}, version2: {} }],
+    ["getVersionCompanionFile", (s, id) => s.getVersionCompanionFile(id, 1, "a.md"), { path: "a" }],
+  ];
+
+  describe.each(reads)("%s", (_name, call, wrongShape) => {
+    it.each(["", "<html></html>", null, [], {}, wrongShape])(
+      "rejects a reply that is not the expected data: %j",
+      async (body) => {
+        apiHandler.get.mockResolvedValueOnce(body);
+
+        await expect(call(service, "s1")).rejects.toThrow(ApiError);
+      },
+    );
+
+    it("encodes the skill id in the path", async () => {
+      apiHandler.get.mockRejectedValueOnce(new ApiError("stop"));
+
+      await expect(call(service, "a/b?c#d")).rejects.toThrow("stop");
+
+      expect(apiHandler.get.mock.calls[0][0]).toContain("/v1/skills/a%2Fb%3Fc%23d/versions");
+    });
   });
 
   describe("errors", () => {

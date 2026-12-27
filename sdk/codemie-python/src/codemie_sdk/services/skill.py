@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+from urllib.parse import quote
 
+from ..exceptions import ApiError
 from ..models.skill import (
     SkillAttachRequest,
     SkillBulkAttachRequest,
@@ -29,6 +31,8 @@ from ..models.skill import (
 )
 from ..utils.http import ApiRequestHandler, TokenSource
 from ..utils.payload import without_none
+
+T = TypeVar("T")
 
 
 class SkillService:
@@ -177,18 +181,18 @@ class SkillService:
             Version number, time, author and change note of each version
 
         Raises:
-            ValueError: If the response carries no list of versions
+            ApiError: If the response carries no list of versions
         """
         params = without_none({"page": page, "per_page": per_page})
         response = self._api.get(
-            f"/v1/skills/{skill_id}/versions",
+            f"/v1/skills/{quote(skill_id, safe='')}/versions",
             dict,
             params=params,
             wrap_response=False,
         )
         versions = response.get("versions") if isinstance(response, dict) else None
         if not isinstance(versions, list):
-            raise ValueError("Skill version list response has no 'versions' list")
+            raise ApiError("Skill version list response has no 'versions' list")
         return [SkillVersionSummary.model_validate(item) for item in versions]
 
     def get_version(self, skill_id: str, version_number: int) -> SkillVersion:
@@ -205,12 +209,16 @@ class SkillService:
 
         Returns:
             The skill content as it was in that version
+
+        Raises:
+            ApiError: If the response is empty
         """
-        return self._api.get(
-            f"/v1/skills/{skill_id}/versions/{version_number}",
+        version = self._api.get(
+            f"/v1/skills/{quote(skill_id, safe='')}/versions/{version_number}",
             SkillVersion,
             wrap_response=False,
         )
+        return self._require_reply(version)
 
     def compare_versions(self, skill_id: str, v1: int, v2: int) -> dict[str, Any]:
         """Compare two versions of a skill.
@@ -224,12 +232,16 @@ class SkillService:
 
         Returns:
             Dict with `version1`, `version2` and their `differences`
+
+        Raises:
+            ApiError: If the response is empty
         """
-        return self._api.get(
-            f"/v1/skills/{skill_id}/versions/{v1}/compare/{v2}",
+        comparison = self._api.get(
+            f"/v1/skills/{quote(skill_id, safe='')}/versions/{v1}/compare/{v2}",
             dict,
             wrap_response=False,
         )
+        return self._require_reply(comparison)
 
     def get_version_companion_file(
         self, skill_id: str, version_number: int, path: str
@@ -245,13 +257,24 @@ class SkillService:
 
         Returns:
             The companion file including its content in that version
+
+        Raises:
+            ApiError: If the response is empty
         """
-        return self._api.get(
-            f"/v1/skills/{skill_id}/versions/{version_number}/companion-files/content",
+        file = self._api.get(
+            f"/v1/skills/{quote(skill_id, safe='')}/versions/{version_number}/companion-files/content",
             SkillCompanionFilePayload,
             params={"path": path},
             wrap_response=False,
         )
+        return self._require_reply(file)
+
+    @staticmethod
+    def _require_reply(reply: T) -> T:
+        """Refuse an empty 2xx reply, which would otherwise read as no data."""
+        if not reply:
+            raise ApiError("Skill version response is empty")
+        return reply
 
     # Import/Export Operations
 
