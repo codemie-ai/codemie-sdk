@@ -213,7 +213,7 @@ class ValidationTimeoutError(HostedAppError):
 
 
 class NotManagerError(HostedAppNotFoundError):
-    """The caller does not manage the application, so it cannot change or download it."""
+    """The caller does not manage the application, so it cannot make the change or the download."""
 
 
 class VersionNotDownloadableError(HostedAppNotFoundError):

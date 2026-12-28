@@ -321,6 +321,34 @@ def test_an_app_read_without_the_write_ability_is_not_a_manager(service):
     assert len(request.call_args_list) == 2
 
 
+@pytest.mark.parametrize(
+    ("app_state", "error_class"),
+    [
+        ({"has_active_version": False, "can_download_live": False}, NoLiveVersionError),
+        ({"can_download_live": False}, VersionNotDownloadableError),
+        ({"can_download_live": True}, HostedAppNotFoundError),
+    ],
+)
+def test_a_person_allowed_to_download_gets_the_reason_of_the_live_404(
+    service, app_state, error_class
+):
+    app = {**_APP, "user_abilities": ["read"], **app_state}
+    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]) as request:
+        with pytest.raises(HostedAppNotFoundError) as raised:
+            service.download_original(_APP_ID)
+
+    assert type(raised.value) is error_class
+    # Versions are shown to managers only, so none is read.
+    assert _sent(request) == [("GET", f"/{_APP_ID}/original"), ("GET", f"/{_APP_ID}")]
+
+
+def test_a_person_allowed_to_download_is_not_a_manager_on_a_version_route(service):
+    app = {**_APP, "user_abilities": ["read"], "can_download_live": True}
+    with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]):
+        with pytest.raises(NotManagerError):
+            service.download_original(_APP_ID, "ver-2")
+
+
 def test_a_writer_whose_app_read_has_no_etag_is_classified_further(service):
     app = {**_APP, "etag": None, "has_active_version": False}
     with patch(_REQUEST, side_effect=[_not_found(), _answer(app)]):

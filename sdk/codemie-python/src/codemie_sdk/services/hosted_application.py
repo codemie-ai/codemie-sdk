@@ -1182,7 +1182,8 @@ class HostedApplicationService:
     ) -> HostedApplicationDownload:
         """Stream the original artifact of the live version, or of one version.
 
-        Only a manager of the application can download. The body is not read here: read it with
+        A manager of the application can download any version; a person given download access
+        (see ``allow_download``) only the live one. The body is not read here: read it with
         ``iter_content`` and close the result, or use it as a context manager.
 
         Args:
@@ -1195,7 +1196,8 @@ class HostedApplicationService:
             The stream with ``filename``, ``content_type`` and ``content_length``
 
         Raises:
-            NotManagerError: The caller does not manage the application
+            NotManagerError: The caller does not manage the application and, on the live route,
+                has no download access either
             NoLiveVersionError: No version is live (live route only)
             VersionNotDownloadableError: The version has no artifact to download
             HostedAppNotFoundError: Nothing else explains the 404
@@ -1246,13 +1248,28 @@ class HostedApplicationService:
 
         try:
             app = self.get_application(app_id)
-            if not _can_write(app):
+            manager = _can_write(app)
+            # The server sends ``can_download_live`` to managers and to people with download access,
+            # which covers the live version only.
+            if not manager and (
+                version_id is not None or app.can_download_live is None
+            ):
                 return refuse(
                     NotManagerError,
-                    "Only a manager of the application can download its original",
+                    "Only a manager of the application can download its original"
+                    if version_id is not None
+                    else "Only a manager of the application or a person with download access "
+                    "can download its original",
                 )
             if version_id is None and app.has_active_version is False:
                 return refuse(NoLiveVersionError, "The application has no live version")
+            if not manager:
+                # Versions are shown to managers only, so the application's own flag decides.
+                if app.can_download_live is False:
+                    return refuse(
+                        VersionNotDownloadableError, "The version cannot be downloaded"
+                    )
+                return refuse(HostedAppNotFoundError, str(original))
             target = version_id or app.active_version_id
             if target:
                 version = self.get_version(app_id, target)
