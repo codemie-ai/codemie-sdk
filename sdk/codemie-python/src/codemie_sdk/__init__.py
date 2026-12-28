@@ -363,6 +363,7 @@ from .exceptions import (
     hosted_error_from,
 )
 from .models.scheduler import (
+    SchedulerFilterOptions,
     SchedulerLastRun,
     SchedulerListItem,
     SchedulerListResponse,
@@ -677,6 +678,7 @@ __all__ = [
     "VersionNotDownloadableError",
     "NoLiveVersionError",
     "hosted_error_from",
+    "SchedulerFilterOptions",
     "SchedulerLastRun",
     "SchedulerListItem",
     "SchedulerListResponse",
