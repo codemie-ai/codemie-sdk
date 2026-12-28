@@ -299,7 +299,6 @@ def test_a_non_json_refusal_over_64_kib_is_classified_by_status_and_bounded(serv
     [
         ("NO_LIVE_VERSION", NoLiveVersionError),
         ("VERSION_NOT_DOWNLOADABLE", VersionNotDownloadableError),
-        ("ORIGINAL_MISSING", OriginalMissingError),
     ],
 )
 def test_a_coded_404_raises_the_specific_class_with_one_request(
@@ -313,6 +312,17 @@ def test_a_coded_404_raises_the_specific_class_with_one_request(
     assert isinstance(raised.value, HostedAppNotFoundError)
     assert raised.value.code == code
     assert str(raised.value) == f"backend says {code}"
+    assert _sent(request) == [("GET", f"/{_APP_ID}/original")]
+
+
+def test_a_missing_original_is_not_reported_as_not_found(service):
+    refusal = _refusal("ORIGINAL_MISSING", 503)
+    with patch(_REQUEST, side_effect=[refusal]) as request:
+        with pytest.raises(OriginalMissingError) as raised:
+            service.download_original(_APP_ID)
+
+    assert not isinstance(raised.value, HostedAppNotFoundError)
+    assert raised.value.status_code == 503
     assert _sent(request) == [("GET", f"/{_APP_ID}/original")]
 
 

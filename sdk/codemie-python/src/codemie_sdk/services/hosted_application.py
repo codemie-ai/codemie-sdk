@@ -1191,9 +1191,11 @@ class HostedApplicationService:
             NoLiveVersionError: No version is live (code ``NO_LIVE_VERSION``)
             VersionNotDownloadableError: The version cannot be downloaded
                 (code ``VERSION_NOT_DOWNLOADABLE``)
-            OriginalMissingError: The original is missing (code ``ORIGINAL_MISSING``)
             HostedAppNotFoundError: Any other 404
-            ServiceBusyError: Downloads are busy; see ``retry_after``
+            OriginalMissingError: The original is missing from storage, a server failure
+                (code ``ORIGINAL_MISSING``)
+            ServiceBusyError: Downloads or the storage are busy; see ``retry_after``
+            ServiceUnavailableError: A 503 that says nothing about when to try again
         """
         path = (
             self._path(app_id, "original")

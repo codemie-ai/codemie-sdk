@@ -673,8 +673,8 @@ describe("HostedApplicationService uploads and waits", () => {
       expect(api.get).toHaveBeenCalledTimes(2);
     });
 
-    it("stops at once on a 503 without Retry-After", async () => {
-      api.get.mockRejectedValueOnce(hostedFailure("SOMETHING", 503));
+    it.each(["SOMETHING", "STORAGE_UNAVAILABLE"])("stops at once on a 503 %s without Retry-After", async (code) => {
+      api.get.mockRejectedValueOnce(hostedFailure(code, 503));
 
       const err = await service.waitForValidation("app-1", "ver-1", { interval: 5 }).catch((e) => e);
 

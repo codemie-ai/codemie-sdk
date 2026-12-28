@@ -647,8 +647,12 @@ def test_a_503_on_one_poll_waits_at_least_its_retry_after_and_goes_on(service, c
     assert len(request.call_args_list) == 2
 
 
-def test_a_503_without_retry_after_stops_the_poll_at_once(service, clock):
-    unavailable = _answer(None, 503)
+@pytest.mark.parametrize(
+    "unavailable",
+    [_answer(None, 503), _failure("STORAGE_UNAVAILABLE", 503)],
+    ids=["no-code", "storage-unavailable"],
+)
+def test_a_503_without_retry_after_stops_the_poll_at_once(service, clock, unavailable):
     with patch(_REQUEST, side_effect=[unavailable]) as request:
         with pytest.raises(ServiceUnavailableError):
             service.wait_for_validation(_APP_ID, "ver-1", interval=5)

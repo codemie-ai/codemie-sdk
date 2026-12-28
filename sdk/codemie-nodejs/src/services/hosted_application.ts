@@ -440,8 +440,8 @@ export class HostedApplicationService {
    * `connect_timeout` (seconds, default 30) bounds the wait for the response; `idle_timeout` (seconds,
    * default 60) destroys the stream with an error when no bytes arrive for that long. A refusal is mapped
    * from the server's code: `NoLiveVersionError` (NO_LIVE_VERSION), `VersionNotDownloadableError`
-   * (VERSION_NOT_DOWNLOADABLE), `OriginalMissingError` (ORIGINAL_MISSING); any other 404 is a plain
-   * `HostedAppNotFoundError`. No extra reads are made.
+   * (VERSION_NOT_DOWNLOADABLE); any other 404 is a plain `HostedAppNotFoundError`. `OriginalMissingError`
+   * (ORIGINAL_MISSING) is a server failure, not a not-found. No extra reads are made.
    */
   async downloadOriginal(
     appId: string,

@@ -179,15 +179,15 @@ _TABLE = [
     ("NOT_FOUND", 404, HostedAppNotFoundError),
     ("NO_LIVE_VERSION", 404, NoLiveVersionError),
     ("VERSION_NOT_DOWNLOADABLE", 404, VersionNotDownloadableError),
-    ("ORIGINAL_MISSING", 404, OriginalMissingError),
+    ("ORIGINAL_MISSING", 503, OriginalMissingError),
     ("VALIDATION_IMMUTABLE", 409, VersionStateError),
     ("UPLOAD_TOO_LARGE", 413, UploadTooLargeError),
     ("COVER_TOO_LARGE", 413, UploadTooLargeError),
     ("CSRF_REJECTED", 403, RequestRejectedError),
     ("UNSUPPORTED_MEDIA_TYPE", 415, RequestRejectedError),
     ("DOWNLOADS_BUSY", 429, ServiceBusyError),
-    ("STORAGE_UNAVAILABLE", 503, ServiceBusyError),
-    ("CONTENT_UNAVAILABLE", 503, ServiceBusyError),
+    ("STORAGE_UNAVAILABLE", 503, ServiceUnavailableError),
+    ("CONTENT_UNAVAILABLE", 503, ServiceUnavailableError),
 ]
 
 
@@ -245,11 +245,24 @@ def test_a_503_without_a_usable_retry_after_is_unavailable_not_busy(headers):
 
 
 @pytest.mark.parametrize("code", ["STORAGE_UNAVAILABLE", "CONTENT_UNAVAILABLE"])
-def test_a_coded_503_without_retry_after_stays_busy(code):
-    error = hosted_error_from(_failure(503, code))
+def test_a_storage_503_is_busy_only_with_retry_after(code):
+    busy = hosted_error_from(_failure(503, code, headers={"Retry-After": "5"}))
+    unavailable = hosted_error_from(_failure(503, code))
 
-    assert type(error) is ServiceBusyError
-    assert error.retry_after is None
+    assert type(busy) is ServiceBusyError
+    assert busy.retry_after == 5
+    assert type(unavailable) is ServiceUnavailableError
+    assert unavailable.retry_after is None
+    assert busy.code == unavailable.code == code
+
+
+def test_a_missing_original_is_a_server_failure_not_a_not_found():
+    error = hosted_error_from(_failure(503, "ORIGINAL_MISSING"))
+
+    assert type(error) is OriginalMissingError
+    assert error.status_code == 503
+    assert not isinstance(error, NotFoundError)
+    assert not isinstance(error, ServiceBusyError)
 
 
 @pytest.mark.parametrize(
@@ -322,7 +335,7 @@ def test_local_errors_need_no_response():
     assert isinstance(local[3], NotFoundError)
     assert issubclass(VersionNotDownloadableError, HostedAppNotFoundError)
     assert issubclass(NoLiveVersionError, HostedAppNotFoundError)
-    assert issubclass(OriginalMissingError, HostedAppNotFoundError)
+    assert not issubclass(OriginalMissingError, HostedAppNotFoundError)
 
 
 def test_share_with_users_raises_feature_disabled(service):
