@@ -18,35 +18,6 @@ export enum SkillSortBy {
   RELEVANCE = "relevance",
 }
 
-export enum SkillCategory {
-  DEVELOPMENT = "development",
-  ENGINEERING = "engineering",
-  TESTING = "testing",
-  QUALITY_ASSURANCE = "quality_assurance",
-  CODE_REVIEW = "code_review",
-  DOCUMENTATION = "documentation",
-  DEVOPS = "devops",
-  SECURITY = "security",
-  COMPLIANCE = "compliance",
-  MONITORING_ALERTS = "monitoring_alerts",
-  ARCHITECTURE = "architecture",
-  UI_UX_DESIGN = "ui_ux_design",
-  DATA_ANALYSIS = "data_analysis",
-  DATA_ANALYTICS = "data_analytics",
-  PROJECT_MANAGEMENT = "project_management",
-  PRODUCT_MANAGEMENT = "product_management",
-  BUSINESS_ANALYSIS = "business_analysis",
-  MIGRATION_MODERNIZATION = "migration_modernization",
-  SUPPORT = "support",
-  CUSTOMER_EXPERIENCE = "customer_experience",
-  KNOWLEDGE_MANAGEMENT = "knowledge_management",
-  TRAINING = "training",
-  PRESALES = "presales",
-  INTERVIEW = "interview",
-  TALENT_ACQUISITION = "talent_acquisition",
-  OTHER = "other",
-}
-
 export interface SkillCreatedBy {
   id: string;
   username: string;
@@ -60,7 +31,8 @@ export interface SkillListItem {
   project: string;
   visibility: SkillVisibility;
   created_by: SkillCreatedBy | null;
-  categories: SkillCategory[];
+  /** Platform category ids (see `listCategories()`). */
+  categories: string[];
   createdDate: string;
   updatedDate: string | null;
   is_attached: boolean;
@@ -128,7 +100,7 @@ export interface SkillCompanionFilePayload {
   size_bytes?: number;
 }
 
-/** Skill category API response item. */
+/** Skill category API response item. `value` is a platform category id, `label` its name. */
 export interface SkillCategoryItem {
   value: string;
   label: string;
@@ -145,7 +117,7 @@ export interface SkillCreateParams {
   content: string;
   project: string;
   visibility?: SkillVisibility;
-  /** Max 3 categories. */
+  /** Max 3 platform category ids from `listCategories()`; unknown ids are rejected with 422. */
   categories?: string[];
   toolkits?: unknown[];
   mcp_servers?: unknown[];
@@ -163,7 +135,7 @@ export interface SkillUpdateParams {
   content?: string;
   project?: string;
   visibility?: SkillVisibility;
-  /** Max 3 categories. */
+  /** Max 3 platform category ids from `listCategories()`; unknown ids are rejected with 422. */
   categories?: string[];
   toolkits?: unknown[];
   mcp_servers?: unknown[];

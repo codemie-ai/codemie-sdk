@@ -10,6 +10,10 @@ export interface CategoryResponse {
   description?: string;
   marketplaceAssistantCount: number;
   projectAssistantCount: number;
+  /** Public skills in this category. Absent on older backends. */
+  marketplaceSkillCount?: number;
+  /** Non-public (project and private) skills in this category. Absent on older backends. */
+  projectSkillCount?: number;
   /** ISO datetime string */
   createdAt: string;
   /** ISO datetime string */
