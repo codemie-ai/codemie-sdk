@@ -199,11 +199,22 @@ export class RequestRejectedError extends HostedAppError {
   }
 }
 
-/** The service is busy or unavailable (429/503); see `retryAfter`. */
+/** The service is busy (429, or 503 with `Retry-After`); see `retryAfter`. */
 export class ServiceBusyError extends HostedAppError {
   constructor(message: string, options: HostedErrorOptions = {}) {
     super(message, options);
     this.name = "ServiceBusyError";
+  }
+}
+
+/**
+ * The service answered 503 without a usable `Retry-After`; the SDK does not retry it.
+ * Not a `ServiceBusyError`: nothing tells when to try again.
+ */
+export class ServiceUnavailableError extends HostedAppError {
+  constructor(message: string, options: HostedErrorOptions = {}) {
+    super(message, options);
+    this.name = "ServiceUnavailableError";
   }
 }
 
@@ -239,6 +250,14 @@ export class NoLiveVersionError extends HostedAppNotFoundError {
   }
 }
 
+/** Download: the original artifact is missing from storage. */
+export class OriginalMissingError extends HostedAppNotFoundError {
+  constructor(message: string, options: HostedErrorOptions = {}) {
+    super(message, options);
+    this.name = "OriginalMissingError";
+  }
+}
+
 /** Any hosted error: `HostedAppError` or a not-found kind, which extends `NotFoundError` instead. */
 export type AnyHostedError = HostedAppError | HostedAppNotFoundError;
 
@@ -255,10 +274,15 @@ const CODE_TABLE: Record<string, HostedErrorFactory> = {
   ACCOUNT_NOT_SUPPORTED: (m, o) => new AccountNotSupportedError(m, o),
   AUTHENTICATION_REQUIRED: (m, o) => new AuthenticationRequiredError(m, o),
   NOT_FOUND: (m, o) => new HostedAppNotFoundError(m, o),
+  NO_LIVE_VERSION: (m, o) => new NoLiveVersionError(m, o),
+  VERSION_NOT_DOWNLOADABLE: (m, o) => new VersionNotDownloadableError(m, o),
+  ORIGINAL_MISSING: (m, o) => new OriginalMissingError(m, o),
   VALIDATION_IMMUTABLE: (m, o) => new VersionStateError(m, o),
   UPLOAD_TOO_LARGE: (m, o) => new UploadTooLargeError(m, o),
   CSRF_REJECTED: (m, o) => new RequestRejectedError(m, o),
   UNSUPPORTED_MEDIA_TYPE: (m, o) => new RequestRejectedError(m, o),
+  STORAGE_UNAVAILABLE: (m, o) => new ServiceBusyError(m, o),
+  CONTENT_UNAVAILABLE: (m, o) => new ServiceBusyError(m, o),
 };
 
 function isRecord(value: unknown): value is AnyJson {
@@ -268,7 +292,7 @@ function isRecord(value: unknown): value is AnyJson {
 /**
  * Turn a generic `ApiError` into the matching hosted error.
  *
- * Order: the backend code, then the status (404 to not-found, 429/503 to busy), then `HostedAppError`.
+ * Order: the backend code, then the status (404 to not-found, 429 and 503 with `Retry-After` to busy, 503 without it to unavailable), then `HostedAppError`.
  */
 export function toHostedError(err: ApiError, ctx: HostedErrorContext = {}): AnyHostedError {
   const envelope = isRecord(err.response?.error) ? err.response?.error : undefined;
@@ -296,8 +320,11 @@ export function toHostedError(err: ApiError, ctx: HostedErrorContext = {}): AnyH
   if (err.statusCode === 404) {
     return new HostedAppNotFoundError(message, options);
   }
-  if (err.statusCode === 429 || err.statusCode === 503) {
+  if (err.statusCode === 429 || (err.statusCode === 503 && typeof err.retryAfter === "number" && Number.isFinite(err.retryAfter))) {
     return new ServiceBusyError(message, options);
+  }
+  if (err.statusCode === 503) {
+    return new ServiceUnavailableError(message, options);
   }
   return new HostedAppError(message, options);
 }

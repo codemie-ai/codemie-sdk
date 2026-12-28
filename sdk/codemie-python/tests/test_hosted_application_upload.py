@@ -31,6 +31,7 @@ from codemie_sdk.exceptions import (
     HostedAppNotFoundError,
     InvalidRequestError,
     ServiceBusyError,
+    ServiceUnavailableError,
     UnsupportedArtifactError,
     UploadTooLargeError,
     ValidationTimeoutError,
@@ -644,6 +645,16 @@ def test_a_503_on_one_poll_waits_at_least_its_retry_after_and_goes_on(service, c
     assert outcome.version.validation_state == "accepted"
     assert clock["sleeps"] == [12]
     assert len(request.call_args_list) == 2
+
+
+def test_a_503_without_retry_after_stops_the_poll_at_once(service, clock):
+    unavailable = _answer(None, 503)
+    with patch(_REQUEST, side_effect=[unavailable]) as request:
+        with pytest.raises(ServiceUnavailableError):
+            service.wait_for_validation(_APP_ID, "ver-1", interval=5)
+
+    assert len(request.call_args_list) == 1
+    assert clock["sleeps"] == []
 
 
 @pytest.mark.parametrize(
