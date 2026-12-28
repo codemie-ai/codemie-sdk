@@ -1174,7 +1174,8 @@ class HostedApplicationService:
     ) -> HostedApplicationDownload:
         """Stream the original artifact of the live version, or of one version.
 
-        Only a manager of the application can download. The body is not read here: read it with
+        A manager of the application can download any version; a person given download access
+        (see ``allow_download``) only the live one. The body is not read here: read it with
         ``iter_content`` and close the result, or use it as a context manager.
 
         Args:
@@ -1477,6 +1478,35 @@ class HostedApplicationService:
         """People the application is shared with by name (owner only)."""
         return self._send(
             "GET", self._path(app_id, "shared-with"), HostedApplicationSharedWith
+        )
+
+    def allow_download(
+        self, app_id: str, user_ids: list[str]
+    ) -> HostedApplicationSharedWith:
+        """Let people download the live original (sharing managers only).
+
+        Someone without view access gets it first. The answer lists everyone the application
+        is shared with; ``can_download`` of each entry says who may download.
+        """
+        return self._send(
+            "POST",
+            self._path(app_id, "download-access"),
+            HostedApplicationSharedWith,
+            json_data={"user_ids": user_ids},
+        )
+
+    def stop_download(
+        self, app_id: str, user_ids: list[str]
+    ) -> HostedApplicationSharedWith:
+        """Stop people downloading the live original (sharing managers only).
+
+        They keep their view access; ``unshare`` takes both away.
+        """
+        return self._send(
+            "DELETE",
+            self._path(app_id, "download-access"),
+            HostedApplicationSharedWith,
+            json_data={"user_ids": user_ids},
         )
 
     def sharable_users(self, app_id: str, q: str) -> HostedApplicationSharableUsers:
