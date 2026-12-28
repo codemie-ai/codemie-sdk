@@ -189,6 +189,8 @@ from .models.skill import (
     SkillStatsItem,
     SingleSkillStatsResponse,
     SkillPagination,
+    SkillVersion,
+    SkillVersionSummary,
 )
 from .services.skill import SkillService
 from .models.assistant import (
@@ -525,6 +527,8 @@ __all__ = [
     "SkillStatsItem",
     "SingleSkillStatsResponse",
     "SkillPagination",
+    "SkillVersion",
+    "SkillVersionSummary",
     "SkillService",
     "BuiltinSubagent",
     "IntegrationListPagination",
