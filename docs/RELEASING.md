@@ -20,7 +20,7 @@ A merge to `main` never releases a package. A `python-v*` tag runs only the Pyth
 
 ## How versions work
 
-The tag is the version: `python-v0.1.665` releases `0.1.665`. The manifest (`pyproject.toml`, `package.json`) holds only the base line, `MAJOR.MINOR.0`. It is `0.1.0` today.
+The tag is the version: `python-v0.1.665` releases `0.1.665`. The manifest (`pyproject.toml`, `package.json`) holds only the base line, `MAJOR.MINOR.0`. It is `0.1.0` for Python and `0.2.0` for Node.js today.
 
 - The tag must be a release `MAJOR.MINOR.PATCH` or release candidate `MAJOR.MINOR.PATCH-rcN` (such as `python-v0.1.665-rc0` or `node-v0.1.665-rc0`) on the same `MAJOR.MINOR` line as the manifest. Other pre-release tags, a missing part or a leading zero fails.
 - Release candidate versions (`-rcN`) are published under the `rc` dist-tag on npm (`npm install codemie-sdk@rc`), keeping `latest` pointing to stable. On PyPI, pip ignores pre-releases by default.
