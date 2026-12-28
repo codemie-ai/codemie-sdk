@@ -492,6 +492,39 @@ def test_share_and_unshare_send_user_ids_with_the_right_verbs(service):
     assert unshared.shared_with == []
 
 
+def test_allow_and_stop_download_send_user_ids_with_the_right_verbs(service):
+    allowed_entry = {"id": "u-2", "can_download": True}
+    stopped_entry = {"id": "u-2", "can_download": False}
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.side_effect = [
+            _ok_response({"shared_with": [allowed_entry]}),
+            _ok_response({"shared_with": [stopped_entry]}),
+        ]
+        allowed = service.allow_download(_APP_ID, ["u-2"])
+        stopped = service.stop_download(_APP_ID, ["u-2"])
+    post, delete = request.call_args_list
+
+    assert post.kwargs["method"] == "POST"
+    assert post.kwargs["url"] == f"{_BASE}/{_APP_ID}/download-access"
+    assert post.kwargs["json"] == {"user_ids": ["u-2"]}
+    assert delete.kwargs["method"] == "DELETE"
+    assert delete.kwargs["url"] == f"{_BASE}/{_APP_ID}/download-access"
+    assert delete.kwargs["json"] == {"user_ids": ["u-2"]}
+    assert allowed.shared_with == [allowed_entry]
+    assert stopped.shared_with == [stopped_entry]
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_application_reads_can_download_live(value):
+    app = HostedApplication.model_validate({**_APP, "can_download_live": value})
+
+    assert app.can_download_live is value
+
+
+def test_application_without_can_download_live_leaves_it_unset():
+    assert HostedApplication.model_validate(_APP).can_download_live is None
+
+
 def test_share_link_calls_and_open_by_token(service):
     link = {"link": {"id": "l-1", "token": "tok", "created_at": "2026-01-01T00:00:00"}}
     with patch("codemie_sdk.utils.http.requests.request") as request:
