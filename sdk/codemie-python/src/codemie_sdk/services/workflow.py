@@ -205,6 +205,9 @@ class WorkflowService:
                     - shared: bool (defaults to False)
                     - icon_url: Optional URL for workflow icon
                     - categories: Optional list of category IDs (at most 3)
+                    - conversation_starters: Optional list of suggested first
+                      messages shown in a new chat (at most 4, each at most 200
+                      characters after trimming)
             typed_errors: When True, send ``error_format=json`` and raise
                 ``ContractValidationError`` on a contract validation rejection.
 
@@ -275,6 +278,8 @@ class WorkflowService:
                     - icon_url: New icon URL
                     - categories: New list of category IDs (at most 3); omit to keep
                       the current ones, pass [] to clear them
+                    - conversation_starters: New list of suggested first messages
+                      (at most 4); omit to keep the current ones, pass [] to clear them
                     Only specified fields will be updated.
             typed_errors: When True, send ``error_format=json`` and raise
                 ``ContractValidationError`` on a contract validation rejection.

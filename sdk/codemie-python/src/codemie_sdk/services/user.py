@@ -6,12 +6,17 @@ from ..models.user import (
     AdminUserConversation,
     AdminUserProject,
     CodeMieUserDetail,
+    FavoritesData,
+    FavoritesList,
     PaginatedUserListResponse,
     User,
     UserData,
+    UserPreferences,
     UserProjectsResponse,
 )
 from ..utils.http import ApiRequestHandler, TokenSource
+
+FAVORITES_KINDS = ("assistants", "skills", "workflows", "hosted-applications")
 
 
 class UserService:
@@ -259,5 +264,80 @@ class UserService:
         return self._api.get(
             f"/v1/admin/users/{user_id}/conversations/{conversation_id}",
             AdminUserConversation,
+            wrap_response=False,
+        )
+
+    def get_preferences(self, user_id: str) -> UserPreferences:
+        """Get the preferences record of a user: pinned assistants and favorites.
+
+        Only the user themselves or a platform admin may read it.
+
+        Args:
+            user_id: The user's unique identifier
+        """
+        return self._api.get(
+            f"/v1/preferences/{user_id}", UserPreferences, wrap_response=False
+        )
+
+    def update_favorites(
+        self, user_id: str, favorites: FavoritesData | Dict[str, List[str]]
+    ) -> UserPreferences:
+        """Replace the favorites document of a user.
+
+        The platform replaces the whole document, so a call that omits a kind (for example
+        ``skills``) clears it: read the current favorites first and send them back together
+        with the change. Pinned assistants are left as they are.
+
+        Args:
+            user_id: The user's unique identifier
+            favorites: Favorited ids per kind, a ``FavoritesData`` or a dict with the keys
+                ``assistants``, ``workflows``, ``skills`` and ``hosted_applications``
+        """
+        document = (
+            favorites.model_dump()
+            if isinstance(favorites, FavoritesData)
+            else dict(favorites)
+        )
+        return self._api.put(
+            f"/v1/preferences/{user_id}",
+            UserPreferences,
+            json_data={"favorites": document},
+            wrap_response=False,
+        )
+
+    def get_favorites(
+        self,
+        user_id: str,
+        kind: str,
+        page: int = 0,
+        per_page: int = 12,
+        **filters: Any,
+    ) -> FavoritesList:
+        """List the favorites of a user of one kind as rendered cards, filtered and paged.
+
+        Args:
+            user_id: The user's unique identifier
+            kind: One of ``assistants``, ``skills``, ``workflows`` or ``hosted-applications``
+            page: Page number (0-indexed)
+            per_page: Results per page (1 to 100)
+            **filters: Filters the route of the kind accepts, such as ``search``, ``project``,
+                ``categories``, ``created_by``, ``shared`` (all kinds but skills) and
+                ``visibility`` (skills only). Filters set to None are not sent.
+
+        Raises:
+            ValueError: If ``kind`` is not one of the kinds above
+        """
+        if kind not in FAVORITES_KINDS:
+            raise ValueError(
+                f"Unknown favorites kind {kind!r}, expected one of {FAVORITES_KINDS}"
+            )
+        params: Dict[str, Any] = {"page": page, "per_page": per_page}
+        params.update(
+            {key: value for key, value in filters.items() if value is not None}
+        )
+        return self._api.get(
+            f"/v1/preferences/{user_id}/favorites/{kind}",
+            FavoritesList,
+            params=params,
             wrap_response=False,
         )

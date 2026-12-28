@@ -699,6 +699,17 @@ class AssistantChatRequest(BaseModel):
             "assistant chat endpoints only; the conversations endpoint ignores it."
         ),
     )
+    skill_ids: list[str] | None = Field(
+        default=None,
+        description=(
+            "Skill IDs to add for this request. The server merges them with the "
+            "assistant's own skill_ids. It applies to the assistant chat calls "
+            "(chat, chat_by_slug, chat_with_version) and to "
+            "POST /v1/conversations/{id}/messages. ConversationService.chat sends "
+            "it, but its route (PUT /v1/conversations/{id}) updates the "
+            "conversation and ignores it, so no skill is added there."
+        ),
+    )
 
 
 class AgentMode(str, Enum):

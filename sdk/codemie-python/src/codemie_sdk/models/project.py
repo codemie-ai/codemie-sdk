@@ -355,6 +355,26 @@ class BulkAssignmentResponse(BaseModel):
     results: list[BulkAssignmentResultItem]
 
 
+class BulkSetDefaultRequest(BaseModel):
+    """Request body that makes a project the default project of several members."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    user_ids: list[str] = Field(
+        ...,
+        description="IDs of the project members; the platform accepts 1-100",
+    )
+
+
+class BulkSetDefaultResponse(BaseModel):
+    """Response after a project was made the default project of its members."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    project: str
+    updated: int
+
+
 class CsvImportRowResult(BaseModel):
     """Per-row result from a CSV import validation."""
 

@@ -38,6 +38,7 @@ from codemie_sdk.models.hosted_application import (
     HostedApplicationVersion,
     HostedApplicationVersionQueued,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from codemie_sdk.exceptions import (
     HostedAppError,
@@ -969,3 +970,92 @@ def test_version_model_reads_can_download():
     assert HostedApplicationVersion.model_validate(_VERSION).can_download is True
     bare = {k: v for k, v in _VERSION.items() if k != "can_download"}
     assert HostedApplicationVersion.model_validate(bare).can_download is None
+
+
+_SEND = {
+    "app_id": _APP_ID,
+    "name": "demo",
+    "version_id": _VERSION_ID,
+    "validation_state": "queued",
+    "excluded": [".hidden/a.txt"],
+    "content_changed": False,
+}
+_SEND_KEY = "workspace-send-key-0001"
+
+
+def test_send_workspace_artifact_posts_a_new_application(service):
+    new_app = {"name": "demo", "description": "demo app", "project": "demo-project"}
+
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_SEND, 201)
+        result = service.send_workspace_artifact(
+            "chat-1",
+            "folder",
+            ["site/index.html", "site/app.js"],
+            folder="site",
+            new_app=new_app,
+            idempotency_key=_SEND_KEY,
+        )
+
+    kwargs = request.call_args.kwargs
+    assert kwargs["method"] == "POST"
+    assert kwargs["url"] == f"{_BASE}/workspace-sends"
+    assert kwargs["json"] == {
+        "conversation_id": "chat-1",
+        "mode": "folder",
+        "folder": "site",
+        "paths": ["site/index.html", "site/app.js"],
+        "new_app": new_app,
+    }
+    assert kwargs["headers"]["Idempotency-Key"] == _SEND_KEY
+    assert kwargs["headers"]["Content-Type"] == "application/json"
+    assert "If-Match" not in kwargs["headers"]
+    assert isinstance(result, HostedApplicationWorkspaceSend)
+    assert result.app_id == _APP_ID
+    assert result.version_id == _VERSION_ID
+    assert result.validation_state == "queued"
+    assert result.excluded == [".hidden/a.txt"]
+    assert result.content_changed is False
+
+
+def test_send_workspace_artifact_posts_a_new_version_of_an_application(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        request.return_value = _ok_response(_SEND, 201)
+        service.send_workspace_artifact(
+            "chat-1", "file", ["index.html"], app_id=_APP_ID
+        )
+
+    body = request.call_args.kwargs["json"]
+    assert body["app_id"] == _APP_ID
+    assert "new_app" not in body
+    assert body["folder"] == ""
+    assert request.call_args.kwargs["headers"]["Idempotency-Key"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {
+            "new_app": {"name": "a", "description": "b", "project": "c"},
+            "app_id": _APP_ID,
+        },
+    ],
+    ids=["no-target", "both-targets"],
+)
+def test_send_workspace_artifact_needs_exactly_one_target(service, target):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.send_workspace_artifact("chat-1", "file", ["a.html"], **target)
+
+    request.assert_not_called()
+
+
+def test_send_workspace_artifact_refuses_a_malformed_key_before_sending(service):
+    with patch("codemie_sdk.utils.http.requests.request") as request:
+        with pytest.raises(InvalidRequestError):
+            service.send_workspace_artifact(
+                "chat-1", "file", ["a.html"], app_id=_APP_ID, idempotency_key="short"
+            )
+
+    request.assert_not_called()

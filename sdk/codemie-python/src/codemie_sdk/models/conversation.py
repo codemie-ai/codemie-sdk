@@ -144,7 +144,7 @@ class AssistantDataItem(BaseModel):
     """Model represents details for an assistant included in a conversation."""
 
     assistant_id: str
-    assistant_name: str
+    assistant_name: str | None = None
     assistant_icon: str | None
     assistant_type: str | None
     context: list[ContextItem | str] | None = None
