@@ -250,8 +250,11 @@ export class NoLiveVersionError extends HostedAppNotFoundError {
   }
 }
 
-/** Download: the original artifact is missing from storage. */
-export class OriginalMissingError extends HostedAppNotFoundError {
+/**
+ * Download: the original artifact is missing from storage. A server failure (503), not a not-found: the
+ * application and its version exist.
+ */
+export class OriginalMissingError extends HostedAppError {
   constructor(message: string, options: HostedErrorOptions = {}) {
     super(message, options);
     this.name = "OriginalMissingError";
@@ -281,8 +284,6 @@ const CODE_TABLE: Record<string, HostedErrorFactory> = {
   UPLOAD_TOO_LARGE: (m, o) => new UploadTooLargeError(m, o),
   CSRF_REJECTED: (m, o) => new RequestRejectedError(m, o),
   UNSUPPORTED_MEDIA_TYPE: (m, o) => new RequestRejectedError(m, o),
-  STORAGE_UNAVAILABLE: (m, o) => new ServiceBusyError(m, o),
-  CONTENT_UNAVAILABLE: (m, o) => new ServiceBusyError(m, o),
 };
 
 function isRecord(value: unknown): value is AnyJson {

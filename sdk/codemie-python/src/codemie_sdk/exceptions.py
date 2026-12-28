@@ -231,8 +231,11 @@ class NoLiveVersionError(HostedAppNotFoundError):
     """The application has no live version."""
 
 
-class OriginalMissingError(HostedAppNotFoundError):
-    """The original artifact of the version is missing from storage."""
+class OriginalMissingError(HostedAppError):
+    """The original artifact of the version is missing from storage.
+
+    A server failure (503), not a not-found: the application and its version exist.
+    """
 
 
 _HOSTED_ERRORS_BY_CODE: dict[str, type[HostedAppError]] = {
@@ -254,8 +257,6 @@ _HOSTED_ERRORS_BY_CODE: dict[str, type[HostedAppError]] = {
     "COVER_TOO_LARGE": UploadTooLargeError,
     "CSRF_REJECTED": RequestRejectedError,
     "UNSUPPORTED_MEDIA_TYPE": RequestRejectedError,
-    "STORAGE_UNAVAILABLE": ServiceBusyError,
-    "CONTENT_UNAVAILABLE": ServiceBusyError,
 }
 
 

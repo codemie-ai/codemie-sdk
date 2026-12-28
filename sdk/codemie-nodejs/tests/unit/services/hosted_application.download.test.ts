@@ -234,6 +234,14 @@ describe("HostedApplicationService.downloadOriginal", () => {
       expect(err).not.toBeInstanceOf(ServiceBusyError);
     });
 
+    it("does not report a missing original as not found", async () => {
+      streamMock().mockRejectedValue(hostedFailure("ORIGINAL_MISSING", 503));
+      const err = await service.downloadOriginal("app-1").catch((e) => e);
+      expect(err).toBeInstanceOf(OriginalMissingError);
+      expect(err).not.toBeInstanceOf(HostedAppNotFoundError);
+      expect(getMock()).not.toHaveBeenCalled();
+    });
+
     it("reports a slow DOWNLOADS_BUSY (429) as busy, not as a timeout", async () => {
       streamMock().mockRejectedValue(hostedFailure("DOWNLOADS_BUSY", 429));
       const err = await service.downloadOriginal("app-1").catch((e) => e);
@@ -246,7 +254,6 @@ describe("HostedApplicationService.downloadOriginal", () => {
     it.each([
       ["NO_LIVE_VERSION", NoLiveVersionError],
       ["VERSION_NOT_DOWNLOADABLE", VersionNotDownloadableError],
-      ["ORIGINAL_MISSING", OriginalMissingError],
     ])("raises the specific class for %s with one request", async (code, cls) => {
       streamMock().mockRejectedValue(hostedFailure(code, 404));
       const err = await service.downloadOriginal("app-1", "ver-1").catch((e) => e);

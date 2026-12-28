@@ -44,14 +44,14 @@ describe("toHostedError", () => {
     ["NOT_FOUND", 404, HostedAppNotFoundError],
     ["NO_LIVE_VERSION", 404, NoLiveVersionError],
     ["VERSION_NOT_DOWNLOADABLE", 404, VersionNotDownloadableError],
-    ["ORIGINAL_MISSING", 404, OriginalMissingError],
+    ["ORIGINAL_MISSING", 503, OriginalMissingError],
     ["VALIDATION_IMMUTABLE", 409, VersionStateError],
     ["UPLOAD_TOO_LARGE", 413, UploadTooLargeError],
     ["CSRF_REJECTED", 403, RequestRejectedError],
     ["UNSUPPORTED_MEDIA_TYPE", 415, RequestRejectedError],
     ["DOWNLOADS_BUSY", 429, ServiceBusyError],
-    ["STORAGE_UNAVAILABLE", 503, ServiceBusyError],
-    ["CONTENT_UNAVAILABLE", 503, ServiceBusyError],
+    ["STORAGE_UNAVAILABLE", 503, ServiceUnavailableError],
+    ["CONTENT_UNAVAILABLE", 503, ServiceUnavailableError],
   ];
 
   it.each(table)("maps %s to its class", (code, status, cls) => {
@@ -97,11 +97,26 @@ describe("toHostedError", () => {
   });
 
   it.each(["STORAGE_UNAVAILABLE", "CONTENT_UNAVAILABLE"])(
-    "keeps a coded 503 %s without Retry-After busy",
+    "maps a 503 %s to busy only with Retry-After",
     (code) => {
-      expect(toHostedError(hostedFailure(code, 503))).toBeInstanceOf(ServiceBusyError);
+      const busy = toHostedError(hostedFailure(code, 503, { headers: { "retry-after": "5" } }));
+      expect(busy).toBeInstanceOf(ServiceBusyError);
+      expect(busy.retryAfter).toBe(5);
+      const unavailable = toHostedError(hostedFailure(code, 503));
+      expect(unavailable).toBeInstanceOf(ServiceUnavailableError);
+      expect(unavailable).not.toBeInstanceOf(ServiceBusyError);
+      expect(unavailable.code).toBe(code);
     },
   );
+
+  it("maps a missing original to a server failure, not to a not-found", () => {
+    const err = toHostedError(hostedFailure("ORIGINAL_MISSING", 503));
+    expect(err).toBeInstanceOf(OriginalMissingError);
+    expect(err).toBeInstanceOf(HostedAppError);
+    expect(err).not.toBeInstanceOf(NotFoundError);
+    expect(err).not.toBeInstanceOf(ServiceBusyError);
+    expect(err.statusCode).toBe(503);
+  });
 
   it("keeps a 429 without Retry-After busy", () => {
     expect(toHostedError(new ApiError("busy", 429))).toBeInstanceOf(ServiceBusyError);
@@ -140,7 +155,7 @@ describe("toHostedError", () => {
     expect(new NotManagerError("x")).toBeInstanceOf(NotFoundError);
     expect(new VersionNotDownloadableError("x")).toBeInstanceOf(HostedAppNotFoundError);
     expect(new NoLiveVersionError("x")).toBeInstanceOf(HostedAppNotFoundError);
-    expect(new OriginalMissingError("x")).toBeInstanceOf(HostedAppNotFoundError);
+    expect(new OriginalMissingError("x")).not.toBeInstanceOf(HostedAppNotFoundError);
     expect(new HostedAppError("m", { code: "LIMITS_UNAVAILABLE" }).code).toBe("LIMITS_UNAVAILABLE");
   });
 });
