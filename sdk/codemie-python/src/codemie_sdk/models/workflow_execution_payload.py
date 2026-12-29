@@ -1,5 +1,7 @@
 """Workflow execution payload models."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -39,4 +41,10 @@ class WorkflowExecutionCreateRequest(BaseModel):
         None,
         description="Turn provider prompt caching off for the workflow's agent LLM calls. "
         "If not specified, the server default (false) applies.",
+    )
+    stream: bool | None = Field(
+        None, description="Stream the run's events. Not sent when None."
+    )
+    stream_format: Literal["sse", "ndjson"] | None = Field(
+        None, description="Wire format of a streamed run. Not sent when None."
     )

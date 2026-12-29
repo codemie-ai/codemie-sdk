@@ -8,6 +8,7 @@ from ..models.workflow_execution_payload import WorkflowExecutionCreateRequest
 from ..models.workflow_thoughts import WorkflowExecutionThought
 from ..models.workflow_transition import WorkflowTransition
 from .workflow_execution_state import WorkflowExecutionStateService
+from ..streaming import DEFAULT_READ_TIMEOUT, SseStream, open_sse_stream, sse_headers
 from ..utils import ApiRequestHandler
 
 
@@ -93,6 +94,79 @@ class WorkflowExecutionService:
             dict,
             json_data=payload.model_dump(exclude_none=True),
             extra_headers=headers,
+        )
+
+    def create_sse(
+        self,
+        user_input: str | None = None,
+        file_name: str | None = None,
+        conversation_id: str | None = None,
+        session_id: str | None = None,
+        propagate_headers: bool = False,
+        headers: dict[str, str] | None = None,
+        tags: list[str] | None = None,
+        file_names: list[str] | None = None,
+        attributes: dict[str, str] | None = None,
+        disable_cache: bool | None = None,
+        timeout: float | tuple[float, float] | None = DEFAULT_READ_TIMEOUT,
+    ) -> SseStream:
+        """Create a workflow execution and read its events as Server-Sent Events.
+
+        Takes the arguments of ``create`` plus ``timeout`` (seconds to wait for the
+        server, as for ``requests``; None waits forever). The request is sent before
+        this method returns, so a refusal raises here.
+
+        Returns:
+            The stream of events; ``execution_id`` is set once an event carries it
+        """
+        payload = WorkflowExecutionCreateRequest(
+            user_input=user_input,
+            file_name=file_name,
+            file_names=file_names,
+            conversation_id=conversation_id,
+            session_id=session_id,
+            propagate_headers=propagate_headers,
+            tags=tags,
+            attributes=attributes,
+            disable_cache=disable_cache,
+            stream=True,
+            stream_format="sse",
+        )
+        return open_sse_stream(
+            self._api,
+            "POST",
+            f"/v1/workflows/{self._workflow_id}/executions",
+            json_data=payload.model_dump(exclude_none=True),
+            extra_headers=sse_headers(extra=headers),
+            timeout=timeout,
+        )
+
+    def stream_sse(
+        self,
+        execution_id: str,
+        last_event_id: str | None = None,
+        timeout: float | tuple[float, float] | None = DEFAULT_READ_TIMEOUT,
+    ) -> SseStream:
+        """Resume the SSE stream of a workflow execution.
+
+        Calls GET /v1/workflow-executions/{execution_id}/stream. The request is sent
+        before this method returns, so a refusal raises here.
+
+        Args:
+            execution_id: ID of the execution
+            last_event_id: Resume after this event id (the ``Last-Event-ID`` header)
+            timeout: Seconds to wait for the server, as for ``requests``; None waits forever
+
+        Returns:
+            The stream of events
+        """
+        return open_sse_stream(
+            self._api,
+            "GET",
+            f"/v1/workflow-executions/{execution_id}/stream",
+            params={"stream_format": "sse"},
+            extra_headers=sse_headers(last_event_id),
+            timeout=timeout,
         )
 
     def get(self, execution_id: str) -> WorkflowExecution:

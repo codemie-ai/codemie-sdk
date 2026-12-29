@@ -35,6 +35,7 @@ from ..models.conversation import (
     ConversationStateItem,
 )
 from ..models.assistant import AssistantChatRequest
+from ..streaming import DEFAULT_READ_TIMEOUT, SseStream, open_sse_stream, sse_headers
 from ..utils import ApiRequestHandler, TokenSource
 
 
@@ -648,6 +649,34 @@ class ConversationService:
             timeout=timeout,
         )
         return _iter_sse_events(response)
+
+    def stream_sse(
+        self,
+        conversation_id: str,
+        last_event_id: str | None = None,
+        timeout: float | tuple[float, float] | None = DEFAULT_READ_TIMEOUT,
+    ) -> SseStream:
+        """Resume the SSE stream of a conversation run.
+
+        Calls GET /v1/conversations/{conversation_id}/stream. The request is sent before
+        this method returns, so a refusal raises here.
+
+        Args:
+            conversation_id: Conversation ID
+            last_event_id: Resume after this event id (the ``Last-Event-ID`` header)
+            timeout: Seconds to wait for the server, as for ``requests``; None waits forever
+
+        Returns:
+            The stream of events
+        """
+        return open_sse_stream(
+            self._api,
+            "GET",
+            f"/v1/conversations/{conversation_id}/stream",
+            params={"stream_format": "sse"},
+            extra_headers=sse_headers(last_event_id),
+            timeout=timeout,
+        )
 
 
 def _iter_sse_events(response: requests.Response) -> Iterator[ConversationFeedEvent]:
