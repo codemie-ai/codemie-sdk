@@ -139,7 +139,10 @@ class ProjectService:
                 Omitted when None or empty. The server answers 422 for an unknown
                 category and 400 when budget enforcement is off.
             cli_analytics_enabled: Return only projects whose CLI analytics flag
-                matches (True or False); omitted when None
+                matches (True or False); omitted when None. Limited to projects
+                whose flag the caller may see: all projects for global admins and
+                maintainers, their own projects for project admins. Other callers
+                get an empty list.
 
         Returns:
             PaginatedProjectListResponse with projects and pagination info

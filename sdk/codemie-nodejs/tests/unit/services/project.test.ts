@@ -155,6 +155,12 @@ describe("ProjectService", () => {
       expect(api.get.mock.calls[0][1]).not.toHaveProperty("cli_analytics_enabled");
     });
 
+    it("omits the key for null from an untyped caller", async () => {
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects({ cli_analytics_enabled: null as unknown as undefined });
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty("cli_analytics_enabled");
+    });
+
     it("keeps the repeating serializer when combined with cost_center_ids", async () => {
       const id = "11111111-1111-4111-8111-111111111111";
       api.get.mockResolvedValue({ data: [], pagination: {} });

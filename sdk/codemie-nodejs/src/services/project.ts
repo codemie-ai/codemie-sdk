@@ -66,7 +66,7 @@ export class ProjectService {
     };
     if (options.search !== undefined) params.search = options.search;
     if (options.sort_by !== undefined) params.sort_by = options.sort_by;
-    if (options.cli_analytics_enabled !== undefined) {
+    if (options.cli_analytics_enabled != null) {
       params.cli_analytics_enabled = flag(options.cli_analytics_enabled);
     }
 

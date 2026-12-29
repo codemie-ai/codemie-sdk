@@ -206,6 +206,10 @@ export interface ListProjectsOptions {
   sort_order?: "asc" | "desc";
   /** Only projects assigned to any of these cost centers (UUIDs); sent as repeated query params. */
   cost_center_ids?: string[];
-  /** Only projects whose CLI analytics flag matches; omitted when undefined. */
+  /**
+   * Only projects whose CLI analytics flag matches; omitted when undefined.
+   * Limited to projects whose flag the caller may see: all projects for global admins and
+   * maintainers, their own projects for project admins. Other callers get an empty list.
+   */
   cli_analytics_enabled?: boolean;
 }
