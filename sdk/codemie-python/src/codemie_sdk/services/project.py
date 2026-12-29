@@ -134,10 +134,11 @@ class ProjectService:
             cost_center_ids: Return only projects assigned to any of these cost centers;
                 sent as one repeated query parameter per id, omitted when empty or None
             budget_category: Return only projects with an assigned budget in this category
-                (``platform``, ``cli`` or ``premium_models``). When ``include_budgets`` is
-                True, each project's budget summaries are also limited to this category.
-                Omitted when None or empty. The server answers 422 for an unknown
-                category and 400 when budget enforcement is off.
+                (``platform``, ``cli`` or ``premium_models``). It only selects which
+                projects are listed: with ``include_budgets``, each listed project still
+                has the budget summaries of all its categories. Omitted when None or
+                empty. The server answers 422 for an unknown category and 400 when budget
+                enforcement is off.
             cli_analytics_enabled: Return only projects whose CLI analytics flag
                 matches (True or False); omitted when None. Limited to projects
                 whose flag the caller may see: all projects for global admins and

@@ -172,6 +172,32 @@ describe("ProjectService", () => {
     });
   });
 
+  describe("listProjects budget_category", () => {
+    it("sends the category next to the other filters", async () => {
+      const id = "11111111-1111-4111-8111-111111111111";
+      api.get.mockResolvedValue({ data: [], pagination: {} });
+      await service.listProjects({
+        budget_category: "platform",
+        include_budgets: true,
+        cost_center_ids: [id],
+      });
+      const [, params, config] = api.get.mock.calls[0];
+      expect(params.budget_category).toBe("platform");
+      expect(params.include_budgets).toBe("True");
+      expect(params.cost_center_ids).toEqual([id]);
+      expect(config).toEqual({ paramsSerializer: { indexes: null } });
+    });
+
+    it.each([undefined, "", null as unknown as undefined])(
+      "omits the key for %p",
+      async (budget_category) => {
+        api.get.mockResolvedValue({ data: [], pagination: {} });
+        await service.listProjects({ budget_category });
+        expect(api.get.mock.calls[0][1]).not.toHaveProperty("budget_category");
+      },
+    );
+  });
+
   describe("listProjects", () => {
     it("types current_spending on list items", async () => {
       const item: import("../../../src/models/project").ProjectListItem = {

@@ -212,4 +212,12 @@ export interface ListProjectsOptions {
    * maintainers, their own projects for project admins. Other callers get an empty list.
    */
   cli_analytics_enabled?: boolean;
+  /**
+   * Only projects with an assigned budget in this category (`platform`, `cli` or
+   * `premium_models`); omitted when undefined or empty. It only selects which projects are
+   * listed: with `include_budgets`, each listed project still has the budget summaries of all
+   * its categories. The server answers 422 for an unknown category and 400 when budget
+   * enforcement is off.
+   */
+  budget_category?: string;
 }
