@@ -106,7 +106,8 @@ class MCPConfigsService:
         Returns:
             MCPConfigListResponse with ``configs``, ``total``, ``page`` and ``per_page``.
             The linked counts on the returned configs are None for users who are not
-            admins or maintainers, and when counting fails.
+            admins or maintainers, when counting fails, and on older backends that do
+            not return them.
         """
         params: dict = {"page": page, "per_page": per_page}
         if search:
@@ -191,7 +192,9 @@ class MCPConfigsService:
                 ``{"error": {"message": ..., "details": {...}, "help": ...}}``, where
                 ``details`` holds the per-type counts of linked assets:
                 ``linked_assistants_count``, ``linked_skills_count`` and
-                ``linked_workflows_count``.
+                ``linked_workflows_count``. All three are None when a concurrent change
+                stopped the delete; nothing was deleted, so retry it. Older backends
+                send ``details`` as a plain string instead of counts.
         """
         return self._api.delete(
             f"/v1/mcp-configs/{config_id}",

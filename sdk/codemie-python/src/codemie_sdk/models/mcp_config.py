@@ -106,28 +106,32 @@ class MCPConfigResponse(BaseModel):
         default=0,
         deprecated=(
             "Newer backends no longer return usage_count; it is 0 there. "
-            "Use linked_assistants_count, linked_skills_count and linked_workflows_count."
+            "Use linked_assistants_count, linked_skills_count and linked_workflows_count, "
+            "which only newer backends return."
         ),
     )
     linked_assistants_count: int | None = Field(
         default=None,
         description=(
             "Assistants with this server enabled, custom copies included. "
-            "None for users who are not admins or maintainers, and when the count fails."
+            "None for users who are not admins or maintainers, when the count fails, "
+            "and on older backends that do not return it."
         ),
     )
     linked_skills_count: int | None = Field(
         default=None,
         description=(
             "Skills with this server enabled, custom copies included. "
-            "None for users who are not admins or maintainers, and when the count fails."
+            "None for users who are not admins or maintainers, when the count fails, "
+            "and on older backends that do not return it."
         ),
     )
     linked_workflows_count: int | None = Field(
         default=None,
         description=(
             "Workflows with this server enabled in any node, custom copies included. "
-            "None for users who are not admins or maintainers, and when the count fails."
+            "None for users who are not admins or maintainers, when the count fails, "
+            "and on older backends that do not return it."
         ),
     )
     is_active: bool = True
