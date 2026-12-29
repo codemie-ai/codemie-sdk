@@ -42,10 +42,12 @@ from codemie_sdk.exceptions import (
     NoLiveVersionError,
     NotFoundError,
     NotManagerError,
+    OriginalMissingError,
     RequestRejectedError,
     RevisionConflictError,
     RevisionRequiredError,
     ServiceBusyError,
+    ServiceUnavailableError,
     UnsupportedArtifactError,
     UploadTooLargeError,
     ValidationTimeoutError,
@@ -175,14 +177,17 @@ _TABLE = [
     ("ACCOUNT_NOT_SUPPORTED", 403, AccountNotSupportedError),
     ("AUTHENTICATION_REQUIRED", 401, AuthenticationRequiredError),
     ("NOT_FOUND", 404, HostedAppNotFoundError),
+    ("NO_LIVE_VERSION", 404, NoLiveVersionError),
+    ("VERSION_NOT_DOWNLOADABLE", 404, VersionNotDownloadableError),
+    ("ORIGINAL_MISSING", 503, OriginalMissingError),
     ("VALIDATION_IMMUTABLE", 409, VersionStateError),
     ("UPLOAD_TOO_LARGE", 413, UploadTooLargeError),
     ("COVER_TOO_LARGE", 413, UploadTooLargeError),
     ("CSRF_REJECTED", 403, RequestRejectedError),
     ("UNSUPPORTED_MEDIA_TYPE", 415, RequestRejectedError),
     ("DOWNLOADS_BUSY", 429, ServiceBusyError),
-    ("STORAGE_UNAVAILABLE", 503, ServiceBusyError),
-    ("CONTENT_UNAVAILABLE", 503, ServiceBusyError),
+    ("STORAGE_UNAVAILABLE", 503, ServiceUnavailableError),
+    ("CONTENT_UNAVAILABLE", 503, ServiceUnavailableError),
 ]
 
 
@@ -210,12 +215,54 @@ def test_busy_answers_carry_the_retry_after_seconds():
     busy = hosted_error_from(
         _failure(429, "DOWNLOADS_BUSY", headers={"Retry-After": "5"})
     )
-    unnamed = hosted_error_from(_answer(None, 503))
+    bare_429 = hosted_error_from(_answer(None, 429))
 
     assert isinstance(busy, ServiceBusyError)
     assert busy.retry_after == 5
-    assert type(unnamed) is ServiceBusyError
-    assert unnamed.retry_after is None
+    assert type(bare_429) is ServiceBusyError
+    assert bare_429.retry_after is None
+
+
+def test_a_503_with_retry_after_is_busy():
+    error = hosted_error_from(_answer(None, 503, {"Retry-After": "5"}))
+
+    assert type(error) is ServiceBusyError
+    assert error.retry_after == 5
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [None, {"retry-after": "x"}, {"Retry-After": "soon"}, {"Retry-After": ""}],
+)
+def test_a_503_without_a_usable_retry_after_is_unavailable_not_busy(headers):
+    error = hosted_error_from(_answer(None, 503, headers))
+
+    assert type(error) is ServiceUnavailableError
+    assert not isinstance(error, ServiceBusyError)
+    assert isinstance(error, HostedAppError)
+    assert error.retry_after is None
+    assert error.status_code == 503
+
+
+@pytest.mark.parametrize("code", ["STORAGE_UNAVAILABLE", "CONTENT_UNAVAILABLE"])
+def test_a_storage_503_is_busy_only_with_retry_after(code):
+    busy = hosted_error_from(_failure(503, code, headers={"Retry-After": "5"}))
+    unavailable = hosted_error_from(_failure(503, code))
+
+    assert type(busy) is ServiceBusyError
+    assert busy.retry_after == 5
+    assert type(unavailable) is ServiceUnavailableError
+    assert unavailable.retry_after is None
+    assert busy.code == unavailable.code == code
+
+
+def test_a_missing_original_is_a_server_failure_not_a_not_found():
+    error = hosted_error_from(_failure(503, "ORIGINAL_MISSING"))
+
+    assert type(error) is OriginalMissingError
+    assert error.status_code == 503
+    assert not isinstance(error, NotFoundError)
+    assert not isinstance(error, ServiceBusyError)
 
 
 @pytest.mark.parametrize(
@@ -288,6 +335,7 @@ def test_local_errors_need_no_response():
     assert isinstance(local[3], NotFoundError)
     assert issubclass(VersionNotDownloadableError, HostedAppNotFoundError)
     assert issubclass(NoLiveVersionError, HostedAppNotFoundError)
+    assert not issubclass(OriginalMissingError, HostedAppNotFoundError)
 
 
 def test_share_with_users_raises_feature_disabled(service):
@@ -335,7 +383,7 @@ def test_the_hosted_errors_are_exported_from_the_package():
         if inspect.isclass(value) and issubclass(value, HostedAppError)
     } | {"hosted_error_from"}
 
-    assert len(names) == 19
+    assert len(names) == 21
     assert names <= set(codemie_sdk.__all__)
     assert all(getattr(codemie_sdk, n) is getattr(sdk_exceptions, n) for n in names)
 

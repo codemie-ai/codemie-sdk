@@ -97,6 +97,13 @@ class HostedApplication(BaseModel):
     suspended: bool = False
     suspension_refuses: Any = None
     has_active_version: bool = False
+    can_download_live: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the caller can download the live original now; null when the server "
+            "does not say, such as for a person without download access"
+        ),
+    )
     has_cover: bool = False
     unique_users_count: int | None = Field(
         default=None,
