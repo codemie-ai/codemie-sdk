@@ -205,7 +205,14 @@ class RequestRejectedError(HostedAppError):
 
 
 class ServiceBusyError(HostedAppError):
-    """The service is busy or unavailable (429 or 503); see ``retry_after``."""
+    """The service is busy (429, or 503 with ``Retry-After``); see ``retry_after``."""
+
+
+class ServiceUnavailableError(HostedAppError):
+    """The service answered 503 without a usable ``Retry-After``; not retried by the SDK.
+
+    Not a ``ServiceBusyError``: nothing tells when to try again.
+    """
 
 
 class ValidationTimeoutError(HostedAppError):
@@ -224,6 +231,13 @@ class NoLiveVersionError(HostedAppNotFoundError):
     """The application has no live version."""
 
 
+class OriginalMissingError(HostedAppError):
+    """The original artifact of the version is missing from storage.
+
+    A server failure (503), not a not-found: the application and its version exist.
+    """
+
+
 _HOSTED_ERRORS_BY_CODE: dict[str, type[HostedAppError]] = {
     "REVISION_CONFLICT": RevisionConflictError,
     "PRECONDITION_REQUIRED": RevisionRequiredError,
@@ -235,6 +249,9 @@ _HOSTED_ERRORS_BY_CODE: dict[str, type[HostedAppError]] = {
     "ACCOUNT_NOT_SUPPORTED": AccountNotSupportedError,
     "AUTHENTICATION_REQUIRED": AuthenticationRequiredError,
     "NOT_FOUND": HostedAppNotFoundError,
+    "NO_LIVE_VERSION": NoLiveVersionError,
+    "VERSION_NOT_DOWNLOADABLE": VersionNotDownloadableError,
+    "ORIGINAL_MISSING": OriginalMissingError,
     "VALIDATION_IMMUTABLE": VersionStateError,
     "UPLOAD_TOO_LARGE": UploadTooLargeError,
     "COVER_TOO_LARGE": UploadTooLargeError,
@@ -282,7 +299,7 @@ def hosted_error_from(
     """Turn a failed hosted answer into the matching hosted error.
 
     The backend answers ``{"error": {"message", "details": {"code", ...}}}``. The error class
-    comes from the code first, then from the status (404 is not found, 429 and 503 are busy),
+    comes from the code first, then from the status (404 is not found, 429 and 503 with ``Retry-After`` are busy, 503 without it is unavailable),
     else it is a plain ``HostedAppError`` that still carries the code.
 
     Args:
@@ -308,12 +325,15 @@ def hosted_error_from(
         or f"Hosted application request failed with status {status_code}"
     )
 
+    retry_after = _retry_after(response)
     error_class = _HOSTED_ERRORS_BY_CODE.get(code) if code else None
     if error_class is None:
         if status_code == 404:
             error_class = HostedAppNotFoundError
-        elif status_code in (429, 503):
+        elif status_code == 429 or (status_code == 503 and retry_after is not None):
             error_class = ServiceBusyError
+        elif status_code == 503:
+            error_class = ServiceUnavailableError
         else:
             error_class = HostedAppError
     return error_class(
@@ -323,7 +343,7 @@ def hosted_error_from(
         details=details,
         body=body,
         response=response,
-        retry_after=_retry_after(response),
+        retry_after=retry_after,
         idempotency_key=idempotency_key,
         if_match=if_match,
     )
