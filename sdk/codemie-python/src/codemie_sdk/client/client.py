@@ -43,6 +43,7 @@ from ..services.marketplace_management import MarketplaceManagementService
 from ..services.export import ExportService
 from ..services.hosted_application import HostedApplicationService
 from ..services.scheduler import SchedulerService
+from ..services.cohorts import CohortService
 
 
 class CodeMieClient:
@@ -235,6 +236,9 @@ class CodeMieClient:
             client_marker=client_marker,
         )
         self.schedulers = SchedulerService(
+            self._api_domain, _token_source, verify_ssl=self._verify_ssl
+        )
+        self.cohorts = CohortService(
             self._api_domain, _token_source, verify_ssl=self._verify_ssl
         )
 

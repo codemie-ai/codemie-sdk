@@ -67,6 +67,29 @@ class LLMService:
             wrap_response=False,
         )
 
+    def list_without_cohort_limit(self, include_all: bool = False) -> list[LLMModel]:
+        """Get the LLM models without the limit of the caller's own cohorts.
+
+        For pages where an admin configures models for others: it also lists the models
+        the caller's cohorts hide. It changes the list only, never what the caller may run.
+
+        Args:
+            include_all: Whether to include all models, not only the default set.
+                Default: False
+
+        Returns:
+            List of LLM models
+        """
+        params = {"apply_cohort_limit": "false"}
+        if include_all:
+            params["include_all"] = "true"
+        return self._api.get(
+            "/v1/llm_models",
+            list[LLMModel],
+            params=params,
+            wrap_response=False,
+        )
+
     def list_embeddings(self) -> list[LLMModel]:
         """Get list of available embeddings models.
 
