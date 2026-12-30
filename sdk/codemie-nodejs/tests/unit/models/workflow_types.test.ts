@@ -1,5 +1,5 @@
 import { groupFindingsByState } from "../../../src/models/workflow";
-import type { WorkflowExecution, WorkflowSaveResult } from "../../../src/models/workflow";
+import type { RecoveryView, WorkflowExecution, WorkflowSaveResult } from "../../../src/models/workflow";
 
 // These compile only under `strict`; ts-jest type-checks them.
 describe("strict TypeScript consumers", () => {
@@ -13,5 +13,12 @@ describe("strict TypeScript consumers", () => {
   it("compiles groupFindingsByState(execution.findings) with optional findings", () => {
     const execution = {} as WorkflowExecution;
     expect(groupFindingsByState(execution.findings)).toEqual({});
+  });
+
+  it("compiles a RecoveryView literal and the optional recovery field", () => {
+    const recovery: RecoveryView = { reason: "pod lost", attempt: 1, last_checkpoint_at: null };
+    const execution = { recovery } as WorkflowExecution;
+    expect(execution.recovery?.attempt).toBe(1);
+    expect(({} as WorkflowExecution).recovery).toBeUndefined();
   });
 });

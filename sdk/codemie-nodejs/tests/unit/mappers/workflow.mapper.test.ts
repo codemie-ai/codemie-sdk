@@ -12,6 +12,7 @@ import {
   ExecutionStatus,
   OUTCOME_UNVERIFIED,
   OUTCOME_WARNING,
+  type RecoveryView,
   type WorkflowFinding,
 } from "../../../src/models/workflow";
 
@@ -267,6 +268,53 @@ describe("WorkflowMapper", () => {
           output_tokens: 0,
         },
       });
+    });
+  });
+
+  describe("execution recovery", () => {
+    const base: WorkflowExecutionResponse = {
+      id: "1",
+      execution_id: "e1",
+      workflow_id: "w1",
+      overall_status: ExecutionStatus.RECOVERING,
+      date: "2025-01-01",
+      prompt: "p",
+      created_by: { username: "u", name: "U" },
+    };
+
+    it("passes a full recovery object through with date strings", () => {
+      const recovery: RecoveryView = {
+        reason: "pod lost",
+        interrupted_step: "state-a",
+        attempt: 2,
+        last_checkpoint_at: "2025-01-01T10:00:00",
+        computed_next_attempt_at: "2025-01-01T10:05:00",
+      };
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({ ...base, recovery });
+      expect(result.recovery).toEqual(recovery);
+      expect(typeof result.recovery?.last_checkpoint_at).toBe("string");
+    });
+
+    it("keeps null as null", () => {
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({ ...base, recovery: null });
+      expect(result.recovery).toBeNull();
+    });
+
+    it("keeps a recovery object whose fields are all null", () => {
+      const recovery: RecoveryView = {
+        reason: null,
+        interrupted_step: null,
+        attempt: null,
+        last_checkpoint_at: null,
+        computed_next_attempt_at: null,
+      };
+      const result = WorkflowMapper.mapWorkflowExecutionResponse({ ...base, recovery });
+      expect(result.recovery).toEqual(recovery);
+    });
+
+    it("emits no recovery key when the body has none", () => {
+      const result = WorkflowMapper.mapWorkflowExecutionResponse(base);
+      expect("recovery" in result).toBe(false);
     });
   });
 
