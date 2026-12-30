@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it, jest } from "@jest/globals";
 import { ApiError, NotFoundError } from "../../../src/exceptions";
+import { ServiceBusyError, toHostedError } from "../../../src/exceptions/hosted";
 import { ApiRequestHandler } from "../../../src/utils/http";
 
 interface Seen {
@@ -29,6 +30,12 @@ function route(req: IncomingMessage, res: ServerResponse): void {
     } else if (url.startsWith("/busy")) {
       res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "5" });
       res.end(JSON.stringify({ error: { message: "busy", details: { code: "DOWNLOADS_BUSY" } } }));
+    } else if (url.startsWith("/slow-busy")) {
+      // Headers arrive only after a delay, as a busy download slot does.
+      setTimeout(() => {
+        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "5" });
+        res.end(JSON.stringify({ error: { message: "busy", details: { code: "DOWNLOADS_BUSY" } } }));
+      }, 300);
     } else if (url.startsWith("/missing")) {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "nope", details: { code: "NOT_FOUND" } } }));
@@ -97,6 +104,14 @@ describe("ApiRequestHandler raw transport", () => {
     const chunks: Buffer[] = [];
     for await (const c of result.stream) chunks.push(Buffer.from(c as Buffer));
     expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual({ ok: true });
+  });
+
+  it("reports a delayed 429 DOWNLOADS_BUSY as busy, not as a timeout", async () => {
+    const err = await handler.getStream("/slow-busy", { timeout: 5_000 }).catch((e: unknown) => e);
+    const mapped = toHostedError(err as ApiError);
+    expect(mapped).toBeInstanceOf(ServiceBusyError);
+    expect(mapped.code).toBe("DOWNLOADS_BUSY");
+    expect(mapped.retryAfter).toBe(5);
   });
 
   it("exposes Retry-After as retryAfter and the response headers on ApiError", async () => {

@@ -206,4 +206,18 @@ export interface ListProjectsOptions {
   sort_order?: "asc" | "desc";
   /** Only projects assigned to any of these cost centers (UUIDs); sent as repeated query params. */
   cost_center_ids?: string[];
+  /**
+   * Only projects whose CLI analytics flag matches; omitted when undefined.
+   * Limited to projects whose flag the caller may see: all projects for global admins and
+   * maintainers, their own projects for project admins. Other callers get an empty list.
+   */
+  cli_analytics_enabled?: boolean;
+  /**
+   * Only projects with an assigned budget in this category (`platform`, `cli` or
+   * `premium_models`); omitted when undefined or empty. It only selects which projects are
+   * listed: with `include_budgets`, each listed project still has the budget summaries of all
+   * its categories. The server answers 422 for an unknown category and 400 when budget
+   * enforcement is off.
+   */
+  budget_category?: string;
 }
