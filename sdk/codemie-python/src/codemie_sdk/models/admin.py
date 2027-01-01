@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from .llm import ModelStatus, ModelStatusValue
+from .user import AdminUserProjectInfo
 
 
 class ApplicationInfo(BaseModel):
@@ -63,6 +64,23 @@ class LocalUserDetail(BaseModel):
     id: str
     email: str
     username: str
+    name: str | None = None
+    picture: str | None = None
+    user_type: str | None = None
+    # None means the answer did not hold the flag, which is not the same as False.
+    is_active: bool | None = None
+    is_admin: bool | None = None
+    is_maintainer: bool | None = None
+    is_auditor: bool | None = None
+    auth_source: str | None = None
+    email_verified: bool | None = None
+    last_login_at: str | None = None
+    projects: list[AdminUserProjectInfo] = []
+    project_limit: int | None = None
+    knowledge_bases: list[str] = []
+    date: str | None = None
+    update_date: str | None = None
+    deleted_at: str | None = None
 
 
 class AdminUserListItem(BaseModel):

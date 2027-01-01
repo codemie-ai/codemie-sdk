@@ -85,6 +85,20 @@ class CodeMieUserDetail(BaseModel):
     deleted_at: Optional[str] = None
 
 
+class LocalRegistrationResponse(BaseModel):
+    """Result of a sign-up on a local-auth deployment.
+
+    With email verification off the account can be used at once: ``access_token`` and ``user``
+    are set. With it on only ``message`` is set, and the account waits for the verification.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    access_token: Optional[str] = None
+    user: Optional[CodeMieUserDetail] = None
+    message: Optional[str] = None
+
+
 class AdminUserProject(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
