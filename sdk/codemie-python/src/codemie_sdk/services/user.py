@@ -8,6 +8,7 @@ from ..models.user import (
     CodeMieUserDetail,
     FavoritesData,
     FavoritesList,
+    LocalRegistrationResponse,
     PaginatedUserListResponse,
     User,
     UserData,
@@ -39,6 +40,62 @@ class UserService:
             User profile information
         """
         return self._api.get("/v1/user", User, wrap_response=False)
+
+    def register_local_account(
+        self,
+        email: str,
+        username: str,
+        password: str,
+        name: Optional[str] = None,
+    ) -> LocalRegistrationResponse:
+        """Sign up a new account (local auth mode only, limited to a few calls per hour).
+
+        The endpoint is public, so the request carries no Authorization header.
+
+        Args:
+            email: Email address of the new account
+            username: Username (3-50 chars)
+            password: Password of the new account
+            name: Optional display name, the username when omitted
+
+        Returns:
+            The access token and the new user, or only a message when the deployment
+            requires the email to be verified first
+        """
+        payload = {"email": email, "username": username, "password": password}
+        if name is not None:
+            payload["name"] = name
+        return self._api.post(
+            "/v1/local-auth/register",
+            LocalRegistrationResponse,
+            json_data=payload,
+            wrap_response=False,
+            include_auth=False,
+        )
+
+    def update_profile(
+        self,
+        name: Optional[str] = None,
+        picture: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> User:
+        """Update the current user's own profile (local auth mode only).
+
+        Args:
+            name: New display name
+            picture: New picture URL
+            email: New email address
+
+        Returns:
+            The updated user profile
+        """
+        fields = {"name": name, "picture": picture, "email": email}
+        return self._api.put(
+            "/v1/user/profile",
+            User,
+            json_data={k: v for k, v in fields.items() if v is not None},
+            wrap_response=False,
+        )
 
     def get_data(self) -> UserData:
         """Get user data and preferences.
